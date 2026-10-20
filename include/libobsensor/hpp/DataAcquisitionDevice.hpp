@@ -380,15 +380,6 @@ public:
     }
 
     /**
-     * @brief Clear saved Wi-Fi provisioning information on this Ego or Wrist device.
-     */
-    void clearWifiConfig() const {
-        ob_error *error = nullptr;
-        ob_device_clear_wifi_config(impl_, &error);
-        Error::handle(&error);
-    }
-
-    /**
      * @brief Set the Wi-Fi name and password on this Ego-series device.
      */
     void setWifiConfig(const OBWifiConfig &config) const {

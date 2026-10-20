@@ -72,17 +72,6 @@ OB_EXPORT void ob_device_get_bluetooth_pairing_info(ob_device *device, ob_blueto
 OB_EXPORT void ob_device_clear_bluetooth_pairing(ob_device *device, ob_error **error);
 
 /**
- * @brief Clear saved Wi-Fi provisioning information on an Ego or Wrist device.
- *
- * The firmware removes persisted Wi-Fi credentials and disables automatic
- * reconnection after reboot. This call only affects the specified device.
- *
- * @param[in] device The device object.
- * @param[out] error Pointer to an error object that will be set if an error occurs.
- */
-OB_EXPORT void ob_device_clear_wifi_config(ob_device *device, ob_error **error);
-
-/**
  * @brief Set the Wi-Fi name and password on an Ego-series device.
  *
  * @param[in] device The device object.

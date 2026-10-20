@@ -834,16 +834,6 @@ typedef enum {
     OB_PROP_BLUETOOTH_CLEAR_PAIRING_INT = 302,
 
     /**
-     * @brief Clear saved Wi-Fi provisioning information on an Ego or Wrist device.
-     *
-     * Set the value to 1 to clear the saved Wi-Fi credentials and disable
-     * automatic reconnection after reboot.
-     *
-     * @attention Write only.
-     */
-    OB_PROP_CLEAR_WIFI_CONFIG_INT = 303,
-
-    /**
      * @brief Enable device audio output.
      *
      * @attention Read and write.
