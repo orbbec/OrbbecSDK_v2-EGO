@@ -2261,6 +2261,17 @@ typedef enum {
     OB_WRIST_WEAR_SIDE_RIGHT = 2, /**< Device is worn on the right wrist */
 } OBWristWearSide,
     ob_wrist_wear_side;
+
+/**
+ * @brief Device installation side reported by the device
+ */
+typedef enum {
+    OB_DEVICE_INSTALLATION_SIDE_UNKNOWN = 0, /**< The device does not report a generic left or right side */
+    OB_DEVICE_INSTALLATION_SIDE_LEFT    = 1, /**< Device is installed on the left side */
+    OB_DEVICE_INSTALLATION_SIDE_RIGHT   = 2, /**< Device is installed on the right side */
+} OBDeviceInstallationSide,
+    ob_device_installation_side;
+
 /**
  * @brief Intra-camera Sync Reference based on the exposure start time, the exposure middle time, or the exposure end time.
  */

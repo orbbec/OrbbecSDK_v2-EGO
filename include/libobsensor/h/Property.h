@@ -720,8 +720,9 @@ typedef enum {
     OB_PROP_FW_RECORDING_FILE_SPLIT_DURATION_MIN_INT = 283,
 
     /**
-     * @brief Device installation side.
+     * @brief Device installation side reported by the device.
      *
+     * @param value OBDeviceInstallationSide.
      * @attention Read only.
      */
     OB_PROP_DEVICE_INSTALLATION_SIDE_INT = 285,
