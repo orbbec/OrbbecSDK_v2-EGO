@@ -94,6 +94,14 @@ OB_EXPORT void ob_device_set_sd_card_recording_encryption_enabled(ob_device *dev
 OB_EXPORT bool ob_device_get_sd_card_recording_encryption_enabled(ob_device *device, ob_error **error);
 
 /**
+ * @brief Trigger the device to capture and save an image to the SD card.
+ *
+ * @param[in] device The device object.
+ * @param[out] error Pointer to an error object that will be set if the trigger fails.
+ */
+OB_EXPORT void ob_device_trigger_sd_card_image_capture(ob_device *device, ob_error **error);
+
+/**
  * @brief Set the public key for SD-card recording encryption.
  *
  * @param[in] public_key_pem PEM-encoded RSA public key (2048 or 4096 bits).

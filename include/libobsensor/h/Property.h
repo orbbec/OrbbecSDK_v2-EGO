@@ -868,6 +868,13 @@ typedef enum {
     OB_PROP_IR_BITRATE_INT = 310,
 
     /**
+     * @brief Trigger the device to capture and save an image to the SD card.
+     *
+     * @attention Write only. Set to true to trigger one capture.
+     */
+    OB_PROP_SD_CARD_IMAGE_CAPTURE_BOOL = 311,
+
+    /**
      * @brief Baseline calibration parameters
      */
     OB_STRUCT_BASELINE_CALIBRATION_PARAM = 1002,
