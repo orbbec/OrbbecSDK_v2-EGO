@@ -525,6 +525,7 @@ void EgoProEC130Device::initProperties() {
         });
 
         propertyServer->registerProperty(OB_PROP_COLOR_EXPOSURE_INT, "rw", "rw", vendorPropertyAccessor);
+        propertyServer->registerProperty(OB_PROP_COLOR_ANTI_FLICKER_BOOL, "rw", "rw", vendorPropertyAccessor);
         // Stop-color is per-eye: each color EGOVideoSensor sends OB_PROP_STOP_COLOR_STREAM_BOOL on its own
         // interface XU, so it is intentionally NOT registered on this device-global accessor.
         // TODO:
