@@ -212,6 +212,12 @@ std::shared_ptr<Frame> FrameFactory::createVideoFrameFromUserBuffer(OBFrameType 
     case OB_FRAME_COLOR_TOP:
         frame = std::make_shared<ColorTopFrame>(buffer, bufferSize, bufferReclaimFunc);
         break;
+    case OB_FRAME_COLOR_MIDDLE_LEFT:
+        frame = std::make_shared<ColorMiddleLeftFrame>(buffer, bufferSize, bufferReclaimFunc);
+        break;
+    case OB_FRAME_COLOR_MIDDLE_RIGHT:
+        frame = std::make_shared<ColorMiddleRightFrame>(buffer, bufferSize, bufferReclaimFunc);
+        break;
     case OB_FRAME_CONFIDENCE:
         frame = std::make_shared<ConfidenceFrame>(buffer, bufferSize, bufferReclaimFunc);
         break;
@@ -250,6 +256,8 @@ std::shared_ptr<Frame> FrameFactory::createVideoFrameFromUserBuffer(OBFrameType 
     case OB_FRAME_COLOR_SIDE_LEFT:
     case OB_FRAME_COLOR_SIDE_RIGHT:
     case OB_FRAME_COLOR_TOP:
+    case OB_FRAME_COLOR_MIDDLE_LEFT:
+    case OB_FRAME_COLOR_MIDDLE_RIGHT:
     case OB_FRAME_CONFIDENCE:
         sp = StreamProfileFactory::createVideoStreamProfile(utils::mapFrameTypeToStreamType(frameType), format, width, height, 0);
         break;

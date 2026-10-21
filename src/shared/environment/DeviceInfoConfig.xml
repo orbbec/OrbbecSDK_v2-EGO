@@ -205,6 +205,13 @@
             <Name>EGO-2-DST</Name>
             <Manufacturer>Orbbec</Manufacturer>
         </EGO-2-DST>
+        <EGO6B>
+            <!-- Six-RGB EGO device: Color Left/Right, Side Left/Right, Middle Left/Right + IMU + audio. -->
+            <VID>0x2BC5</VID>
+            <PID>0x1280</PID>
+            <Name>EGO6B</Name>
+            <Manufacturer>Orbbec</Manufacturer>
+        </EGO6B>
         <EGOPro>
             <!-- TN2610 EGOPro four-RGB + IMU + audio device. -->
             <VID>0x2BC5</VID>
@@ -343,6 +350,11 @@
         <Device>EGO-2-DST</Device>
         <!-- More devices can be added here -->
     </EGODeviceList>
+
+    <EGO6BDeviceList>
+        <!-- EGO6B has six RGB cameras and no depth or IR sensors. -->
+        <Device>EGO6B</Device>
+    </EGO6BDeviceList>
 
     <EGOProDeviceList>
         <!-- EGOPro series devices (four-RGB multiplexed on a single shared UVC endpoint) -->

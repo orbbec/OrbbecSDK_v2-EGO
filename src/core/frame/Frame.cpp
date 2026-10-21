@@ -396,6 +396,12 @@ ColorSideRightFrame::ColorSideRightFrame(uint8_t *data, size_t dataBufSize, Fram
 ColorTopFrame::ColorTopFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc)
     : VideoFrame(data, dataBufSize, OB_FRAME_COLOR_TOP, bufferReclaimFunc) {}
 
+ColorMiddleLeftFrame::ColorMiddleLeftFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc)
+    : VideoFrame(data, dataBufSize, OB_FRAME_COLOR_MIDDLE_LEFT, bufferReclaimFunc) {}
+
+ColorMiddleRightFrame::ColorMiddleRightFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc)
+    : VideoFrame(data, dataBufSize, OB_FRAME_COLOR_MIDDLE_RIGHT, bufferReclaimFunc) {}
+
 DepthFrame::DepthFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc)
     : VideoFrame(data, dataBufSize, OB_FRAME_DEPTH, bufferReclaimFunc), valueScale_(1.0f) {
     setPixelType(OB_PIXEL_DEPTH);  // set default pixel type to OB_PIXEL_DEPTH

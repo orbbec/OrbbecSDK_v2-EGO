@@ -1,0 +1,339 @@
+// Copyright (c) Orbbec Inc. All Rights Reserved.
+// Licensed under the MIT License.
+
+#include "EGO6BDevice.hpp"
+
+#include "EGOStreamDemuxer.hpp"
+#include "EGOStreamStrategy.hpp"
+#include "EGOVideoSensor.hpp"
+#include "SourcePortInfo.hpp"
+#include "audio/IAudioChannelCountConfigurable.hpp"
+#include "common/DevicePids.hpp"
+#include "common/DeviceSeriesInfo.hpp"
+#include "component/fwlog/FirmwareLogManager.hpp"
+#include "component/fwrecord/FwRecordProfileManager.hpp"
+#include "component/timezone/HostTimeInfoManager.hpp"
+#include "environment/EnvConfig.hpp"
+#include "hid/DirectionKeyService.hpp"
+#include "hid/EgoStateService.hpp"
+#include "hid/SharedDataStreamPort.hpp"
+#include "monitor/EgoDeviceMonitor.hpp"
+#include "property/CommonPropertyAccessors.hpp"
+#include "property/FilterPropertyAccessors.hpp"
+#include "property/PropertyServer.hpp"
+#include "property/UvcPropertyAccessor.hpp"
+#include "property/VendorPropertyAccessor.hpp"
+#include "sensor/audio/AudioSensor.hpp"
+#include "sensor/imu/AccelSensor.hpp"
+#include "sensor/imu/GyroSensor.hpp"
+#include "sensor/imu/ImuStreamer.hpp"
+#include "stream/StreamProfileFactory.hpp"
+#include "timestamp/DeviceClockSynchronizer.hpp"
+#include "timestamp/FrameTimestampCalculator.hpp"
+#include "usb/uvc/UvcDevicePort.hpp"
+#include "utils/PublicTypeHelper.hpp"
+#include "utils/Utils.hpp"
+
+#include <algorithm>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+namespace libobsensor {
+
+namespace {
+std::shared_ptr<const StreamProfile> normalizeH265AliasProfile(const std::shared_ptr<const StreamProfile> &profile) {
+    return profile && profile->getFormat() == OB_FORMAT_HEVC ? profile->clone(OB_FORMAT_H265) : profile;
+}
+
+std::vector<std::shared_ptr<const SourcePortInfo>> getSortedUvcPorts(const SourcePortInfoList &ports) {
+    std::vector<std::shared_ptr<const SourcePortInfo>> uvcPorts;
+    for(const auto &port: ports) {
+        if(port->portType == SOURCE_PORT_USB_UVC) {
+            uvcPorts.push_back(port);
+        }
+    }
+    std::sort(uvcPorts.begin(), uvcPorts.end(), [](const std::shared_ptr<const SourcePortInfo> &lhs,
+                                                    const std::shared_ptr<const SourcePortInfo> &rhs) {
+        auto left  = std::dynamic_pointer_cast<const USBSourcePortInfo>(lhs);
+        auto right = std::dynamic_pointer_cast<const USBSourcePortInfo>(rhs);
+        return left && right && left->infIndex < right->infIndex;
+    });
+    return uvcPorts;
+}
+}  // namespace
+
+EGO6BDevice::EGO6BDevice(const std::shared_ptr<const IDeviceEnumInfo> &info) : DeviceBase(info) {
+    init();
+}
+
+EGO6BDevice::~EGO6BDevice() noexcept = default;
+
+void EGO6BDevice::init() {
+    initSensorList();
+    initProperties();
+    fetchDeviceInfo();
+    fetchExtensionInfo();
+
+    registerComponent(OB_DEV_COMPONENT_DEVICE_CLOCK_SYNCHRONIZER,
+                      std::make_shared<DeviceClockSynchronizer>(this, deviceTimeFreq_, deviceTimeFreq_));
+    registerComponent(OB_DEV_COMPONENT_FW_RECORD_PROFILE_MANAGER, [this]() { return std::make_shared<FwRecordProfileManager>(this); });
+    registerComponent(OB_DEV_COMPONENT_SENSOR_STREAM_STRATEGY, [this]() { return std::make_shared<EGOStreamStrategy>(this); });
+
+    auto hostTimeInfoManager = std::make_shared<HostTimeInfoManager>(this);
+    registerComponent(OB_DEV_COMPONENT_HOST_TIME_INFO_MANAGER, hostTimeInfoManager);
+    BEGIN_TRY_EXECUTE({ hostTimeInfoManager->setHostTimeInfoToDevice(); })
+    CATCH_EXCEPTION_AND_EXECUTE({ LOG_WARN("Failed to initialize host time information for EGO6B device"); })
+
+    auto propertyServer = getPropertyServer();
+    auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
+    propertyServer->registerProperty(OB_STRUCT_DEVICE_MODEL_TYPE, "r", "r", vendorAccessor.get());
+}
+
+void EGO6BDevice::initSensorStreamProfile(const std::shared_ptr<ISensor> &sensor) {
+    const auto sensorType = sensor->getSensorType();
+    auto profile          = StreamProfileFactory::getDefaultStreamProfileFromEnvConfig(deviceInfo_->name_, sensorType);
+    if(profile) {
+        sensor->updateDefaultStreamProfile(normalizeH265AliasProfile(profile));
+    }
+}
+
+void EGO6BDevice::initSensorList() {
+    registerComponent(OB_DEV_COMPONENT_FRAME_PROCESSOR_FACTORY, [this]() {
+        std::shared_ptr<FrameProcessorFactory> factory;
+        TRY_EXECUTE({ factory = std::make_shared<FrameProcessorFactory>(this); })
+        return factory;
+    });
+
+    const auto &ports    = enumInfo_->getSourcePortInfoList();
+    const auto  uvcPorts = getSortedUvcPorts(ports);
+
+    // EGO6B uses the same physical UVC layout as the six-camera hardware contract: the first UVC
+    // function carries cam_id 0..4, and the fourth function carries the independent side-left stream.
+    // The intervening functions are not EGO6B sensors and are deliberately not registered.
+    if(uvcPorts.size() >= 4) {
+        const auto colorGroupPort = uvcPorts[0];
+        const auto sideLeftPort   = uvcPorts[3];
+
+        registerComponent(OB_DEV_COMPONENT_EGO6B_COLOR_DEMUXER, [this, colorGroupPort]() {
+            auto port      = getSourcePort(colorGroupPort);
+            auto videoPort = std::dynamic_pointer_cast<IVideoStreamPort>(port);
+            EGODemuxConfig config;
+            config.camIdToFrameType = {
+                { static_cast<uint8_t>(0), OB_FRAME_COLOR_LEFT },         // camera2
+                { static_cast<uint8_t>(1), OB_FRAME_COLOR_RIGHT },        // camera3
+                { static_cast<uint8_t>(2), OB_FRAME_COLOR_SIDE_RIGHT },   // camera5
+                { static_cast<uint8_t>(3), OB_FRAME_COLOR_MIDDLE_RIGHT }, // camera4
+                { static_cast<uint8_t>(4), OB_FRAME_COLOR_MIDDLE_LEFT },  // camera1
+            };
+            config.stopStreamPropertyId = OB_PROP_STOP_COLOR_RIGHT_STREAM_BOOL;
+            return std::make_shared<EGOStreamDemuxer>(this, videoPort, config);
+        });
+
+        const std::vector<std::tuple<OBSensorType, DeviceComponentId, DeviceComponentId, uint8_t>> groupChannels = {
+            std::make_tuple(OB_SENSOR_COLOR_LEFT, OB_DEV_COMPONENT_LEFT_COLOR_SENSOR, OB_DEV_COMPONENT_LEFT_COLOR_FRAME_PROCESSOR,
+                            static_cast<uint8_t>(0)),
+            std::make_tuple(OB_SENSOR_COLOR_RIGHT, OB_DEV_COMPONENT_RIGHT_COLOR_SENSOR, OB_DEV_COMPONENT_RIGHT_COLOR_FRAME_PROCESSOR,
+                            static_cast<uint8_t>(1)),
+            std::make_tuple(OB_SENSOR_COLOR_SIDE_RIGHT, OB_DEV_COMPONENT_SIDE_RIGHT_COLOR_SENSOR,
+                            OB_DEV_COMPONENT_SIDE_RIGHT_COLOR_FRAME_PROCESSOR, static_cast<uint8_t>(2)),
+            std::make_tuple(OB_SENSOR_COLOR_MIDDLE_RIGHT, OB_DEV_COMPONENT_MIDDLE_RIGHT_COLOR_SENSOR,
+                            OB_DEV_COMPONENT_MIDDLE_RIGHT_COLOR_FRAME_PROCESSOR, static_cast<uint8_t>(3)),
+            std::make_tuple(OB_SENSOR_COLOR_MIDDLE_LEFT, OB_DEV_COMPONENT_MIDDLE_LEFT_COLOR_SENSOR,
+                            OB_DEV_COMPONENT_MIDDLE_LEFT_COLOR_FRAME_PROCESSOR, static_cast<uint8_t>(4)),
+        };
+
+        for(const auto &channel: groupChannels) {
+            const OBSensorType     sensorType         = std::get<0>(channel);
+            const DeviceComponentId sensorComponent   = std::get<1>(channel);
+            const DeviceComponentId processorComponent = std::get<2>(channel);
+            const uint8_t          camId              = std::get<3>(channel);
+            registerComponent(sensorComponent, [this, sensorType, processorComponent, camId]() {
+                auto demuxer = getComponentT<EGOStreamDemuxer>(OB_DEV_COMPONENT_EGO6B_COLOR_DEMUXER);
+                auto sensor  = std::make_shared<EGOVideoSensor>(this, sensorType, demuxer->createVirtualPort(camId), OB_PROP_STOP_COLOR_STREAM_BOOL);
+                sensor->enableTimestampAnomalyDetection(false);
+                sensor->updateFormatFilterConfig({ { FormatFilterPolicy::REPLACE, OB_FORMAT_HEVC, OB_FORMAT_H265, nullptr },
+                                                   { FormatFilterPolicy::REMOVE, OB_FORMAT_BGR, OB_FORMAT_ANY, nullptr },
+                                                   { FormatFilterPolicy::REMOVE, OB_FORMAT_BGRA, OB_FORMAT_ANY, nullptr } });
+                sensor->setFrameTimestampCalculator(std::make_shared<FrameTimestampCalculatorOverUvcSCR>(this, frameTimeFreq_));
+                if(auto processor = getComponentT<FrameProcessor>(processorComponent, false)) {
+                    sensor->setFrameProcessor(processor.get());
+                }
+                initSensorStreamProfile(sensor);
+                return sensor;
+            }, true);
+            registerSensorPortInfo(sensorType, colorGroupPort);
+            registerComponent(processorComponent, [this, sensorType]() {
+                return getComponentT<FrameProcessorFactory>(OB_DEV_COMPONENT_FRAME_PROCESSOR_FACTORY)->createFrameProcessor(sensorType);
+            });
+        }
+
+        registerComponent(OB_DEV_COMPONENT_SIDE_LEFT_COLOR_SENSOR, [this, sideLeftPort]() {
+            auto sensor = std::make_shared<EGOVideoSensor>(this, OB_SENSOR_COLOR_SIDE_LEFT, getSourcePort(sideLeftPort), OB_PROP_STOP_COLOR_STREAM_BOOL);
+            sensor->enableTimestampAnomalyDetection(false);
+            sensor->updateFormatFilterConfig({ { FormatFilterPolicy::REPLACE, OB_FORMAT_HEVC, OB_FORMAT_H265, nullptr },
+                                               { FormatFilterPolicy::REMOVE, OB_FORMAT_BGR, OB_FORMAT_ANY, nullptr },
+                                               { FormatFilterPolicy::REMOVE, OB_FORMAT_BGRA, OB_FORMAT_ANY, nullptr } });
+            sensor->setFrameTimestampCalculator(std::make_shared<FrameTimestampCalculatorOverUvcSCR>(this, frameTimeFreq_));
+            if(auto processor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_SIDE_LEFT_COLOR_FRAME_PROCESSOR, false)) {
+                sensor->setFrameProcessor(processor.get());
+            }
+            initSensorStreamProfile(sensor);
+            return sensor;
+        }, true);
+        registerSensorPortInfo(OB_SENSOR_COLOR_SIDE_LEFT, sideLeftPort);
+        registerComponent(OB_DEV_COMPONENT_SIDE_LEFT_COLOR_FRAME_PROCESSOR, [this]() {
+            return getComponentT<FrameProcessorFactory>(OB_DEV_COMPONENT_FRAME_PROCESSOR_FACTORY)->createFrameProcessor(OB_SENSOR_COLOR_SIDE_LEFT);
+        });
+
+        registerComponent(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR, [this, colorGroupPort]() {
+            auto port = getSourcePort(colorGroupPort);
+            if(auto uvcPort = std::dynamic_pointer_cast<UvcDevicePort>(port)) {
+                uvcPort->updateXuUnit(OB_EGO_XU_UNIT);
+            }
+            return std::make_shared<VendorPropertyAccessor>(this, port);
+        });
+        registerComponent(OB_DEV_COMPONENT_DEVICE_MONITOR, [this, colorGroupPort]() {
+            auto port = getSourcePort(colorGroupPort);
+            if(auto uvcPort = std::dynamic_pointer_cast<UvcDevicePort>(port)) {
+                uvcPort->updateXuUnit(OB_EGO_XU_UNIT);
+            }
+            return std::make_shared<EgoDeviceMonitor>(this, port);
+        });
+    }
+
+    const auto audioIt = std::find_if(ports.begin(), ports.end(), [](const std::shared_ptr<const SourcePortInfo> &port) {
+        return port->portType == SOURCE_PORT_USB_UAC;
+    });
+    if(audioIt != ports.end()) {
+        const auto audioPort = *audioIt;
+        registerComponent(OB_DEV_COMPONENT_AUDIO_SENSOR, [this, audioPort]() {
+            auto port = getSourcePort(audioPort);
+            if(auto configurable = std::dynamic_pointer_cast<IAudioChannelCountConfigurable>(port)) {
+                configurable->setAudioChannelCount(1);
+            }
+            auto sensor = std::make_shared<AudioSensor>(this, port);
+            sensor->enableTimestampAnomalyDetection(false);
+            initSensorStreamProfile(sensor);
+            return sensor;
+        }, true);
+        registerSensorPortInfo(OB_SENSOR_AUDIO, audioPort);
+    }
+
+    const auto imuIt = std::find_if(ports.begin(), ports.end(), [](const std::shared_ptr<const SourcePortInfo> &port) {
+        return port->portType == SOURCE_PORT_USB_HID;
+    });
+    if(imuIt != ports.end()) {
+        const auto imuPort = *imuIt;
+        registerComponent(OB_DEV_COMPONENT_SHARED_HID_STREAM, [this, imuPort]() {
+            return std::make_shared<SharedDataStreamPort>(this, std::dynamic_pointer_cast<IDataStreamPort>(getSourcePort(imuPort)));
+        });
+        registerComponent(OB_DEV_COMPONENT_IMU_STREAMER, [this]() {
+            auto sharedPort = getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM);
+            return std::make_shared<ImuStreamer>(this, sharedPort->createClientPort(), std::vector<std::shared_ptr<IFilter>>{},
+                                                 std::make_shared<ImuCalculatorBMI088>());
+        });
+        registerComponent(OB_DEV_COMPONENT_DIRECTION_KEY_SERVICE, [this]() {
+            return std::make_shared<DirectionKeyService>(this, getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM)->createClientPort());
+        });
+        registerComponent(OB_DEV_COMPONENT_EGO_STATE_SERVICE, [this]() {
+            return std::make_shared<EgoStateService>(this, getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM)->createClientPort());
+        });
+
+        registerComponent(OB_DEV_COMPONENT_ACCEL_SENSOR, [this, imuPort]() {
+            auto streamer = getComponentT<ImuStreamer>(OB_DEV_COMPONENT_IMU_STREAMER);
+            auto sensor   = std::make_shared<AccelSensor>(this, getSourcePort(imuPort), streamer.get(), true);
+            sensor->enableTimestampAnomalyDetection(false);
+            sensor->setFrameTimestampCalculator(std::make_shared<FrameTimestampCalculatorDirectly>(this, frameTimeFreq_));
+            initSensorStreamProfile(sensor);
+            return sensor;
+        }, true);
+        registerSensorPortInfo(OB_SENSOR_ACCEL, imuPort);
+
+        registerComponent(OB_DEV_COMPONENT_GYRO_SENSOR, [this, imuPort]() {
+            auto streamer = getComponentT<ImuStreamer>(OB_DEV_COMPONENT_IMU_STREAMER);
+            auto sensor   = std::make_shared<GyroSensor>(this, getSourcePort(imuPort), streamer.get(), true);
+            sensor->enableTimestampAnomalyDetection(false);
+            sensor->setFrameTimestampCalculator(std::make_shared<FrameTimestampCalculatorDirectly>(this, frameTimeFreq_));
+            initSensorStreamProfile(sensor);
+            return sensor;
+        }, true);
+        registerSensorPortInfo(OB_SENSOR_GYRO, imuPort);
+    }
+}
+
+void EGO6BDevice::initProperties() {
+    auto propertyServer = std::make_shared<PropertyServer>(this);
+    const auto sensors  = getSensorTypeList();
+    if(std::find(sensors.begin(), sensors.end(), OB_SENSOR_COLOR_LEFT) != sensors.end()) {
+        auto uvcAccessor = std::make_shared<LazyPropertyAccessor>([this]() {
+            return std::make_shared<UvcPropertyAccessor>(getSourcePort(getSensorPortInfo(OB_SENSOR_COLOR_LEFT)));
+        });
+        propertyServer->registerProperty(OB_PROP_COLOR_AUTO_EXPOSURE_BOOL, "rw", "rw", uvcAccessor);
+        propertyServer->registerProperty(OB_PROP_COLOR_GAIN_INT, "rw", "rw", uvcAccessor);
+        propertyServer->registerProperty(OB_PROP_COLOR_SATURATION_INT, "rw", "rw", uvcAccessor);
+        propertyServer->registerProperty(OB_PROP_COLOR_AUTO_WHITE_BALANCE_BOOL, "rw", "rw", uvcAccessor);
+        propertyServer->registerProperty(OB_PROP_COLOR_WHITE_BALANCE_INT, "rw", "rw", uvcAccessor);
+        propertyServer->registerProperty(OB_PROP_COLOR_BRIGHTNESS_INT, "rw", "rw", uvcAccessor);
+        propertyServer->registerProperty(OB_PROP_COLOR_SHARPNESS_INT, "rw", "rw", uvcAccessor);
+        propertyServer->registerProperty(OB_PROP_COLOR_CONTRAST_INT, "rw", "rw", uvcAccessor);
+        propertyServer->registerProperty(OB_PROP_COLOR_POWER_LINE_FREQUENCY_INT, "rw", "rw", uvcAccessor);
+
+        auto vendorAccessor = std::make_shared<LazySuperPropertyAccessor>([this]() {
+            auto port = getSourcePort(getSensorPortInfo(OB_SENSOR_COLOR_LEFT));
+            if(auto uvcPort = std::dynamic_pointer_cast<UvcDevicePort>(port)) {
+                uvcPort->updateXuUnit(OB_EGO_XU_UNIT);
+            }
+            return std::make_shared<VendorPropertyAccessor>(this, port);
+        });
+        propertyServer->registerProperty(OB_PROP_COLOR_EXPOSURE_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_VERSION, "", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_HOST_TIME_INFO, "", "w", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_DEVICE_USER_NAME, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_DEVICE_TIME, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_REBOOT_DEVICE_BOOL, "w", "w", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_GYRO_ODR_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_ACCEL_ODR_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_GYRO_FULL_SCALE_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_ACCEL_FULL_SCALE_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_GET_ACCEL_PRESETS_ODR_LIST, "", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_GET_ACCEL_PRESETS_FULL_SCALE_LIST, "", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_GET_GYRO_PRESETS_ODR_LIST, "", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_GET_GYRO_PRESETS_FULL_SCALE_LIST, "", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_ACCEL_SWITCH_BOOL, "", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_GYRO_SWITCH_BOOL, "", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_FW_RECORDING_STATE_BOOL, "", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_RAW_DATA_FW_RECORDING_PROFILE_LIST, "", "rw", vendorAccessor);
+    }
+    registerComponent(OB_DEV_COMPONENT_PROPERTY_SERVER, propertyServer, false);
+    registerComponent(OB_DEV_COMPONENT_FW_LOG_MANAGER, [this]() { return std::make_shared<FirmwareLogManager>(this); });
+}
+
+void EGO6BDevice::fetchDeviceInfo() {
+    auto propertyServer = getPropertyServer();
+    BEGIN_TRY_EXECUTE({
+        const auto version             = propertyServer->getStructureDataT<OBVersionInfo>(OB_STRUCT_VERSION);
+        deviceInfo_->name_             = version.deviceName;
+        deviceInfo_->fwVersion_        = version.firmwareVersion;
+        deviceInfo_->deviceSn_         = version.serialNumber;
+        deviceInfo_->asicName_         = version.depthChip;
+        deviceInfo_->hwVersion_        = version.hardwareVersion;
+        deviceInfo_->type_             = static_cast<uint16_t>(version.deviceType);
+        deviceInfo_->supportedSdkVersion_ = version.sdkVersion;
+        deviceInfo_->subSystemVersion_ = version.subSystemVersion;
+    })
+    CATCH_EXCEPTION_AND_EXECUTE({ LOG_WARN("Failed to read EGO6B version structure; using enumeration information"); })
+
+    if(deviceInfo_->name_.find("Orbbec ") == 0) {
+        deviceInfo_->name_ = deviceInfo_->name_.substr(7);
+    }
+    deviceInfo_->fullName_ = deviceInfo_->name_;
+    extensionInfo_["AllSensorsUsingSameClock"] = "true";
+}
+
+std::vector<std::shared_ptr<IFilter>> EGO6BDevice::createRecommendedPostProcessingFilters(OBSensorType type) {
+    utils::unusedVar(type);
+    return {};
+}
+
+}  // namespace libobsensor

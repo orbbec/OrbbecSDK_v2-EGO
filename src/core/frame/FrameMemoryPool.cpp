@@ -89,6 +89,14 @@ std::shared_ptr<IFrameBufferManager> FrameMemoryPool::createFrameBufferManager(O
         frameBufMgr = std::shared_ptr<FrameBufferManager<ColorTopFrame>>(new FrameBufferManager<ColorTopFrame>(frameBufferSize));
         LOG_DEBUG("ColorTopFrame bufferManager created!");
         break;
+    case OB_FRAME_COLOR_MIDDLE_LEFT:
+        frameBufMgr = std::shared_ptr<FrameBufferManager<ColorMiddleLeftFrame>>(new FrameBufferManager<ColorMiddleLeftFrame>(frameBufferSize));
+        LOG_DEBUG("ColorMiddleLeftFrame bufferManager created!");
+        break;
+    case OB_FRAME_COLOR_MIDDLE_RIGHT:
+        frameBufMgr = std::shared_ptr<FrameBufferManager<ColorMiddleRightFrame>>(new FrameBufferManager<ColorMiddleRightFrame>(frameBufferSize));
+        LOG_DEBUG("ColorMiddleRightFrame bufferManager created!");
+        break;
     case OB_FRAME_CONFIDENCE:
         frameBufMgr = std::shared_ptr<FrameBufferManager<ConfidenceFrame>>(new FrameBufferManager<ConfidenceFrame>(frameBufferSize));
         LOG_DEBUG("ConfidenceFrame bufferManager created!");

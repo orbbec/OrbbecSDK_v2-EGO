@@ -33,6 +33,8 @@ const std::map<OBSensorType, DeviceComponentId> SensorTypeToComponentIdMap = {
     { OB_SENSOR_COLOR_SIDE_LEFT, OB_DEV_COMPONENT_SIDE_LEFT_COLOR_SENSOR },
     { OB_SENSOR_COLOR_SIDE_RIGHT, OB_DEV_COMPONENT_SIDE_RIGHT_COLOR_SENSOR },
     { OB_SENSOR_COLOR_TOP, OB_DEV_COMPONENT_TOP_COLOR_SENSOR },
+    { OB_SENSOR_COLOR_MIDDLE_LEFT, OB_DEV_COMPONENT_MIDDLE_LEFT_COLOR_SENSOR },
+    { OB_SENSOR_COLOR_MIDDLE_RIGHT, OB_DEV_COMPONENT_MIDDLE_RIGHT_COLOR_SENSOR },
     { OB_SENSOR_DEPTH, OB_DEV_COMPONENT_DEPTH_SENSOR },
     { OB_SENSOR_IR, OB_DEV_COMPONENT_IR_SENSOR },
     { OB_SENSOR_IR_LEFT, OB_DEV_COMPONENT_LEFT_IR_SENSOR },
@@ -879,6 +881,12 @@ void DeviceBase::activateDeviceAccessor() {
             break;
         case OB_SENSOR_COLOR_TOP:
             getComponentT<FrameProcessor>(OB_DEV_COMPONENT_TOP_COLOR_FRAME_PROCESSOR, false);
+            break;
+        case OB_SENSOR_COLOR_MIDDLE_LEFT:
+            getComponentT<FrameProcessor>(OB_DEV_COMPONENT_MIDDLE_LEFT_COLOR_FRAME_PROCESSOR, false);
+            break;
+        case OB_SENSOR_COLOR_MIDDLE_RIGHT:
+            getComponentT<FrameProcessor>(OB_DEV_COMPONENT_MIDDLE_RIGHT_COLOR_FRAME_PROCESSOR, false);
             break;
         case OB_SENSOR_IR:
             getComponentT<FrameProcessor>(OB_DEV_COMPONENT_IR_FRAME_PROCESSOR, false);

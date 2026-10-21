@@ -210,6 +210,16 @@ public:
     ColorTopFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc = nullptr);
 };
 
+class ColorMiddleLeftFrame : public VideoFrame {
+public:
+    ColorMiddleLeftFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc = nullptr);
+};
+
+class ColorMiddleRightFrame : public VideoFrame {
+public:
+    ColorMiddleRightFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc = nullptr);
+};
+
 class DepthFrame : public VideoFrame {
 public:
     DepthFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc = nullptr);

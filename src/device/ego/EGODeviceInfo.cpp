@@ -3,6 +3,7 @@
 
 #include "EGODeviceInfo.hpp"
 #include "EGODevice.hpp"
+#include "EGO6BDevice.hpp"
 #include "EGONetDevice.hpp"
 #include "EgoProDevice.hpp"
 #include "EgoProNetDevice.hpp"
@@ -60,6 +61,7 @@ static const uint32_t UMI_IMU_TCP_PACKET_SIZE =
 
 enum class EGOUsbDeviceSeries {
     EGO,
+    EGO6B,
     EGOPro,
     EGODepth,
     UMIFinger,
@@ -67,6 +69,9 @@ enum class EGOUsbDeviceSeries {
 
 static const std::map<EGOUsbDeviceSeries, size_t> kRequiredUvcCountBySeries = {
     { EGOUsbDeviceSeries::EGO, 2 },
+    // EGO6B keeps the EGO-depth-compatible physical UVC layout: multiplexed Color group at the
+    // first function and the independent side-left Color at the fourth function.
+    { EGOUsbDeviceSeries::EGO6B, 4 },
     { EGOUsbDeviceSeries::EGOPro, 1 },
     { EGOUsbDeviceSeries::EGODepth, 4 },
     { EGOUsbDeviceSeries::UMIFinger, 3 },
@@ -77,6 +82,7 @@ static const std::map<EGOUsbDeviceSeries, size_t> kRequiredUvcCountBySeries = {
 static std::vector<DeviceIdentifier> getEgoSeriesPids() {
     std::vector<DeviceIdentifier> pids = EGODevPids;
     pids.insert(pids.end(), EGOProDevPids.begin(), EGOProDevPids.end());
+    pids.insert(pids.end(), EGO6BDevPids.begin(), EGO6BDevPids.end());
     pids.insert(pids.end(), EGODepthDevPids.begin(), EGODepthDevPids.end());
     pids.insert(pids.end(), UMIDevPids.begin(), UMIDevPids.end());
     return pids;
@@ -155,7 +161,10 @@ std::shared_ptr<IDevice> EGODeviceInfo::createDevice(OBDeviceAccessMode accessMo
         }
     }
     else {
-        if(isEgoDepthDevice(vid_, pid_)) {
+        if(isEgo6BDevice(vid_, pid_)) {
+            device = std::make_shared<EGO6BDevice>(shared_from_this());
+        }
+        else if(isEgoDepthDevice(vid_, pid_)) {
             device = std::make_shared<EGODepthDevice>(shared_from_this());
         }else if(pid_ == EGO_EC130_PID) {
             device = std::make_shared<EgoProEC130Device>(shared_from_this());
@@ -184,6 +193,7 @@ std::vector<std::shared_ptr<IDeviceEnumInfo>> EGODeviceInfo::pickDevices(const S
         // intentionally excluded from this readiness check because Windows may add it later.
         auto firstUsb   = std::dynamic_pointer_cast<const USBSourcePortInfo>(iter->front());
         bool isEgoPro   = firstUsb && isEgoProDevice(firstUsb->vid, firstUsb->pid);
+        bool isEgo6B    = firstUsb && isEgo6BDevice(firstUsb->vid, firstUsb->pid);
         bool isEgoDepth = firstUsb && isEgoDepthDevice(firstUsb->vid, firstUsb->pid);
         auto uvcCount = static_cast<size_t>(std::count_if(iter->begin(), iter->end(), [](const std::shared_ptr<const SourcePortInfo> &p) {
             return p->portType == SOURCE_PORT_USB_UVC;
@@ -195,6 +205,9 @@ std::vector<std::shared_ptr<IDeviceEnumInfo>> EGODeviceInfo::pickDevices(const S
         EGOUsbDeviceSeries series = EGOUsbDeviceSeries::EGO;
         if(isEgoDepth) {
             series = EGOUsbDeviceSeries::EGODepth;
+        }
+        else if(isEgo6B) {
+            series = EGOUsbDeviceSeries::EGO6B;
         }
         else if(isEgoPro) {
             series = EGOUsbDeviceSeries::EGOPro;

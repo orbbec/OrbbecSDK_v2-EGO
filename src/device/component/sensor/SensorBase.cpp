@@ -546,6 +546,8 @@ void SensorBase::validateDeviceState(const std::shared_ptr<const StreamProfile> 
         case OB_STREAM_COLOR_SIDE_LEFT:
         case OB_STREAM_COLOR_SIDE_RIGHT:
         case OB_STREAM_COLOR_TOP:
+        case OB_STREAM_COLOR_MIDDLE_LEFT:
+        case OB_STREAM_COLOR_MIDDLE_RIGHT:
             flag |= DEVICE_ERROR_RGB_SENSOR;
             break;
         case OB_STREAM_ACCEL:

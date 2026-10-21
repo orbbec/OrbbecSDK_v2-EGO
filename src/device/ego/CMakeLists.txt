@@ -7,6 +7,8 @@ target_sources(
     ${OB_TARGET_DEVICE}
     PRIVATE  ${CMAKE_CURRENT_LIST_DIR}/EGODevice.hpp
              ${CMAKE_CURRENT_LIST_DIR}/EGODevice.cpp
+             ${CMAKE_CURRENT_LIST_DIR}/EGO6BDevice.hpp
+             ${CMAKE_CURRENT_LIST_DIR}/EGO6BDevice.cpp
              ${CMAKE_CURRENT_LIST_DIR}/EgoProDevice.hpp
              ${CMAKE_CURRENT_LIST_DIR}/EgoProDevice.cpp
              ${CMAKE_CURRENT_LIST_DIR}/EgoProEC130Device.hpp

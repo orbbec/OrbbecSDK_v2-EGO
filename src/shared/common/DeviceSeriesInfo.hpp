@@ -28,6 +28,7 @@ extern std::vector<DeviceIdentifier> DaBaiADevPids;
 extern std::vector<DeviceIdentifier> G335LeDevPids;
 extern std::vector<DeviceIdentifier> G435LeDevPids;
 extern std::vector<DeviceIdentifier> EGODevPids;
+extern std::vector<DeviceIdentifier> EGO6BDevPids;
 extern std::vector<DeviceIdentifier> EGOProDevPids;
 extern std::vector<DeviceIdentifier> EGODepthDevPids;
 extern std::vector<DeviceIdentifier> WristDevPids;
@@ -57,6 +58,9 @@ bool isDeviceInOrbbecSeries(const std::vector<uint16_t> &deviceContainer, const 
  * @return true if the device belongs to the EGOPro series
  */
 bool isEgoProDevice(uint32_t vid, uint32_t pid);
+
+/** Check whether the device belongs to the six-RGB EGO6B series. */
+bool isEgo6BDevice(uint32_t vid, uint32_t pid);
 
 /**
  * @brief Check if the device is an EGODepth series device.

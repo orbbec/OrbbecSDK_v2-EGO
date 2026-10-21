@@ -41,6 +41,7 @@ std::vector<DeviceIdentifier> DaBaiADevPids;    // DaBaiA
 std::vector<DeviceIdentifier> G335LeDevPids;    // G335Le
 std::vector<DeviceIdentifier> G435LeDevPids;    // G435Le
 std::vector<DeviceIdentifier> EGODevPids;       // EGO
+std::vector<DeviceIdentifier> EGO6BDevPids;     // EGO6B
 std::vector<DeviceIdentifier> EGOProDevPids;    // EGOPro
 std::vector<DeviceIdentifier> EGODepthDevPids;  // EGODepth
 std::vector<DeviceIdentifier> WristDevPids;     // Wrist
@@ -164,6 +165,7 @@ void DeviceSeriesInfoManager::loadXmlConfig(const std::string &configFileName, b
     std::vector<DeviceIdentifier> g335LeVidpidList;
     std::vector<DeviceIdentifier> g435LeVidpidList;
     std::vector<DeviceIdentifier> egoVidpidList;
+    std::vector<DeviceIdentifier> ego6BVidpidList;
     std::vector<DeviceIdentifier> egoProVidpidList;
     std::vector<DeviceIdentifier> egoDepthVidpidList;
     std::vector<DeviceIdentifier> wristVidpidList;
@@ -171,6 +173,7 @@ void DeviceSeriesInfoManager::loadXmlConfig(const std::string &configFileName, b
     std::vector<DeviceInfoEntry>  g330DevInfoList;
     std::vector<DeviceInfoEntry>  g435LeDevInfoList;
     std::vector<DeviceInfoEntry>  egoDevInfoList;
+    std::vector<DeviceInfoEntry>  ego6BDevInfoList;
     std::vector<DeviceInfoEntry>  egoProDevInfoList;
     std::vector<DeviceInfoEntry>  egoDepthDevInfoList;
     std::vector<DeviceInfoEntry>  wristDevInfoList;
@@ -205,6 +208,15 @@ void DeviceSeriesInfoManager::loadXmlConfig(const std::string &configFileName, b
         errHandle(config);
         return;
     }
+    if(!config.readDeviceList(CATEGORY_EGO6B_DEVICE, ego6BVidpidList, ego6BDevInfoList)) {
+        // EGO6B was introduced after the external OEM configuration mechanism. Keep existing
+        // OEM XML files valid when they do not yet contain this optional new category; the built-in
+        // configuration must always contain it.
+        if(!isExternalConfig) {
+            errHandle(config);
+            return;
+        }
+    }
     if(!config.readDeviceList(CATEGORY_EGOPRO_DEVICE, egoProVidpidList, egoProDevInfoList)) {
         errHandle(config);
         return;
@@ -237,6 +249,7 @@ void DeviceSeriesInfoManager::loadXmlConfig(const std::string &configFileName, b
     merge_unique_into(G335LeDevPids, g335LeVidpidList, compareDevId);
     merge_unique_into(G435LeDevPids, g435LeVidpidList, compareDevId);
     merge_unique_into(EGODevPids, egoVidpidList, compareDevId);
+    merge_unique_into(EGO6BDevPids, ego6BVidpidList, compareDevId);
     merge_unique_into(EGOProDevPids, egoProVidpidList, compareDevId);
     merge_unique_into(EGODepthDevPids, egoDepthVidpidList, compareDevId);
     merge_unique_into(WristDevPids, wristVidpidList, compareDevId);
@@ -246,6 +259,7 @@ void DeviceSeriesInfoManager::loadXmlConfig(const std::string &configFileName, b
     merge_unique_into(G330DeviceInfoList, g330DevInfoList, compareDevInfo);
     merge_unique_into(G435LeDeviceInfoList, g435LeDevInfoList, compareDevInfo);
     merge_unique_into(EGODeviceInfoList, egoDevInfoList, compareDevInfo);
+    merge_unique_into(EGODeviceInfoList, ego6BDevInfoList, compareDevInfo);
     // EGOPro names share the EGO series info list so name lookup stays unified; the PID
     // identifier lists stay split (EGODevPids vs EGOProDevPids) to drive device-class selection.
     merge_unique_into(EGODeviceInfoList, egoProDevInfoList, compareDevInfo);
@@ -277,6 +291,7 @@ void DeviceSeriesInfoManager::loadXmlConfig(const std::string &configFileName, b
     collectVidPid(g335LeVidpidList);
     collectVidPid(g435LeVidpidList);
     collectVidPid(egoVidpidList);
+    collectVidPid(ego6BVidpidList);
     collectVidPid(egoProVidpidList);
     collectVidPid(egoDepthVidpidList);
     collectVidPid(wristVidpidList);
@@ -298,6 +313,10 @@ bool isDeviceInOrbbecSeries(const std::vector<uint16_t> &deviceContainer, const 
 
 bool isEgoProDevice(uint32_t vid, uint32_t pid) {
     return isDeviceInContainer(EGOProDevPids, vid, pid);
+}
+
+bool isEgo6BDevice(uint32_t vid, uint32_t pid) {
+    return isDeviceInContainer(EGO6BDevPids, vid, pid);
 }
 
 bool isEgoDepthDevice(uint32_t vid, uint32_t pid) {
