@@ -697,9 +697,15 @@ void HttpFileServiceManager::cancelUploadTask(const std::string &taskId) const n
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &responseBody);
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, kConnectTimeoutMs);
         curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, kQuickOpTimeoutMs);
-        curl_easy_perform(curl);
+        const CURLcode curlResult = curl_easy_perform(curl);
         curl_easy_cleanup(curl);
-        LOG_DEBUG("HttpFileServiceManager: cancelled upload task {}", taskId);
+        if(curlResult == CURLE_OK) {
+            LOG_DEBUG("HttpFileServiceManager: cancellation request sent for upload task {}", taskId);
+        }
+        else {
+            LOG_DEBUG("HttpFileServiceManager: cancellation request failed for upload task {}: {}",
+                      taskId, curl_easy_strerror(curlResult));
+        }
     }
     catch(const std::exception &e) {
         LOG_WARN("HttpFileServiceManager: failed to cancel upload task {}: {}", taskId, e.what());
@@ -731,6 +737,7 @@ void HttpFileServiceManager::downloadToUrl(const std::string &devicePath,
                 // Cancelled while waiting — no slot acquired, just report and exit.
                 if(cb) cb(OB_SDCARD_DOWNLOAD_CANCELLED, name, -1, "");
                 unregisterOp(cancelFlag);
+                LOG_INFO("HttpFileServiceManager: upload cancelled before start, file={}", devicePath);
                 THROW_IO_EXCEPTION("HTTP file service: operation cancelled");
             }
             ++activeUploads_;
@@ -749,14 +756,25 @@ void HttpFileServiceManager::downloadToUrl(const std::string &devicePath,
         try {
             taskId = initiateUpload(devicePath, remoteUrl, *cancelFlag);
         }
+        catch(const std::exception &e) {
+            releaseSlot();
+            const auto st = stateFromCurrentException(*cancelFlag);
+            if(cb) cb(st, name, -1, "");
+            unregisterOp(cancelFlag);
+            LOG_ERROR("HttpFileServiceManager: failed to start upload, file={}, state={}, reason={}",
+                      devicePath, static_cast<int>(st), e.what());
+            throw;
+        }
         catch(...) {
             releaseSlot();
             const auto st = stateFromCurrentException(*cancelFlag);
             if(cb) cb(st, name, -1, "");
             unregisterOp(cancelFlag);
+            LOG_ERROR("HttpFileServiceManager: failed to start upload, file={}, state={}",
+                      devicePath, static_cast<int>(st));
             throw;
         }
-        LOG_DEBUG("HttpFileServiceManager: upload task started, taskId={}", taskId);
+        LOG_DEBUG("HttpFileServiceManager: upload started, file={}, taskId={}", devicePath, taskId);
 
         try {
             constexpr int kMaxPollRetries = 5;  // retry poll HTTP timeouts before giving up
@@ -797,6 +815,8 @@ void HttpFileServiceManager::downloadToUrl(const std::string &devicePath,
                     releaseSlot();
                     if(cb) cb(OB_SDCARD_DOWNLOAD_DONE, name, 100, status.md5);
                     unregisterOp(cancelFlag);
+                    LOG_DEBUG("HttpFileServiceManager: upload completed, file={}, taskId={}",
+                             devicePath, taskId);
                     return;
                 }
                 if(status.statusStr == "cancelled")
@@ -822,12 +842,24 @@ void HttpFileServiceManager::downloadToUrl(const std::string &devicePath,
                 std::this_thread::sleep_for(std::chrono::milliseconds(kUploadPollIntervalMs));
             }
         }
+        catch(const std::exception &e) {
+            releaseSlot();
+            if(!taskId.empty()) cancelUploadTask(taskId);
+            const auto st = stateFromCurrentException(*cancelFlag);
+            if(cb) cb(st, name, -1, "");
+            unregisterOp(cancelFlag);
+            LOG_WARN("HttpFileServiceManager: upload finished abnormally, file={}, taskId={}, state={}, reason={}",
+                     devicePath, taskId, static_cast<int>(st), e.what());
+            throw;
+        }
         catch(...) {
             releaseSlot();
             if(!taskId.empty()) cancelUploadTask(taskId);
             const auto st = stateFromCurrentException(*cancelFlag);
             if(cb) cb(st, name, -1, "");
             unregisterOp(cancelFlag);
+            LOG_WARN("HttpFileServiceManager: upload finished abnormally, file={}, taskId={}, state={}",
+                     devicePath, taskId, static_cast<int>(st));
             throw;
         }
         unregisterOp(cancelFlag);  // unreachable but kept for safety
@@ -835,6 +867,7 @@ void HttpFileServiceManager::downloadToUrl(const std::string &devicePath,
 
     if(async) {
         // Async: start background thread, swallow exception (already reported via callback).
+        LOG_DEBUG("HttpFileServiceManager: asynchronous upload scheduled, file={}", devicePath);
         std::thread([work]() {
             try { work(); }
             catch(...) { /* exception already delivered to callback */ }
