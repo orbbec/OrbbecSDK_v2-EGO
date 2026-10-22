@@ -803,6 +803,8 @@ typedef enum {
     OB_SAMPLE_RATE_32_KHZ    = 15, /**< 32Hz */
     OB_SAMPLE_RATE_400_HZ    = 16, /**< 400Hz*/
     OB_SAMPLE_RATE_800_HZ    = 17, /**< 800Hz*/
+    OB_SAMPLE_RATE_300_HZ    = 18, /**< 300Hz*/
+    OB_SAMPLE_RATE_600_HZ    = 19, /**< 600Hz*/
 } OBIMUSampleRate,
     OBGyroSampleRate, ob_gyro_sample_rate, OBAccelSampleRate, ob_accel_sample_rate, OBMagSampleRate, ob_mag_sample_rate,
     OBMagEncoderSampleRate, ob_mag_encoder_sample_rate, OB_SAMPLE_RATE;

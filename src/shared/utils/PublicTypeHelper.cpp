@@ -358,7 +358,8 @@ const std::map<uint32_t, OBFormat> fourccToOBFormat = {
 const std::map<OBIMUSampleRate, float> IMUSampleRate_Value_Map = {
     { OB_SAMPLE_RATE_1_5625_HZ, 1.5625f }, { OB_SAMPLE_RATE_3_125_HZ, 3.125f }, { OB_SAMPLE_RATE_6_25_HZ, 6.25f }, { OB_SAMPLE_RATE_12_5_HZ, 12.5f },
     { OB_SAMPLE_RATE_25_HZ, 25.f },        { OB_SAMPLE_RATE_50_HZ, 50.f },      { OB_SAMPLE_RATE_100_HZ, 100.f },  { OB_SAMPLE_RATE_200_HZ, 200.f },
-    { OB_SAMPLE_RATE_400_HZ, 400.f },      { OB_SAMPLE_RATE_500_HZ, 500.f },    { OB_SAMPLE_RATE_800_HZ, 800.f },  { OB_SAMPLE_RATE_1_KHZ, 1000.f },
+    { OB_SAMPLE_RATE_300_HZ, 300.f },      { OB_SAMPLE_RATE_400_HZ, 400.f },    { OB_SAMPLE_RATE_500_HZ, 500.f },  { OB_SAMPLE_RATE_600_HZ, 600.f },
+    { OB_SAMPLE_RATE_800_HZ, 800.f },      { OB_SAMPLE_RATE_1_KHZ, 1000.f },
     { OB_SAMPLE_RATE_2_KHZ, 2000.f },      { OB_SAMPLE_RATE_4_KHZ, 4000.f },    { OB_SAMPLE_RATE_8_KHZ, 8000.f },  { OB_SAMPLE_RATE_16_KHZ, 16000.f },
     { OB_SAMPLE_RATE_32_KHZ, 32000.f },
 };
@@ -500,7 +501,8 @@ const std::map<OBIMUSampleRate, std::string> ImuRate_Str_Map = {
     { OB_SAMPLE_RATE_50_HZ, "50_HZ" },     { OB_SAMPLE_RATE_100_HZ, "100_HZ" },       { OB_SAMPLE_RATE_200_HZ, "200_HZ" },
     { OB_SAMPLE_RATE_500_HZ, "500_HZ" },   { OB_SAMPLE_RATE_1_KHZ, "1_KHZ" },         { OB_SAMPLE_RATE_2_KHZ, "2_KHZ" },
     { OB_SAMPLE_RATE_4_KHZ, "4_KHZ" },     { OB_SAMPLE_RATE_8_KHZ, "8_KHZ" },         { OB_SAMPLE_RATE_16_KHZ, "16_KHZ" },
-    { OB_SAMPLE_RATE_32_KHZ, "32_KHZ" },   { OB_SAMPLE_RATE_400_HZ, "400_HZ" },       { OB_SAMPLE_RATE_800_HZ, "800_HZ" }
+    { OB_SAMPLE_RATE_32_KHZ, "32_KHZ" },   { OB_SAMPLE_RATE_300_HZ, "300_HZ" },       { OB_SAMPLE_RATE_400_HZ, "400_HZ" },
+    { OB_SAMPLE_RATE_600_HZ, "600_HZ" },   { OB_SAMPLE_RATE_800_HZ, "800_HZ" }
 };
 
 const std::map<OBGyroFullScaleRange, std::string> GyroFullScaleRange_STR_MAP = {
