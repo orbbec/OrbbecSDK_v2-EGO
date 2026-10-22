@@ -991,6 +991,16 @@ void ob_device_trigger_sd_card_image_capture(ob_device *device, ob_error **error
 }
 HANDLE_EXCEPTIONS_NO_RETURN(device)
 
+void ob_device_trigger_recording_task_marker(ob_device *device, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    auto propertyServer = device->device->getPropertyServer();
+    if(!propertyServer->isPropertySupported(OB_PROP_RECORDING_TASK_MARKER_BOOL, libobsensor::PROP_OP_WRITE, libobsensor::PROP_ACCESS_USER)) {
+        THROW_UNSUPPORTED_OPERATION_EXCEPTION("Recording task marker trigger is not supported");
+    }
+    propertyServer->setPropertyValueT<bool>(OB_PROP_RECORDING_TASK_MARKER_BOOL, true, libobsensor::PROP_ACCESS_USER);
+}
+HANDLE_EXCEPTIONS_NO_RETURN(device)
+
 void ob_device_set_sd_card_recording_encryption_public_key(ob_device *device, const char *public_key_pem,
                                                             uint32_t public_key_pem_size, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);

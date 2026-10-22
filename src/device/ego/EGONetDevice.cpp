@@ -183,6 +183,11 @@ void EGONetDevice::init() {
         propertyServer->registerProperty(OB_STRUCT_MULTI_DEVICE_SYNC_CONFIG, "rw", "rw", vendorAccessor.get());
         registerComponent(OB_DEV_COMPONENT_DEVICE_SYNC_CONFIGURATOR, std::make_shared<DeviceSyncConfigurator>(this, egoSupportedSyncModes));
     }
+
+    if(getFirmwareVersionInt() >= 10202) {
+        auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
+        propertyServer->registerProperty(OB_PROP_RECORDING_TASK_MARKER_BOOL, "w", "w", vendorAccessor.get());
+    }
 }
 
 void EGONetDevice::fetchDeviceInfo() {

@@ -875,6 +875,14 @@ typedef enum {
     OB_PROP_SD_CARD_IMAGE_CAPTURE_BOOL = 311,
 
     /**
+     * @brief Trigger the device-side recording task marker.
+     *
+     * @attention Write only. Set to true to trigger the configured recording task.
+     * @attention Supported by Ego firmware 1.2.2 and newer.
+     */
+    OB_PROP_RECORDING_TASK_MARKER_BOOL = 313,
+
+    /**
      * @brief Baseline calibration parameters
      */
     OB_STRUCT_BASELINE_CALIBRATION_PARAM = 1002,

@@ -294,6 +294,12 @@ public:
         Error::handle(&error);
     }
 
+    void triggerRecordingTaskMarker() const {
+        ob_error *error = nullptr;
+        ob_device_trigger_recording_task_marker(impl_, &error);
+        Error::handle(&error);
+    }
+
     void setSDCardRecordingEncryptionPublicKey(const std::string &publicKeyPem) const {
         ob_error *error = nullptr;
         ob_device_set_sd_card_recording_encryption_public_key(impl_, publicKeyPem.data(), static_cast<uint32_t>(publicKeyPem.size()), &error);

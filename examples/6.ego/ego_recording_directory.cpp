@@ -9,14 +9,21 @@
 #include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <stdexcept>
 #include <string>
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 
 namespace {
 
+constexpr uint16_t kDefaultDevicePort = 8090;
 const OBPropertyID kDirectoryPropertyId   = OB_STRUCT_FW_RECORDING_DIRECTORY;
 const OBPropertyID kFileNamePropertyId    = OB_STRUCT_FW_RECORDING_FILE_NAME;
 const OBPropertyID kDestinationPropertyId = OB_PROP_RECORDING_DESTINATION_INT;
 const OBPropertyID kActionPropertyId      = OB_PROP_RECORDING_ACTION_INT;
+const OBPropertyID kRecordingTaskMarkerPropertyId = OB_PROP_RECORDING_TASK_MARKER_BOOL;
 constexpr bool     kVerifyDirectoryReadback = true;
 
 const char *recordingDestinationToString(int32_t destination) {
@@ -286,6 +293,38 @@ void sendRecordingAction(const std::shared_ptr<ob::DataAcquisitionDevice> &devic
     }
 }
 
+std::string readInput(const char *prompt) {
+#if defined(_WIN32)
+    HANDLE consoleInput = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD  consoleMode  = 0;
+    if(consoleInput != INVALID_HANDLE_VALUE && GetConsoleMode(consoleInput, &consoleMode)) {
+        SetConsoleMode(consoleInput, consoleMode | ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT);
+    }
+#endif
+    std::cout << prompt;
+    std::string input;
+    if(!std::getline(std::cin, input)) {
+        throw std::runtime_error("Unable to read console input");
+    }
+    return input;
+}
+
+void triggerRecordingTaskMarker(const std::shared_ptr<ob::DataAcquisitionDevice> &device) {
+    if(!device->isPropertySupported(kRecordingTaskMarkerPropertyId, OB_PERMISSION_WRITE)) {
+        std::cout << "Recording task marker is not supported by this device or firmware (requires firmware >= 1.2.2)." << std::endl;
+        return;
+    }
+
+    try {
+        device->triggerRecordingTaskMarker();
+        std::cout << "Recording task marker trigger accepted." << std::endl;
+    }
+    catch(const ob::Error &error) {
+        std::cerr << "Failed to trigger recording task marker. ";
+        printError(error);
+    }
+}
+
 void printMenu() {
     std::cout << R"(
 
@@ -319,6 +358,7 @@ Firmware SD-card recording directory test
   L  Read current recording destination
   +  Send start action (SD card: start recording; host: play start-recording voice prompt)
   -  Send stop action (SD card: stop recording; host: play stop-recording voice prompt)
+  J  Trigger recording task marker (the firmware records task_start or task_end)
   ESC/Q  Exit
 )"
               << std::endl;
@@ -358,14 +398,30 @@ bool runFormatTests(const std::shared_ptr<ob::DataAcquisitionDevice> &device) {
 }  // namespace
 
 int main() try {
-    auto context = std::make_shared<ob::Context>();
-    auto list    = context->queryDeviceList();
-    if(list->getCount() == 0) {
-        std::cerr << "No device found." << std::endl;
+    ob::Context                 context;
+    std::shared_ptr<ob::Device> rawDevice;
+
+    const auto connection = readInput("Connection [u]sb / [n]etwork: ");
+    if(connection == "u" || connection == "U") {
+        auto deviceList = context.queryDeviceList();
+        if(deviceList->getCount() == 0) {
+            std::cerr << "No USB Ego-series device found." << std::endl;
+            return EXIT_FAILURE;
+        }
+        rawDevice = deviceList->getDevice(0);
+        std::cout << "Using the first connected USB device." << std::endl;
+    }
+    else if(connection == "n" || connection == "N") {
+        const auto ip = readInput("Enter device IP address: ");
+        rawDevice     = context.createNetDevice(ip.c_str(), kDefaultDevicePort);
+        std::cout << "Connected to network device " << ip << ':' << kDefaultDevicePort << std::endl;
+    }
+    else {
+        std::cerr << "Unknown connection mode. Use u or n." << std::endl;
         return EXIT_FAILURE;
     }
 
-    auto device = ob::DataAcquisitionDevice::fromDevice(list->getDevice(0));
+    auto device = ob::DataAcquisitionDevice::fromDevice(rawDevice);
     if(!device->isPropertySupported(kDirectoryPropertyId, OB_PERMISSION_READ) || !device->isPropertySupported(kDirectoryPropertyId, OB_PERMISSION_WRITE)) {
         std::cerr << "Firmware recording directory property is not supported by this device or firmware." << std::endl;
         return EXIT_FAILURE;
@@ -486,6 +542,10 @@ int main() try {
             break;
         case '-':
             sendRecordingAction(device, OB_RECORDING_ACTION_STOP);
+            break;
+        case 'j':
+        case 'J':
+            triggerRecordingTaskMarker(device);
             break;
         default:
             std::cout << "Unknown key." << std::endl;
