@@ -2498,6 +2498,9 @@ typedef enum {
     OB_EGO_ERROR_BLE_DISCONNECTED     = 1ULL << 17, /**< BLE disconnected unexpectedly. */
     OB_EGO_ERROR_FW_UPGRADE           = 1ULL << 18, /**< Firmware upgrade failed. */
     OB_EGO_ERROR_RECORD_ABORTED       = 1ULL << 19, /**< Recording aborted unexpectedly. */
+    OB_EGO_ERROR_VENC                 = 1ULL << 20, /**< Video encoder error. */
+    OB_EGO_ERROR_POWER_LOW            = 1ULL << 21, /**< Battery level is low during recording (<=20% or 3.4V). */
+    OB_EGO_ERROR_POWER_LOW_CRITICAL   = 1ULL << 22, /**< Battery level is critical during recording (<=15% or 3.3V). */
 } OBEgoErrorFlag,
     ob_ego_error_flag;
 
