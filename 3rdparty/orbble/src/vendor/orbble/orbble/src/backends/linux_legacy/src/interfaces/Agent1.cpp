@@ -1,0 +1,143 @@
+#include "orbbluez_legacy/interfaces/Agent1.h"
+
+using namespace OrbBluezLegacy;
+
+const OrbDBusLegacy::AutoRegisterInterface<Agent1> Agent1::registry{
+    "org.bluez.Agent1",
+    // clang-format off
+    [](std::shared_ptr<OrbDBusLegacy::Connection> conn, const std::string& bus_name, const std::string& path, const OrbDBusLegacy::Holder& options) -> std::shared_ptr<OrbDBusLegacy::Interface> {
+        return std::static_pointer_cast<OrbDBusLegacy::Interface>(std::make_shared<Agent1>(conn, path));
+    }
+    // clang-format on
+};
+
+Agent1::Agent1(std::shared_ptr<OrbDBusLegacy::Connection> conn, std::string path)
+    : OrbDBusLegacy::Interface(conn, "org.bluez", path, "org.bluez.Agent1") {}
+
+void Agent1::message_handle(OrbDBusLegacy::Message& msg) {
+    if (msg.get_type() == OrbDBusLegacy::Message::Type::METHOD_CALL) {
+        // To minimize the amount of repeated code, create a method return object that will be
+        // used to send the reply.
+        OrbDBusLegacy::Message reply = OrbDBusLegacy::Message::create_method_return(msg);
+
+        if (msg.get_member() == "Release") {
+            // Nothing to do
+
+        } else if (msg.get_member() == "RequestPinCode") {
+            // std::cout << "Agent1::message_handle() RequestPinCode" << std::endl;
+
+            std::string pin_code = "abc123";
+            if (OnRequestPinCode) {
+                pin_code = OnRequestPinCode();
+            }
+
+            if (!pin_code.empty()) {
+                reply.append_argument(OrbDBusLegacy::Holder::create_string(pin_code), DBUS_TYPE_STRING_AS_STRING);
+            } else {
+                reply_error(msg, "org.bluez.Error.Rejected", "User rejected the request");
+                return;
+            }
+
+        } else if (msg.get_member() == "RequestPasskey") {
+            // std::cout << "Agent1::message_handle() RequestPasskey" << std::endl;
+
+            int32_t passkey = 123456;
+            if (OnRequestPasskey) {
+                passkey = OnRequestPasskey();
+            }
+
+            if (passkey >= 0 && passkey <= 999999) {
+                reply.append_argument(OrbDBusLegacy::Holder::create_uint32(static_cast<uint32_t>(passkey)),
+                                      DBUS_TYPE_UINT32_AS_STRING);
+            } else {
+                reply_error(msg, "org.bluez.Error.Rejected", "User rejected the request");
+                return;
+            }
+
+        } else if (msg.get_member() == "DisplayPinCode") {
+            // std::cout << "Agent1::message_handle() DisplayPinCode" << std::endl;
+            OrbDBusLegacy::Holder arg_device = msg.extract();
+            OrbDBusLegacy::Holder arg_pin_code = msg.extract();
+
+            bool success = true;
+            if (OnDisplayPinCode) {
+                success = OnDisplayPinCode(arg_pin_code.get_string());
+            }
+
+            if (!success) {
+                reply_error(msg, "org.bluez.Error.Rejected", "User rejected the request");
+                return;
+            }
+
+        } else if (msg.get_member() == "DisplayPasskey") {
+            // std::cout << "Agent1::message_handle() DisplayPasskey" << std::endl;
+            OrbDBusLegacy::Holder arg_device = msg.extract();
+            OrbDBusLegacy::Holder arg_passkey = msg.extract();
+            OrbDBusLegacy::Holder arg_entered = msg.extract();
+
+            if (OnDisplayPasskey) {
+                OnDisplayPasskey(arg_passkey.get_uint32(), arg_entered.get_uint16());
+            }
+
+        } else if (msg.get_member() == "RequestConfirmation") {
+            // std::cout << "Agent1::message_handle() RequestConfirmation" << std::endl;
+            OrbDBusLegacy::Holder arg_device = msg.extract();
+            OrbDBusLegacy::Holder arg_passkey = msg.extract();
+
+            bool success = true;
+            if (OnRequestConfirmation) {
+                success = OnRequestConfirmation(arg_passkey.get_uint32());
+            }
+
+            if (!success) {
+                reply_error(msg, "org.bluez.Error.Rejected", "User rejected the request");
+                return;
+            }
+
+        } else if (msg.get_member() == "RequestAuthorization") {
+            // std::cout << "Agent1::message_handle() RequestAuthorization" << std::endl;
+            OrbDBusLegacy::Holder arg_device = msg.extract();
+
+            bool success = true;
+            if (OnRequestAuthorization) {
+                success = OnRequestAuthorization();
+            }
+
+            if (!success) {
+                reply_error(msg, "org.bluez.Error.Rejected", "User rejected the request");
+                return;
+            }
+
+        } else if (msg.get_member() == "AuthorizeService") {
+            // std::cout << "Agent1::message_handle() AuthorizeService" << std::endl;
+
+            OrbDBusLegacy::Holder arg_device = msg.extract();
+            OrbDBusLegacy::Holder arg_uuid = msg.extract();
+
+            bool success = true;
+            if (OnAuthorizeService) {
+                success = OnAuthorizeService(arg_uuid.get_string());
+            }
+
+            if (!success) {
+                reply_error(msg, "org.bluez.Error.Rejected", "User rejected the request");
+                return;
+            }
+
+        } else if (msg.get_member() == "Cancel") {
+            // std::cout << "Agent1::message_handle() Cancel" << std::endl;
+            // NOTE: Due to the blocking nature of this interface, the Cancel method won't
+            //       have any real impact on any of the callbacks, and thus will be ignored.
+
+        } else {
+            // std::cout << "Agent1::message_handle() Unknown method: " << msg.get_member() << std::endl;
+        }
+
+        _conn->send(reply);
+    }
+}
+
+void Agent1::reply_error(OrbDBusLegacy::Message& msg, const std::string& error_name, const std::string& error_message) {
+    OrbDBusLegacy::Message reply = OrbDBusLegacy::Message::create_error(msg, error_name, error_message);
+    _conn->send(reply);
+}

@@ -1,0 +1,169 @@
+#include <thread>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <string>
+
+#include <orbble/Peripheral.h>
+
+#include "AdapterLinux.h"
+#include "BuildVec.h"
+#include "BuilderBase.h"
+#include "CommonUtils.h"
+#include "PeripheralLinux.h"
+
+using namespace OrbBle;
+
+namespace {
+
+bool ShouldUseAutoDiscoveryTransport() {
+    const char* raw_value = std::getenv("ORBBLE_LINUX_SCAN_TRANSPORT");
+    if (raw_value == nullptr) {
+        return false;
+    }
+
+    std::string normalized(raw_value);
+    normalized.erase(normalized.begin(), std::find_if(normalized.begin(), normalized.end(), [](unsigned char ch) {
+        return !std::isspace(ch);
+    }));
+    normalized.erase(std::find_if(normalized.rbegin(), normalized.rend(), [](unsigned char ch) {
+        return !std::isspace(ch);
+    }).base(), normalized.end());
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+
+    return normalized == "auto";
+}
+
+}  // namespace
+
+bool AdapterLinux::bluetooth_enabled() { return adapter_->powered(); }
+
+AdapterLinux::AdapterLinux(std::shared_ptr<OrbBluez::Adapter> adapter) : adapter_(adapter) {
+    adapter_->set_on_powered_changed([this](bool powered) {
+        if (powered) {
+            SAFE_CALLBACK_CALL(this->_callback_on_power_on);
+        } else {
+            SAFE_CALLBACK_CALL(this->_callback_on_power_off);
+        }
+    });
+}
+
+AdapterLinux::~AdapterLinux() {
+    adapter_->clear_on_device_updated();
+    adapter_->clear_on_powered_changed();
+}
+
+void* AdapterLinux::underlying() const { return adapter_.get(); }
+
+std::string AdapterLinux::identifier() { return adapter_->identifier(); }
+
+BluetoothAddress AdapterLinux::address() { return adapter_->address(); }
+
+void AdapterLinux::power_on() { adapter_->powered(true); }
+
+void AdapterLinux::power_off() { adapter_->powered(false); }
+
+bool AdapterLinux::is_powered() { return adapter_->powered(); }
+
+void AdapterLinux::scan_start() {
+    {
+        std::scoped_lock lock(peripherals_mutex_);
+        seen_peripherals_.clear();
+    }
+
+    adapter_->set_on_device_updated([this](std::shared_ptr<OrbBluez::Device> device) {
+        if (!this->is_scanning_) {
+            return;
+        }
+
+        auto address = device->address();
+        std::shared_ptr<PeripheralLinux> peripheral;
+        bool is_new_peripheral = false;
+
+        {
+            std::scoped_lock lock(this->peripherals_mutex_);
+            if (this->peripherals_.count(address) == 0) {
+                // If the incoming peripheral has never been seen before, create and save a reference to it.
+                auto base_peripheral = std::make_shared<PeripheralLinux>(device, this->adapter_);
+                this->peripherals_.insert(std::make_pair(address, base_peripheral));
+            }
+
+            // Update the received advertising data.
+            peripheral = this->peripherals_.at(address);
+
+            // Check if the device has been seen before, to forward the correct call to the user.
+            is_new_peripheral = this->seen_peripherals_.count(address) == 0;
+            if (is_new_peripheral) {
+                // Store it in our table of seen peripherals
+                this->seen_peripherals_.insert(std::make_pair(address, peripheral));
+            }
+        }
+
+        Peripheral public_peripheral = Factory::build(peripheral);
+        if (is_new_peripheral) {
+            SAFE_CALLBACK_CALL(this->_callback_on_scan_found, public_peripheral);
+        } else {
+            SAFE_CALLBACK_CALL(this->_callback_on_scan_updated, public_peripheral);
+        }
+    });
+
+    OrbBluez::Adapter::DiscoveryFilter filter;
+    filter.Transport = ShouldUseAutoDiscoveryTransport()
+                           ? OrbBluez::Adapter::DiscoveryFilter::TransportType::AUTO
+                           : OrbBluez::Adapter::DiscoveryFilter::TransportType::LE;
+    adapter_->discovery_filter(filter);
+
+    // Start scanning and notify the user.
+    adapter_->discovery_start();
+
+    SAFE_CALLBACK_CALL(this->_callback_on_scan_start);
+    is_scanning_ = true;
+}
+
+void AdapterLinux::scan_stop() {
+    adapter_->discovery_stop();
+    is_scanning_ = false;
+    SAFE_CALLBACK_CALL(this->_callback_on_scan_stop);
+
+    // Important: Bluez might continue scanning if another process is also requesting
+    // scanning from the adapter. The use of the is_scanning_ flag is to prevent
+    // any scan updates to reach the user when not expected.
+}
+
+void AdapterLinux::scan_for(int timeout_ms) {
+    scan_start();
+    std::this_thread::sleep_for(std::chrono::milliseconds(timeout_ms));
+    scan_stop();
+}
+
+bool AdapterLinux::scan_is_active() { return is_scanning_ && adapter_->discovering(); }
+
+SharedPtrVector<PeripheralBase> AdapterLinux::scan_get_results() {
+    std::scoped_lock lock(peripherals_mutex_);
+    return Util::values(seen_peripherals_);
+}
+
+SharedPtrVector<PeripheralBase> AdapterLinux::get_paired_peripherals() {
+    SharedPtrVector<PeripheralBase> peripherals;
+
+    auto paired_list = adapter_->device_paired_get();
+    for (auto& device : paired_list) {
+        auto address = device->address();
+
+        // Reuse the cached wrapper for this device if one exists, as creating a
+        // second wrapper around the same device would clear the existing wrapper's
+        // callbacks once it gets destroyed.
+        std::scoped_lock lock(peripherals_mutex_);
+        if (peripherals_.count(address) == 0) {
+            auto base_peripheral = std::make_shared<PeripheralLinux>(device, this->adapter_);
+            peripherals_.insert(std::make_pair(address, base_peripheral));
+        }
+
+        peripherals.push_back(peripherals_.at(address));
+    }
+
+    return peripherals;
+}

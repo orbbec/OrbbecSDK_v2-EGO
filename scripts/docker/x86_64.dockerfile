@@ -21,6 +21,7 @@ RUN apt-get update -o Acquire::http::proxy=false -o Acquire::https::proxy=false 
     libssl-dev \
     libusb-1.0-0-dev \
     pkg-config \
+    libdbus-1-dev \
     libgtk-3-dev \
     libglfw3-dev \
     libgl1-mesa-dev \

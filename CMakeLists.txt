@@ -69,6 +69,10 @@ set(OB_PUBLIC_HEADERS_DIR ${CMAKE_CURRENT_LIST_DIR}/include/)
 set(OB_3RDPARTY_DIR ${CMAKE_CURRENT_LIST_DIR}/3rdparty)
 set(OB_PROJECT_ROOT_DIR ${CMAKE_CURRENT_LIST_DIR})
 
+if(OB_BUILD_ORBBLE)
+    include(cmake/orbble.cmake)
+endif()
+
 add_subdirectory(extensions)
 add_subdirectory(src)
 

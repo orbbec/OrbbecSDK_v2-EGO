@@ -1,0 +1,12 @@
+/build*/
+/release/
+/install*/
+/.vs/
+**/.gradle/
+**/.cxx/
+**/build/
+**/local.properties
+**/__pycache__/
+*.log
+*.user
+CMakeUserPresets.json

@@ -1,0 +1,12 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+exec_prefix=@CMAKE_INSTALL_PREFIX@
+libdir=@CMAKE_INSTALL_FULL_LIBDIR@
+includedir=@CMAKE_INSTALL_FULL_INCLUDEDIR@
+
+Name: OrbDBus
+Description: "A simple C++ wrapper around DBus with a commercially-friendly licence."
+Version: @orbdbus_VERSION@
+Requires: dbus-1
+Libs: -L${libdir} -lorbdbus @CMAKE_THREAD_LIBS_INIT@
+Cflags: -I${includedir} -I${includedir}/orbdbus
+Conflicts:

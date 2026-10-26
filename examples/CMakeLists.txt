@@ -79,6 +79,13 @@ if(OB_BUILD_EGO_SDCARD_MULTIPART_EXAMPLE)
     add_subdirectory(6.ego/sdcard_multipart_upload)
 endif()
 
+# ble provisioning examples (no OpenCV dependency)
+if(TARGET OrbBle::OrbBle)
+    add_subdirectory(8.orbble)
+else()
+    message(STATUS "OrbBle not built (OB_BUILD_ORBBLE=OFF); skipping 8.orbble examples.")
+endif()
+
 # lidar examples
 add_subdirectory(lidar_examples)
 

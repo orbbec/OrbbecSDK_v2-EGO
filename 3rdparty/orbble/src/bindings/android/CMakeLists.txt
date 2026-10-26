@@ -1,0 +1,6 @@
+add_library(OrbBleJni SHARED OrbBleJni.cpp)
+target_include_directories(OrbBleJni PRIVATE "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(OrbBleJni PRIVATE OrbBle::OrbBle log)
+target_link_options(OrbBleJni PRIVATE "-Wl,-z,max-page-size=16384")
+orbble_configure_target(OrbBleJni)
+install(TARGETS OrbBleJni LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})

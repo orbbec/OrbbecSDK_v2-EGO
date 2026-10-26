@@ -1,0 +1,28 @@
+function(orbble_configure_target target)
+    target_compile_features(${target} PUBLIC cxx_std_17)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /EHsc /utf-8)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+
+# Preserve the baseline Ninja dependency-prefix detection for localized MSVC.
+if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
+    set(_orb_launcher cmd.exe /d /c "${CMAKE_CURRENT_SOURCE_DIR}/scripts/msvc_utf8_launcher.cmd")
+    set(_orb_probe "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/orbble-msvc-prefix")
+    file(WRITE "${_orb_probe}.h" "\n")
+    file(WRITE "${_orb_probe}.c" "#include \"orbble-msvc-prefix.h\"\n")
+    execute_process(COMMAND ${_orb_launcher} "${CMAKE_CXX_COMPILER}" /nologo /showIncludes /c
+        "${_orb_probe}.c" "/Fo${_orb_probe}.obj"
+        ENCODING UTF-8 OUTPUT_VARIABLE _orb_output ERROR_VARIABLE _orb_error RESULT_VARIABLE _orb_result)
+    string(REGEX MATCH "(^|\n)([^:\r\n]+:[^:\r\n]+:[ \t]+)" _orb_match "${_orb_output}")
+    if(NOT _orb_result EQUAL 0 OR NOT _orb_match)
+        message(FATAL_ERROR "Unable to detect MSVC header dependency prefix: ${_orb_output}${_orb_error}")
+    endif()
+    set(CMAKE_CL_SHOWINCLUDES_PREFIX "${CMAKE_MATCH_2}")
+    foreach(_orb_language IN ITEMS C CXX)
+        set(CMAKE_${_orb_language}_CL_SHOWINCLUDES_PREFIX "${CMAKE_CL_SHOWINCLUDES_PREFIX}")
+        list(PREPEND CMAKE_${_orb_language}_COMPILER_LAUNCHER ${_orb_launcher})
+    endforeach()
+endif()

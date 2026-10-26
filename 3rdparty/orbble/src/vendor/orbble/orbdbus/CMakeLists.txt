@@ -1,0 +1,172 @@
+cmake_minimum_required(VERSION 3.21)
+
+# Only allow Linux builds
+if(NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "-- [ERROR] UNSUPPORTED SYSTEM: '${CMAKE_HOST_SYSTEM_NAME}'. OrbDBus can only be built on Linux.")
+endif()
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/prelude.cmake)
+
+project(
+    orbdbus
+    VERSION ${ORBBLE_VERSION_BASE}
+    DESCRIPTION "A simple C++ wrapper around DBus with a commercially-friendly licence."
+    LANGUAGES CXX
+)
+
+# Run prelude script to set up environment
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/epilogue.cmake)
+
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+option(ORBDBUS_INSTALL "Install OrbDBus targets and package files" ON)
+
+find_package(DBus1 REQUIRED)
+
+# Load all variables that would eventually need to be exposed to downstream projects
+if(NOT ORBDBUS_LOG_LEVEL)
+    set(ORBDBUS_LOG_LEVEL "FATAL")
+endif()
+
+set(ORBDBUS_SRC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/advanced/Interface.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/advanced/Proxy.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/base/Connection.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/base/Exceptions.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/base/Holder.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/base/Logging.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/base/Message.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/base/Path.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/base/UnixSocket.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/interfaces/Introspectable.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/interfaces/ObjectManager.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/interfaces/Properties.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/Config.cpp)
+
+# Configure the build targets
+
+add_library(orbdbus ${ORBDBUS_SRC})
+add_library(orbdbus::orbdbus ALIAS orbdbus)
+
+set_target_properties(
+    orbdbus PROPERTIES
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN YES
+    CXX_STANDARD 17
+    POSITION_INDEPENDENT_CODE ON
+    VERSION "${PROJECT_VERSION}"
+    SOVERSION "${PROJECT_VERSION_MAJOR}"
+    EXPORT_NAME orbdbus
+    OUTPUT_NAME orbdbus
+)
+
+list(APPEND PRIVATE_COMPILE_DEFINITIONS ORBDBUS_LOG_LEVEL=${ORBDBUS_LOG_LEVEL})
+
+target_compile_definitions(orbdbus PRIVATE FMT_HEADER_ONLY)
+
+target_link_libraries(orbdbus PUBLIC ${DBus1_LIBRARIES})
+
+target_include_directories(orbdbus PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(orbdbus PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../dependencies/external)
+target_include_directories(orbdbus PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../dependencies/internal/include)
+target_include_directories(orbdbus INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../dependencies/external>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/orbdbus>)
+
+append_sanitize_options("${ORBDBUS_SANITIZE}")
+
+set_property(TARGET orbdbus PROPERTY INSTALL_RPATH $ORIGIN)
+
+apply_build_options(orbdbus
+    "${PRIVATE_COMPILE_DEFINITIONS}"
+    "${PRIVATE_COMPILE_OPTIONS}"
+    "${PRIVATE_LINK_OPTIONS}"
+    "${PUBLIC_LINK_OPTIONS}")
+
+if(ORBDBUS_INSTALL)
+    set(ORBDBUS_CMAKE_INSTALL_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/orbdbus)
+
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/orbdbus.pc.in
+                ${CMAKE_CURRENT_BINARY_DIR}/orbdbus.pc @ONLY)
+
+    configure_package_config_file(
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/orbdbus-config.cmake.in
+        ${CMAKE_CURRENT_BINARY_DIR}/orbdbus-config.cmake
+        INSTALL_DESTINATION ${ORBDBUS_CMAKE_INSTALL_DIR})
+
+    write_basic_package_version_file(
+        ${CMAKE_CURRENT_BINARY_DIR}/orbdbus-config-version.cmake
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY SameMajorVersion)
+
+    install(
+        TARGETS orbdbus
+        EXPORT orbdbus-targets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+    install(
+        EXPORT orbdbus-targets
+        FILE orbdbus-targets.cmake
+        NAMESPACE orbdbus::
+        DESTINATION ${ORBDBUS_CMAKE_INSTALL_DIR})
+
+    install(
+        FILES
+            ${CMAKE_CURRENT_BINARY_DIR}/orbdbus-config.cmake
+            ${CMAKE_CURRENT_BINARY_DIR}/orbdbus-config-version.cmake
+        DESTINATION ${ORBDBUS_CMAKE_INSTALL_DIR})
+
+    install(
+        DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/include/orbdbus/
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/orbdbus)
+
+    install(
+        FILES
+            ${CMAKE_CURRENT_LIST_DIR}/../dependencies/external/kvn/kvn_safe_callback.hpp
+            ${CMAKE_CURRENT_LIST_DIR}/../dependencies/external/kvn/logfwd.hpp
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/orbdbus/kvn)
+
+    install(
+        FILES ${CMAKE_CURRENT_BINARY_DIR}/orbdbus.pc
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+endif()
+
+
+if(ORBDBUS_TEST)
+    find_package(Python3 COMPONENTS Development REQUIRED)
+    find_package(GTest REQUIRED)
+
+    add_executable(orbdbus_test
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/src/main.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/src/test_holder.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/src/test_message.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/src/test_proxy_interfaces.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/src/test_proxy_children.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/src/test_proxy_lifetime.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/src/test_path.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/src/test_unix_socket.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/test/src/helpers/PythonRunner.cpp)
+
+    target_compile_definitions(orbdbus_test PRIVATE FMT_HEADER_ONLY)
+    target_include_directories(orbdbus_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../dependencies/external)
+    target_include_directories(orbdbus_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../dependencies/internal/include)
+
+    set_target_properties(orbdbus_test PROPERTIES
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN YES
+        CXX_STANDARD 17
+        POSITION_INDEPENDENT_CODE ON
+        WINDOWS_EXPORT_ALL_SYMBOLS ON)
+
+    target_link_libraries(orbdbus_test PRIVATE orbdbus::orbdbus ${GTEST_LIBRARIES} ${Python3_LIBRARIES} pthread)
+    target_include_directories(orbdbus_test PRIVATE ${GTEST_INCLUDE_DIRS} ${Python3_INCLUDE_DIRS})
+
+    add_custom_command (TARGET orbdbus_test POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/test/python/ ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
+    )
+endif()

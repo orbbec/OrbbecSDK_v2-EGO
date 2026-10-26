@@ -38,6 +38,23 @@ Here is a brief introduction to each sample code:
 | misc | [logger](4.misc.logger)               | Use the SDK interface to set the log output level and customize the output path. |
 | misc | [metadata](4.misc.metadata)               | In this sample, users can retrieve metadata for each stream of the camera.   |
 
+### BLE Wi-Fi provisioning examples
+
+These examples provision Ego devices over Bluetooth Low Energy. Use them when the
+device has not joined a network yet and cannot be reached over USB or Ethernet.
+They are built only when the bundled OrbBle library is enabled
+(`OB_BUILD_ORBBLE=ON`, the default); pass `-DOB_BUILD_ORBBLE=OFF` to skip them.
+
+| Level | Sample                                                    | Description                                                                                                        |
+| ----- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| ble   | [orbble_scan_demo](8.orbble)                              | Scan nearby BLE devices, list them, connect, and explore Wi-Fi scan / Wi-Fi helpers / wrist Bluetooth sync actions. |
+| ble   | [orbble_demo](8.orbble)                                   | Generic BLE client: connect by name or address, then read, write, and subscribe to GATT characteristics.            |
+| ble   | [orbble_multi_device_wifi_config](8.orbble)               | Provision Wi-Fi credentials for several Ego devices in a batch and query the resulting IP addresses.                |
+
+For a device that is already reachable over USB or the network, use
+[6.ego/ego_wifi_config](6.ego) instead: it writes `OB_STRUCT_WIFI_CONFIG` through
+the normal device property path rather than over BLE.
+
 ### C language examples
 
 The listed examples at previous section are written in C++ language. Here is a brief introduction to c language examples:
