@@ -288,6 +288,27 @@ public:
         return enabled;
     }
 
+    /**
+     * @brief Set whether button-triggered recordings use the configured recording directory.
+     *
+     * @details When enabled, the button uses the same effective directory configured for
+     *          firmware recordings. When no custom directory is configured, the device
+     *          default directory is used.
+     */
+    void setButtonRecordingUseConfigDir(bool enabled) const {
+        ob_error *error = nullptr;
+        ob_device_set_button_recording_use_config_dir(impl_, enabled, &error);
+        Error::handle(&error);
+    }
+
+    /** @brief Return whether button-triggered recordings use the configured recording directory. */
+    bool isButtonRecordingUseConfigDir() const {
+        ob_error *error = nullptr;
+        const auto enabled = ob_device_get_button_recording_use_config_dir(impl_, &error);
+        Error::handle(&error);
+        return enabled;
+    }
+
     void triggerSDCardImageCapture() const {
         ob_error *error = nullptr;
         ob_device_trigger_sd_card_image_capture(impl_, &error);

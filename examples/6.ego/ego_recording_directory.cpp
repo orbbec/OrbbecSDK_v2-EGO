@@ -153,6 +153,41 @@ void readCurrentDirectory(const std::shared_ptr<ob::DataAcquisitionDevice> &devi
     }
 }
 
+void setAndVerifyButtonRecordingUseConfigDir(const std::shared_ptr<ob::DataAcquisitionDevice> &device, bool enabled) {
+    try {
+        device->setButtonRecordingUseConfigDir(enabled);
+        const auto actual = device->isButtonRecordingUseConfigDir();
+        if(actual != enabled) {
+            std::cerr << "Button recording configured-directory readback mismatch\n  expected: " << std::boolalpha << enabled
+                      << "\n  actual:   " << actual << std::noboolalpha << std::endl;
+            return;
+        }
+
+        std::cout << "Button recording configured-directory setting is " << std::boolalpha << actual << std::noboolalpha << ". "
+                  << (actual ? "Button-triggered recordings use the configured directory."
+                             : "Button-triggered recordings use the firmware default directory.")
+                  << std::endl;
+    }
+    catch(const ob::Error &error) {
+        std::cerr << "Failed to set or read the button recording configured-directory setting. ";
+        printError(error);
+    }
+}
+
+void readButtonRecordingUseConfigDir(const std::shared_ptr<ob::DataAcquisitionDevice> &device) {
+    try {
+        const auto enabled = device->isButtonRecordingUseConfigDir();
+        std::cout << "Button recording configured-directory setting: " << std::boolalpha << enabled << std::noboolalpha << ". "
+                  << (enabled ? "Button-triggered recordings use the configured directory."
+                              : "Button-triggered recordings use the firmware default directory.")
+                  << std::endl;
+    }
+    catch(const ob::Error &error) {
+        std::cerr << "Failed to read the button recording configured-directory setting. ";
+        printError(error);
+    }
+}
+
 void setAndVerifyFileName(const std::shared_ptr<ob::DataAcquisitionDevice> &device, const std::string &fileName) {
     if(!device->isPropertySupported(kFileNamePropertyId, OB_PERMISSION_WRITE)) {
         std::cout << "Firmware recording file name property is not supported for writing (requires firmware >= 1.1.8)." << std::endl;
@@ -356,6 +391,9 @@ Firmware SD-card recording directory test
   0  Set recording destination: SD card
   P  Set recording destination: host computer (action controls device voice prompts)
   L  Read current recording destination
+  U  Set button recording to use the configured directory and verify readback
+  V  Set button recording to use the firmware default directory and verify readback
+  X  Read button recording directory behavior
   +  Send start action (SD card: start recording; host: play start-recording voice prompt)
   -  Send stop action (SD card: stop recording; host: play stop-recording voice prompt)
   J  Trigger recording task marker (the firmware records task_start or task_end)
@@ -536,6 +574,18 @@ int main() try {
         case 'l':
         case 'L':
             readRecordingDestination(device);
+            break;
+        case 'u':
+        case 'U':
+            setAndVerifyButtonRecordingUseConfigDir(device, true);
+            break;
+        case 'v':
+        case 'V':
+            setAndVerifyButtonRecordingUseConfigDir(device, false);
+            break;
+        case 'x':
+        case 'X':
+            readButtonRecordingUseConfigDir(device);
             break;
         case '+':
             sendRecordingAction(device, OB_RECORDING_ACTION_START);

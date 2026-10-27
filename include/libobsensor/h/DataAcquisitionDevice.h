@@ -94,6 +94,24 @@ OB_EXPORT void ob_device_set_sd_card_recording_encryption_enabled(ob_device *dev
 OB_EXPORT bool ob_device_get_sd_card_recording_encryption_enabled(ob_device *device, ob_error **error);
 
 /**
+ * @brief Set whether button-triggered recordings use the configured recording directory.
+ *
+ * @param[in] device The device object.
+ * @param[in] enabled True to use the configured directory; false to always use the firmware default directory.
+ * @param[out] error Pointer to an error object that will be set if the operation fails.
+ */
+OB_EXPORT void ob_device_set_button_recording_use_config_dir(ob_device *device, bool enabled, ob_error **error);
+
+/**
+ * @brief Get whether button-triggered recordings use the configured recording directory.
+ *
+ * @param[in] device The device object.
+ * @param[out] error Pointer to an error object that will be set if the operation fails.
+ * @return True if button-triggered recordings use the configured directory.
+ */
+OB_EXPORT bool ob_device_get_button_recording_use_config_dir(ob_device *device, ob_error **error);
+
+/**
  * @brief Trigger the device to capture and save an image to the SD card.
  *
  * @param[in] device The device object.

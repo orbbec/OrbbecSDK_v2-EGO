@@ -26,11 +26,63 @@ uint16_t readUint16LE(const uint8_t *data) {
 
 }  // namespace
 
-FwRecordingDirectoryManager::FwRecordingDirectoryManager(IDevice *owner, std::shared_ptr<IStructureDataAccessor> vendorPropertyAccessor)
-    : DeviceComponentBase(owner),
-      vendorPropertyAccessor_(std::move(vendorPropertyAccessor)) {
-    if(!vendorPropertyAccessor_) {
-        THROW_INVALID_PARAM_EXCEPTION("Firmware recording directory vendor property accessor is null");
+FwRecordingDirectoryManager::FwRecordingDirectoryManager(IDevice *owner, std::shared_ptr<IPropertyAccessor> vendorPropertyAccessor)
+    : DeviceComponentBase(owner) {
+    vendorBasicPropertyAccessor_ = std::dynamic_pointer_cast<IBasicPropertyAccessor>(vendorPropertyAccessor);
+    vendorPropertyAccessor_      = std::dynamic_pointer_cast<IStructureDataAccessor>(std::move(vendorPropertyAccessor));
+    if(!vendorBasicPropertyAccessor_ || !vendorPropertyAccessor_) {
+        THROW_INVALID_PARAM_EXCEPTION("Firmware recording vendor property accessor does not support basic and structure properties");
+    }
+}
+
+void FwRecordingDirectoryManager::setPropertyValue(uint32_t propertyId, const OBPropertyValue &value) {
+    validateButtonDirectoryProperty(propertyId);
+    if(value.intValue != 0 && value.intValue != 1) {
+        THROW_INVALID_PARAM_EXCEPTION("Recording button directory setting must be false or true");
+    }
+
+    try {
+        vendorBasicPropertyAccessor_->setPropertyValue(propertyId, value);
+    }
+    catch(const libobsensor_exception &error) {
+        if(isFirmwareUnsupportedResponse(error)) {
+            THROW_UNSUPPORTED_OPERATION_EXCEPTION("Firmware does not support OB_PROP_RECORDING_BUTTON_USE_CONFIGURED_DIRECTORY_BOOL");
+        }
+        throw;
+    }
+}
+
+void FwRecordingDirectoryManager::getPropertyValue(uint32_t propertyId, OBPropertyValue *value) {
+    validateButtonDirectoryProperty(propertyId);
+    if(!value) {
+        THROW_INVALID_PARAM_EXCEPTION("Recording button directory value output is null");
+    }
+
+    try {
+        vendorBasicPropertyAccessor_->getPropertyValue(propertyId, value);
+    }
+    catch(const libobsensor_exception &error) {
+        if(isFirmwareUnsupportedResponse(error)) {
+            THROW_UNSUPPORTED_OPERATION_EXCEPTION("Firmware does not support OB_PROP_RECORDING_BUTTON_USE_CONFIGURED_DIRECTORY_BOOL");
+        }
+        throw;
+    }
+}
+
+void FwRecordingDirectoryManager::getPropertyRange(uint32_t propertyId, OBPropertyRange *range) {
+    validateButtonDirectoryProperty(propertyId);
+    if(!range) {
+        THROW_INVALID_PARAM_EXCEPTION("Recording button directory range output is null");
+    }
+
+    try {
+        vendorBasicPropertyAccessor_->getPropertyRange(propertyId, range);
+    }
+    catch(const libobsensor_exception &error) {
+        if(isFirmwareUnsupportedResponse(error)) {
+            THROW_UNSUPPORTED_OPERATION_EXCEPTION("Firmware does not support OB_PROP_RECORDING_BUTTON_USE_CONFIGURED_DIRECTORY_BOOL");
+        }
+        throw;
     }
 }
 
@@ -83,6 +135,22 @@ std::vector<uint8_t> FwRecordingDirectoryManager::getStructureData(uint32_t prop
             return {};
         }
         throw;
+    }
+}
+
+bool FwRecordingDirectoryManager::isFirmwareUnsupportedResponse(const libobsensor_exception &error) {
+    if(error.getStatus() != OB_ERROR_DEVICE_RESPONSE_ERROR) {
+        return false;
+    }
+
+    const auto message = std::string(error.what());
+    return message.find("errorCode: 1,") != std::string::npos || message.find("errorCode: 2,") != std::string::npos
+           || message.find("errorCode: 6,") != std::string::npos;
+}
+
+void FwRecordingDirectoryManager::validateButtonDirectoryProperty(uint32_t propertyId) {
+    if(propertyId != OB_PROP_RECORDING_BUTTON_USE_CONFIGURED_DIRECTORY_BOOL) {
+        THROW_INVALID_PARAM_EXCEPTION("Unsupported firmware recording button directory property id");
     }
 }
 

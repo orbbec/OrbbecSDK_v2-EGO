@@ -883,6 +883,19 @@ typedef enum {
     OB_PROP_RECORDING_TASK_MARKER_BOOL = 313,
 
     /**
+     * @brief Whether button-triggered recording uses the configured recording directory.
+     *
+     * @details When enabled, button-triggered recordings use the directory configured by
+     *          @ref OB_STRUCT_FW_RECORDING_DIRECTORY. If no custom directory is configured,
+     *          the firmware default directory is used. When disabled, button-triggered
+     *          recordings always use the firmware default directory.
+     *
+     * @attention Read and write. The setting takes effect for the next button-triggered
+     *            recording session.
+     */
+    OB_PROP_RECORDING_BUTTON_USE_CONFIGURED_DIRECTORY_BOOL = 314,
+
+    /**
      * @brief Baseline calibration parameters
      */
     OB_STRUCT_BASELINE_CALIBRATION_PARAM = 1002,

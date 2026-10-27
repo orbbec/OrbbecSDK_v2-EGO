@@ -981,6 +981,28 @@ bool ob_device_get_sd_card_recording_encryption_enabled(ob_device *device, ob_er
 }
 HANDLE_EXCEPTIONS_AND_RETURN(false, device)
 
+void ob_device_set_button_recording_use_config_dir(ob_device *device, bool enabled, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    auto propertyServer = device->device->getPropertyServer();
+    if(!propertyServer->isPropertySupported(OB_PROP_RECORDING_BUTTON_USE_CONFIGURED_DIRECTORY_BOOL, libobsensor::PROP_OP_WRITE,
+                                            libobsensor::PROP_ACCESS_USER)) {
+        THROW_UNSUPPORTED_OPERATION_EXCEPTION("Recording button configured-directory setting is not supported");
+    }
+    propertyServer->setPropertyValueT<bool>(OB_PROP_RECORDING_BUTTON_USE_CONFIGURED_DIRECTORY_BOOL, enabled, libobsensor::PROP_ACCESS_USER);
+}
+HANDLE_EXCEPTIONS_NO_RETURN(device, enabled)
+
+bool ob_device_get_button_recording_use_config_dir(ob_device *device, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    auto propertyServer = device->device->getPropertyServer();
+    if(!propertyServer->isPropertySupported(OB_PROP_RECORDING_BUTTON_USE_CONFIGURED_DIRECTORY_BOOL, libobsensor::PROP_OP_READ,
+                                            libobsensor::PROP_ACCESS_USER)) {
+        THROW_UNSUPPORTED_OPERATION_EXCEPTION("Recording button configured-directory setting is not supported");
+    }
+    return propertyServer->getPropertyValueT<bool>(OB_PROP_RECORDING_BUTTON_USE_CONFIGURED_DIRECTORY_BOOL, libobsensor::PROP_ACCESS_USER);
+}
+HANDLE_EXCEPTIONS_AND_RETURN(false, device)
+
 void ob_device_trigger_sd_card_image_capture(ob_device *device, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);
     auto propertyServer = device->device->getPropertyServer();
