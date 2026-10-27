@@ -6,6 +6,7 @@
 #include "IDevice.hpp"
 #include "InternalTypes.hpp"
 #include "exception/ObException.hpp"
+#include "logger/Logger.hpp"
 #include "property/InternalProperty.hpp"
 #include "utils/PublicTypeHelper.hpp"
 
@@ -147,8 +148,41 @@ void FwRecordProfileManager::setProfileList(const ob_fw_record_stream_profile *p
         THROW_INVALID_PARAM_EXCEPTION("Firmware recording profile count must be greater than zero");
     }
 
+    LOG_INFO("Setting firmware recording profile list: count={}", profileCount);
     std::vector<OBInternalStreamProfile> internalProfiles(profileCount);
     for(uint32_t i = 0; i < profileCount; ++i) {
+        const auto &profile    = profiles[i];
+        const auto  sensorType = static_cast<OBSensorType>(profile.sensorType);
+        if(isFwRecordVideoSensor(profile.sensorType)) {
+            LOG_INFO("Firmware recording profile[{}]: sensor={} ({}), video={}x{}@{}fps, format={}", i, utils::obSensorToStr(sensorType),
+                     profile.sensorType, profile.profile.video.width, profile.profile.video.height, profile.profile.video.fps,
+                     utils::obFormatToStr(static_cast<OBFormat>(profile.profile.video.formatType)));
+        }
+        else if(profile.sensorType == OB_SENSOR_ACCEL) {
+            LOG_INFO("Firmware recording profile[{}]: sensor={} ({}), accel sampleRate={}, fullScaleRange={}", i,
+                     utils::obSensorToStr(sensorType), profile.sensorType,
+                     utils::obImuRateToStr(static_cast<OBIMUSampleRate>(profile.profile.accel.sampleRate)),
+                     utils::AccelFullScaleRangeToStr(static_cast<OBAccelFullScaleRange>(profile.profile.accel.fullScaleRange)));
+        }
+        else if(profile.sensorType == OB_SENSOR_GYRO) {
+            LOG_INFO("Firmware recording profile[{}]: sensor={} ({}), gyro sampleRate={}, fullScaleRange={}", i,
+                     utils::obSensorToStr(sensorType), profile.sensorType,
+                     utils::obImuRateToStr(static_cast<OBIMUSampleRate>(profile.profile.gyro.sampleRate)),
+                     utils::GyroFullScaleRangeToStr(static_cast<OBGyroFullScaleRange>(profile.profile.gyro.fullScaleRange)));
+        }
+        else if(profile.sensorType == OB_SENSOR_MAG) {
+            LOG_INFO("Firmware recording profile[{}]: sensor={} ({}), mag sampleRate={}, fullScaleRange={}", i,
+                     utils::obSensorToStr(sensorType), profile.sensorType,
+                     utils::obImuRateToStr(static_cast<OBIMUSampleRate>(profile.profile.mag.sampleRate)),
+                     utils::MagFullScaleRangeToStr(static_cast<OBMagFullScaleRange>(profile.profile.mag.fullScaleRange)));
+        }
+        else if(profile.sensorType == OB_SENSOR_MAG_ENCODER) {
+            LOG_INFO("Firmware recording profile[{}]: sensor={} ({}), mag encoder sampleRate={}", i, utils::obSensorToStr(sensorType),
+                     profile.sensorType, utils::obImuRateToStr(static_cast<OBIMUSampleRate>(profile.profile.magEncoder.sampleRate)));
+        }
+        else {
+            LOG_INFO("Firmware recording profile[{}]: sensor={} ({})", i, utils::obSensorToStr(sensorType), profile.sensorType);
+        }
         internalProfiles[i] = toInternalFwRecordProfile(profiles[i]);
     }
 
@@ -158,6 +192,8 @@ void FwRecordProfileManager::setProfileList(const ob_fw_record_stream_profile *p
 
     auto propServer = getOwner()->getPropertyServer();
     propServer->setStructureData(OB_RAW_DATA_FW_RECORDING_PROFILE_LIST, data, PROP_ACCESS_INTERNAL);
+    LOG_INFO("Firmware recording profile list set: propertyId={}, count={}, payloadSize={} bytes",
+             static_cast<uint32_t>(OB_RAW_DATA_FW_RECORDING_PROFILE_LIST), profileCount, dataSize);
 }
 
 }  // namespace libobsensor
