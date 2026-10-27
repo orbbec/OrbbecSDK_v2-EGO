@@ -588,19 +588,22 @@ void HttpFileServiceManager::downloadToLocal(const std::string &devicePath,
                                               const std::string &localPath,
                                               SdcardDownloadProgressCallback cb, bool async) {
     auto cancelFlag = registerOp();
+    // The async worker may outlive the device component registry. Retain this
+    // manager until it has stopped using its mutexes and other member state.
+    auto self = shared_from_this();
 
     // Core work — always re-throws so the caller (sync or async wrapper) decides how to handle.
-    auto doWork = [this, devicePath, localPath, cb, cancelFlag]() {
+    auto doWork = [self, devicePath, localPath, cb, cancelFlag]() {
         try {
-            downloadSingleFileToLocal(devicePath, localPath, cb, *cancelFlag);
+            self->downloadSingleFileToLocal(devicePath, localPath, cb, *cancelFlag);
         }
         catch(...) {
             const auto st = stateFromCurrentException(*cancelFlag);
             if(cb) cb(st, devicePath, -1, "");
-            unregisterOp(cancelFlag);
+            self->unregisterOp(cancelFlag);
             throw;
         }
-        unregisterOp(cancelFlag);
+        self->unregisterOp(cancelFlag);
     };
 
     if(async) {
@@ -718,49 +721,53 @@ void HttpFileServiceManager::downloadToUrl(const std::string &devicePath,
                                             const std::string &remoteUrl,
                                             SdcardDownloadProgressCallback cb, bool async) {
     auto cancelFlag = registerOp();
+    // A detached worker must retain the manager: device/session teardown can
+    // otherwise destroy uploadSlotMutex_ while the worker is still waiting on
+    // or releasing it.
+    auto self = shared_from_this();
 
     const auto slash = devicePath.find_last_of('/');
     const std::string name = (slash == std::string::npos) ? devicePath : devicePath.substr(slash + 1);
 
-    auto work = [this, devicePath, remoteUrl, name, cb, cancelFlag]() {
+    auto work = [self, devicePath, remoteUrl, name, cb, cancelFlag]() {
         if(cb) cb(OB_SDCARD_DOWNLOAD_TRANSFERRING, name, 0, "");
 
         // Wait for an upload slot — firmware rejects > kMaxConcurrentUploads with HTTP 503.
         // Also wakes when cancel() is called so this thread can exit immediately.
         {
-            std::unique_lock<std::mutex> lock(uploadSlotMutex_);
-            uploadSlotCv_.wait(lock, [this, &cancelFlag] {
-                return activeUploads_ < kMaxConcurrentUploads ||
+            std::unique_lock<std::mutex> lock(self->uploadSlotMutex_);
+            self->uploadSlotCv_.wait(lock, [self, &cancelFlag] {
+                return self->activeUploads_ < kMaxConcurrentUploads ||
                        cancelFlag->load(std::memory_order_relaxed);
             });
             if(cancelFlag->load(std::memory_order_relaxed)) {
                 // Cancelled while waiting — no slot acquired, just report and exit.
                 if(cb) cb(OB_SDCARD_DOWNLOAD_CANCELLED, name, -1, "");
-                unregisterOp(cancelFlag);
+                self->unregisterOp(cancelFlag);
                 LOG_INFO("HttpFileServiceManager: upload cancelled before start, file={}", devicePath);
                 THROW_IO_EXCEPTION("HTTP file service: operation cancelled");
             }
-            ++activeUploads_;
+            ++self->activeUploads_;
         }
 
         // Helper: release the upload slot and wake waiting threads.
-        auto releaseSlot = [this]() noexcept {
+        auto releaseSlot = [self]() noexcept {
             {
-                std::lock_guard<std::mutex> l(uploadSlotMutex_);
-                --activeUploads_;
+                std::lock_guard<std::mutex> l(self->uploadSlotMutex_);
+                --self->activeUploads_;
             }
-            uploadSlotCv_.notify_all();
+            self->uploadSlotCv_.notify_all();
         };
 
         std::string taskId;
         try {
-            taskId = initiateUpload(devicePath, remoteUrl, *cancelFlag);
+            taskId = self->initiateUpload(devicePath, remoteUrl, *cancelFlag);
         }
         catch(const std::exception &e) {
             releaseSlot();
             const auto st = stateFromCurrentException(*cancelFlag);
             if(cb) cb(st, name, -1, "");
-            unregisterOp(cancelFlag);
+            self->unregisterOp(cancelFlag);
             LOG_ERROR("HttpFileServiceManager: failed to start upload, file={}, state={}, reason={}",
                       devicePath, static_cast<int>(st), e.what());
             throw;
@@ -769,7 +776,7 @@ void HttpFileServiceManager::downloadToUrl(const std::string &devicePath,
             releaseSlot();
             const auto st = stateFromCurrentException(*cancelFlag);
             if(cb) cb(st, name, -1, "");
-            unregisterOp(cancelFlag);
+            self->unregisterOp(cancelFlag);
             LOG_ERROR("HttpFileServiceManager: failed to start upload, file={}, state={}",
                       devicePath, static_cast<int>(st));
             throw;
@@ -781,14 +788,14 @@ void HttpFileServiceManager::downloadToUrl(const std::string &devicePath,
             int pollFailures = 0;
             while(true) {
                 if(cancelFlag->load(std::memory_order_relaxed)) {
-                    cancelUploadTask(taskId);
+                    self->cancelUploadTask(taskId);
                     throw FileServiceError(OB_SDCARD_DOWNLOAD_CANCELLED,
                                            "HTTP file service: operation cancelled");
                 }
 
                 UploadTaskStatus status;
                 try {
-                    status = pollUploadStatus(taskId, *cancelFlag);
+                    status = self->pollUploadStatus(taskId, *cancelFlag);
                     pollFailures = 0;  // reset on success
                 }
                 catch(const FileServiceError &pe) {
@@ -814,7 +821,7 @@ void HttpFileServiceManager::downloadToUrl(const std::string &devicePath,
                 if(status.statusStr == "done") {
                     releaseSlot();
                     if(cb) cb(OB_SDCARD_DOWNLOAD_DONE, name, 100, status.md5);
-                    unregisterOp(cancelFlag);
+                    self->unregisterOp(cancelFlag);
                     LOG_DEBUG("HttpFileServiceManager: upload completed, file={}, taskId={}",
                              devicePath, taskId);
                     return;
@@ -844,25 +851,25 @@ void HttpFileServiceManager::downloadToUrl(const std::string &devicePath,
         }
         catch(const std::exception &e) {
             releaseSlot();
-            if(!taskId.empty()) cancelUploadTask(taskId);
+            if(!taskId.empty()) self->cancelUploadTask(taskId);
             const auto st = stateFromCurrentException(*cancelFlag);
             if(cb) cb(st, name, -1, "");
-            unregisterOp(cancelFlag);
+            self->unregisterOp(cancelFlag);
             LOG_WARN("HttpFileServiceManager: upload finished abnormally, file={}, taskId={}, state={}, reason={}",
                      devicePath, taskId, static_cast<int>(st), e.what());
             throw;
         }
         catch(...) {
             releaseSlot();
-            if(!taskId.empty()) cancelUploadTask(taskId);
+            if(!taskId.empty()) self->cancelUploadTask(taskId);
             const auto st = stateFromCurrentException(*cancelFlag);
             if(cb) cb(st, name, -1, "");
-            unregisterOp(cancelFlag);
+            self->unregisterOp(cancelFlag);
             LOG_WARN("HttpFileServiceManager: upload finished abnormally, file={}, taskId={}, state={}",
                      devicePath, taskId, static_cast<int>(st));
             throw;
         }
-        unregisterOp(cancelFlag);  // unreachable but kept for safety
+        self->unregisterOp(cancelFlag);  // unreachable but kept for safety
     };
 
     if(async) {

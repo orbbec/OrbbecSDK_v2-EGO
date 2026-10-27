@@ -17,7 +17,8 @@
 
 namespace libobsensor {
 
-class HttpFileServiceManager : public IHttpFileServiceManager {
+class HttpFileServiceManager : public IHttpFileServiceManager,
+                               public std::enable_shared_from_this<HttpFileServiceManager> {
 public:
     HttpFileServiceManager(IDevice *owner, std::string deviceIp);
     ~HttpFileServiceManager() noexcept override = default;
