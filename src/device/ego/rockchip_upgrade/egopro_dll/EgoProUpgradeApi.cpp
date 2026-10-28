@@ -62,8 +62,57 @@ bool cancelled() {
     return g_cancel != NULL && *g_cancel != 0;
 }
 
+const char *upgradePromptName(ENUM_UPGRADE_PROMPT prompt) {
+    switch(prompt) {
+    case TESTDEVICE_START: return "TESTDEVICE_START";
+    case TESTDEVICE_FAIL: return "TESTDEVICE_FAIL";
+    case TESTDEVICE_PASS: return "TESTDEVICE_PASS";
+    case CHECKCHIP_START: return "CHECKCHIP_START";
+    case CHECKCHIP_FAIL: return "CHECKCHIP_FAIL";
+    case CHECKCHIP_PASS: return "CHECKCHIP_PASS";
+    case GETFLASHINFO_START: return "GETFLASHINFO_START";
+    case GETFLASHINFO_FAIL: return "GETFLASHINFO_FAIL";
+    case GETFLASHINFO_PASS: return "GETFLASHINFO_PASS";
+    case PREPAREIDB_START: return "PREPAREIDB_START";
+    case PREPAREIDB_FAIL: return "PREPAREIDB_FAIL";
+    case PREPAREIDB_PASS: return "PREPAREIDB_PASS";
+    case WAITLOADER_START: return "WAITLOADER_START";
+    case WAITLOADER_FAIL: return "WAITLOADER_FAIL";
+    case WAITLOADER_PASS: return "WAITLOADER_PASS";
+    case DOWNLOADIDBLOCK_START: return "DOWNLOADIDBLOCK_START";
+    case DOWNLOADIDBLOCK_FAIL: return "DOWNLOADIDBLOCK_FAIL";
+    case DOWNLOADIDBLOCK_PASS: return "DOWNLOADIDBLOCK_PASS";
+    case DOWNLOADIMAGE_START: return "DOWNLOADIMAGE_START";
+    case DOWNLOADIMAGE_FAIL: return "DOWNLOADIMAGE_FAIL";
+    case DOWNLOADIMAGE_PASS: return "DOWNLOADIMAGE_PASS";
+    case RESETDEVICE_START: return "RESETDEVICE_START";
+    case RESETDEVICE_FAIL: return "RESETDEVICE_FAIL";
+    case RESETDEVICE_PASS: return "RESETDEVICE_PASS";
+    default: return "UNKNOWN";
+    }
+}
+
+bool isFailedPrompt(ENUM_UPGRADE_PROMPT prompt) {
+    switch(prompt) {
+    case TESTDEVICE_FAIL:
+    case CHECKCHIP_FAIL:
+    case GETFLASHINFO_FAIL:
+    case PREPAREIDB_FAIL:
+    case WAITLOADER_FAIL:
+    case DOWNLOADIDBLOCK_FAIL:
+    case DOWNLOADIMAGE_FAIL:
+    case RESETDEVICE_FAIL:
+        return true;
+    default:
+        return false;
+    }
+}
+
 // UpgradeStepPromptCB: coarse step transitions.
 void stepPrompt(uint_32 /*layer*/, ENUM_UPGRADE_PROMPT prompt, uint_32 /*old*/) {
+    if(isFailedPrompt(prompt)) {
+        LOG_ERROR("EgoPro RockUSB upgrade step failed: {} (prompt={})", upgradePromptName(prompt), static_cast<int>(prompt));
+    }
     switch(prompt) {
     case DOWNLOADIMAGE_START:
         emit(1, "Downloading image...");
@@ -127,24 +176,38 @@ extern "C" EGOPRO_API int egopro_rk_upgrade_file(const char *image_path, egopro_
             throw 0;
         }
 
-        // Enumerate RockUSB devices and locate the EgoPro download gadget.
+        // Enumerate all compatible RockUSB devices. Keep this log because an
+        // upgrade invocation may coexist with both EgoPro and UMI boot devices.
         scan = new CRKScan();
         scan->Search(RKUSB_MASKROM | RKUSB_LOADER);
 
         STRUCT_RKDEVICE_DESC desc;
         bool                 found = false;
-        for(int i = 0; i < scan->DEVICE_COUNTS; ++i) {
+        const int            deviceCount = scan->DEVICE_COUNTS;
+        for(int i = 0; i < deviceCount; ++i) {
             STRUCT_RKDEVICE_DESC d;
-            if(scan->GetDevice(d, i) && d.usVid == EGOPRO_VID && (d.usPid == EGOPRO_PID || d.usPid == UMI_FINGER_PID)) {
-                desc  = d;
-                found = true;
-                break;
+            if(!scan->GetDevice(d, i)) {
+                LOG_WARN("Failed to read RockUSB scan candidate at index {}", i);
+                continue;
+            }
+            if(d.usVid == EGOPRO_VID && (d.usPid == EGOPRO_PID || d.usPid == UMI_FINGER_PID)) {
+                LOG_INFO("RockUSB upgrade candidate: index={}, vid={}, pid={}, serial='{}', path='{}', location={}", i, d.usVid, d.usPid,
+                         d.strSerial, d.strDevPath, d.uiLocationID);
+                // Preserve the original first-match behavior, while continuing
+                // the scan so diagnostics reveal every competing candidate.
+                if(!found) {
+                    desc  = d;
+                    found = true;
+                }
             }
         }
         if(!found) {
+            LOG_ERROR("No compatible EgoPro/UMI RockUSB device found among {} scanned device(s)", deviceCount);
             result = -3;  // device not present
             throw 0;
         }
+        LOG_INFO("RockUSB upgrade selected device: vid={}, pid={}, serial='{}', path='{}', location={}", desc.usVid, desc.usPid, desc.strSerial,
+                 desc.strDevPath, desc.uiLocationID);
 
         // [V2] The scanner cannot resolve the chip for 0x2207; take it from the image.
         desc.emDeviceType = image->SupportDevice;
@@ -213,7 +276,14 @@ extern "C" EGOPRO_API int egopro_rk_upgrade_file(const char *image_path, egopro_
             throw 0;
         }
 
-        result = upgrade->Run() ? 0 : -8;
+        if(upgrade->Run()) {
+            result = 0;
+        }
+        else {
+            LOG_ERROR("RockUSB upgrade failed for selected device: vid={}, pid={}, serial='{}', path='{}', location={}, deviceError={}", desc.usVid,
+                      desc.usPid, desc.strSerial, desc.strDevPath, desc.uiLocationID, device->GetError());
+            result = -8;
+        }
     }
     catch(...) {
         // result already carries the specific error code.
