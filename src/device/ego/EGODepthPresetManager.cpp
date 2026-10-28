@@ -97,7 +97,6 @@ EGODepthPresetManager::EGODepthPresetManager(IDevice *owner) : DeviceComponentBa
                 currentPresetName_ = kCustomPresetName;
             }
         });
-        TRY_EXECUTE({ storeCurrentParamsAsCustomPreset(kCustomPresetName); });
     }
 }
 
