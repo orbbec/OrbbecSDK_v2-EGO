@@ -27,11 +27,11 @@ EGODepthPresetManager::EGODepthPresetManager(IDevice *owner) : DeviceComponentBa
         availablePresets_.push_back({ item.mode.name, item.version });
     }
 
-    if(availablePresets_.size() > 0) {
-        currentPresetName_ = availablePresets_[0].name;
-        // switch to the exact first item, a name-only switch would select the latest version among same-name modes
-        depthWorkModeManager->switchDepthWorkMode(currentPresetName_, availablePresets_[0].version);
-    }
+    // Preserve the work mode that firmware reports.  This manager is recreated
+    // during a depth-work-mode switch; selecting the first available preset here
+    // would immediately overwrite Factory Calib with Default after device reset.
+    const auto &currentWorkMode = depthWorkModeManager->getCurrentDepthWorkMode();
+    currentPresetName_          = currentWorkMode.mode.name;
 
     if(!owner->isPlaybackDevice()) {
         auto                  propServer = owner->getPropertyServer();

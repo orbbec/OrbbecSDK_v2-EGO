@@ -100,6 +100,13 @@ void EGODepthDepthWorkModeManager::switchDepthWorkMode(const OBDepthWorkModeV2_I
 
     // refresh device error state after depth work mode changed
     TRY_EXECUTE({ owner->fetchDeviceErrorState(); });
+
+    // The two EGO Depth work modes expose different sensor sets.  In particular,
+    // Default removes the left/right IR sensors while Factory Calib removes the
+    // depth sensor.  Recreate the device so EGODepthDevice::fixSensorList() is
+    // applied to the newly selected mode; without this the Viewer keeps the
+    // sensor tree that was built for the previous mode.
+    owner->reset();
 }
 
 void EGODepthDepthWorkModeManager::fetchDepthWorkModeList() {
