@@ -1,10 +1,8 @@
 # ============================================================
-# TN2608-A-250201157 / params_cam_1920x1200.yaml —— **四个模组**（cam_0 .. cam_3），整幅标定
-# 与同目录 params_cam.yaml（sensor 1920x1200 上的居中子窗口 1600x1200 标定，§4.10）**等价**：
-#   cx = 子窗口标定值 + 160，cy 不变；fx/fy/畸变/外参完全沿用。
-# 用途：验证"同一份 convert_config.json 同时服务两代标定"——两份标定生成的 convert_params.json
-#       指纹与内容应完全一致（config 全量 lock=true，裁剪值来自 config）。
-# cam_2 / cam_3 为四模组场景补的样例数据（第二对模组，垂直偏移 60 mm），非真实标定输出。
+# Camera calibration data for EGO-4B / DCD111-523 (format_version "1.0").
+#
+# Cameras: cam_0 IR_L 1920x1200 KB, cam_1 IR_R 1920x1200 KB, cam_2 IR_L_top 1920x1200 KB, cam_3 IR_R_top 1920x1200 KB
+# Reference camera: cam_0. Chart: Ux. Calibrated: 2026-8-28.
 # ============================================================
 calibration_info:
   format_version: 1.0
@@ -136,3 +134,4 @@ cameras:
         - [-0.00311304, -0.00035554, 0.99999509]
       translation: [-119.09679114, 60.00000000, -0.32722539]
     vcm_code: 0
+

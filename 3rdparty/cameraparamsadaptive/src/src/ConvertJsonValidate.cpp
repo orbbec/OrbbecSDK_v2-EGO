@@ -1,3 +1,6 @@
+// Copyright (c) Orbbec Inc. All Rights Reserved.
+// Licensed under the MIT License.
+
 /**
  * @file ConvertJsonValidate.cpp
  * @brief Implementation of convert.json validation.
@@ -5,7 +8,7 @@
 
 #include "camadapt/ConvertJsonValidate.h"
 
-#include "camadapt/ConvertJsonGen.h"  // computeFingerprint() for check b2 (§3.6)
+#include "camadapt/ConvertJsonGen.h"  // computeFingerprint() for check b2
 
 #include "nlohmann/json.hpp"
 
@@ -45,7 +48,7 @@ bool parseMajorMinor(const std::string &version, int &major, int &minor) {
 }
 
 /**
- * @brief Parse a ConvertConfig from a nlohmann::json object (flat layout, §3.1).
+ * @brief Parse a ConvertConfig from a nlohmann::json object (flat layout).
  */
 ConvertConfig fromJson(const nlohmann::json &j) {
     ConvertConfig config;
@@ -53,9 +56,22 @@ ConvertConfig fromJson(const nlohmann::json &j) {
     config.format_version   = j.value("format_version", "");
     config.file_type        = j.value("file_type", "");
     config.fingerprint      = j.value("fingerprint", "");
-    config.body_fingerprint = j.value("body_fingerprint", "");  // params files only (§3.6 check b2)
+    config.body_fingerprint = j.value("body_fingerprint", "");  // params files only (check b2)
     config.pid              = j.value("pid", "");               // product PID (multi-product firmware)
     config.description      = j.value("description", "");
+
+    // Optional camera↔IMU time-shift compatibility window (firmware moved the frame timestamp
+    // from EoF to F-Sync). The three keys are one value set and are parsed leniently here;
+    // presence and JSON types are checked against the raw JSON by
+    // validateTimeShiftCompatPresence() (error 67), so a half-authored window parses into
+    // `present = false` and can never reach the computation.
+    if(j.contains("time_shift_value") && j.contains("time_shift_range") && j.contains("readout_time")
+       && j["time_shift_value"].is_number() && j["time_shift_range"].is_number() && j["readout_time"].is_number()) {
+        config.time_shift_compat.present      = true;
+        config.time_shift_compat.value        = j["time_shift_value"].get<double>();
+        config.time_shift_compat.range        = j["time_shift_range"].get<double>();
+        config.time_shift_compat.readout_time = j["readout_time"].get<double>();
+    }
 
     if(j.contains("cameras") && j["cameras"].is_array()) {
         for(const auto &camJson : j["cameras"]) {
@@ -65,9 +81,9 @@ ConvertConfig fromJson(const nlohmann::json &j) {
             cam.module = camJson.value("module", "");  // module model, lowercase (identity)
             cam.sensor_size.width  = camJson.value("sensor_width", 0);
             cam.sensor_size.height = camJson.value("sensor_height", 0);
-            cam.temp_coeff         = camJson.value("temp_coeff", 0.0);  // 0 = temperature compensation disabled (§3.7)
+            cam.temp_coeff         = camJson.value("temp_coeff", 0.0);  // 0 = temperature compensation disabled
 
-            // Read-out mirror/flip (§4.9). Parsed leniently here; whether the
+            // Read-out mirror/flip. Parsed leniently here; whether the
             // block was actually present is checked against the raw JSON by
             // validateReadoutOrientationPresence(), because a parsed CameraConfig
             // cannot distinguish "absent" from "{mirror:false, flip:false}".
@@ -95,7 +111,7 @@ ConvertConfig fromJson(const nlohmann::json &j) {
                     mode.transform.flip        = modeJson.value("flip", false);
                     mode.transform.skipping    = modeJson.value("skipping", 0);
                     mode.transform.binning     = modeJson.value("binning", 0);
-                    mode.lock                = modeJson.value("lock", true);  // lock defaults to true (§3.3)
+                    mode.lock                = modeJson.value("lock", true);  // lock defaults to true
 
                     cam.modes.push_back(mode);
                 }
@@ -123,7 +139,7 @@ double skipBinningFactor(const CameraMode &mode) {
 }
 
 /**
- * @brief Check the required per-camera read-out orientation block (design doc §4.9).
+ * @brief Check the required per-camera read-out orientation block.
  *
  * The read-out mirror/flip is a per-camera, product-structural fact that firmware
  * fills into convert_config.json. It is required so that it cannot be silently
@@ -157,7 +173,7 @@ ValidateResult validateReadoutOrientationPresence(const std::string &jsonContent
             result.error_code = 46;
             result.error_message =
                 "cameras[" + std::to_string(i) + "]: readout_orientation is required "
-                "(object with boolean mirror/flip, design doc §4.9)";
+                "(object with boolean mirror/flip)";
             return result;
         }
         const nlohmann::json &ro = camJson["readout_orientation"];
@@ -168,6 +184,84 @@ ValidateResult validateReadoutOrientationPresence(const std::string &jsonContent
                                    + "]: readout_orientation must contain boolean mirror and flip members";
             return result;
         }
+    }
+
+    return result;
+}
+
+/**
+ * @brief Check the optional camera↔IMU time-shift window against the raw JSON.
+ *
+ * The three keys are OPTIONAL (a config without them keeps the legacy passthrough), but they are
+ * ONE value set: declaring only some of them would leave the window half-applied - e.g. a value
+ * without its range has no window to test against, and a range without the read-out time has
+ * nothing to add - so a partial declaration is a config error (code 67), not a silent default.
+ *
+ * Presence and JSON types have to come from the raw JSON for the same reason
+ * validateReadoutOrientationPresence() does: a parsed ImuTimeShiftCompat cannot tell "absent" from
+ * "declared as 0", and nlohmann's value() would throw on a wrong type before any code is reported.
+ *
+ * @param jsonContent  Raw convert.json content.
+ * @return ValidateResult with valid=true when the window is absent or fully and sanely declared.
+ */
+ValidateResult validateTimeShiftCompatPresence(const std::string &jsonContent) {
+    ValidateResult result;
+    result.valid      = true;
+    result.error_code = 0;
+
+    nlohmann::json j;
+    try {
+        j = nlohmann::json::parse(jsonContent, nullptr, true, true);
+    } catch(const std::exception &) {
+        return result;  // malformed JSON is reported by validateJsonFormat()
+    }
+    if(!j.is_object()) {
+        return result;  // structural checks live in validateFieldValues()
+    }
+
+    static const char *const kKeys[3] = {"time_shift_value", "time_shift_range", "readout_time"};
+    int                      declared = 0;
+    for(const char *key : kKeys) {
+        if(j.contains(key)) {
+            ++declared;
+        }
+    }
+    if(declared == 0) {
+        return result;  // no migration declared: legacy passthrough
+    }
+    if(declared != 3) {
+        result.valid      = false;
+        result.error_code = 67;
+        result.error_message =
+            "time_shift_value / time_shift_range / readout_time are one value set: declare all three or none "
+            "(found " + std::to_string(declared) + ")";
+        return result;
+    }
+    for(const char *key : kKeys) {
+        if(!j[key].is_number()) {
+            result.valid      = false;
+            result.error_code = 67;
+            result.error_message = std::string(key) + " must be a number of seconds";
+            return result;
+        }
+    }
+
+    // Arithmetic sanity: the half width and the read-out time are durations, so they cannot be
+    // negative; the centre is a timeshift and may legitimately be negative.
+    const double range   = j["time_shift_range"].get<double>();
+    const double readout = j["readout_time"].get<double>();
+    if(std::isfinite(range) && range < 0.0) {
+        result.valid         = false;
+        result.error_code    = 67;
+        result.error_message = "time_shift_range must be >= 0 (seconds, the HALF width of the window), got "
+                             + std::to_string(range);
+        return result;
+    }
+    if(std::isfinite(readout) && readout < 0.0) {
+        result.valid         = false;
+        result.error_code    = 67;
+        result.error_message = "readout_time must be >= 0 (seconds of full-frame read-out), got " + std::to_string(readout);
+        return result;
     }
 
     return result;
@@ -216,7 +310,7 @@ ConvertConfig parseConvertConfigFile(const std::string &path) {
 ValidateResult validateFieldValues(const ConvertConfig &config) {
     ValidateResult result;
 
-    // Check format_version (design doc §3.6 / §7.7): the version must be inside the window
+    // Check format_version: the version must be inside the window
     // this build understands. Below the minimum the file predates fields/behaviour the
     // library assumes; above the current version it was written by a newer tool whose rules
     // this build does not know — and since unknown JSON keys are ignored silently, loading
@@ -256,12 +350,41 @@ ValidateResult validateFieldValues(const ConvertConfig &config) {
         }
     }
 
-    // Check file_type (design doc §3.6): "config" or "params"
+    // Check file_type: "config" or "params"
     if(config.file_type != "config" && config.file_type != "params") {
         result.valid         = false;
         result.error_code    = 12;
         result.error_message = "file_type must be \"config\" or \"params\", got \"" + config.file_type + "\"";
         return result;
+    }
+
+    // Check the optional camera↔IMU time-shift window (firmware EoF -> F-Sync migration).
+    // Absent = no migration = legacy passthrough. Present = the three values must be usable:
+    // finite, and the two durations non-negative. Presence/JSON-type problems are reported
+    // against the raw JSON (code 67) by validateConvertJson()'s last step.
+    if(config.time_shift_compat.present) {
+        const ImuTimeShiftCompat &ts = config.time_shift_compat;
+        if(!std::isfinite(ts.value) || !std::isfinite(ts.range) || !std::isfinite(ts.readout_time)) {
+            result.valid      = false;
+            result.error_code = 67;
+            result.error_message =
+                "time_shift_value / time_shift_range / readout_time must be finite numbers of seconds";
+            return result;
+        }
+        if(ts.range < 0.0) {
+            result.valid         = false;
+            result.error_code    = 67;
+            result.error_message = "time_shift_range must be >= 0 (seconds, the HALF width of the window), got "
+                                 + std::to_string(ts.range);
+            return result;
+        }
+        if(ts.readout_time < 0.0) {
+            result.valid         = false;
+            result.error_code    = 67;
+            result.error_message = "readout_time must be >= 0 (seconds of full-frame read-out), got "
+                                 + std::to_string(ts.readout_time);
+            return result;
+        }
     }
 
     // Check cameras array
@@ -275,7 +398,7 @@ ValidateResult validateFieldValues(const ConvertConfig &config) {
     // Camera ids must be unique: SensorSizeConfig / ModuleIdConfig / ReadoutStateConfig are
     // keyed by camera id, so two cameras sharing one id would be silently collapsed into one
     // entry and the second camera's modes would be checked against the first camera's sensor
-    // and module (§3.6).
+    // and module.
     std::set<std::string> cameraIds;
 
     for(size_t camIdx = 0; camIdx < config.cameras.size(); ++camIdx) {
@@ -311,7 +434,7 @@ ValidateResult validateFieldValues(const ConvertConfig &config) {
             return result;
         }
 
-        // Temperature compensation coefficient must be finite (§3.7)
+        // Temperature compensation coefficient must be finite
         if(!std::isfinite(cam.temp_coeff)) {
             result.valid         = false;
             result.error_code    = 70;
@@ -319,7 +442,7 @@ ValidateResult validateFieldValues(const ConvertConfig &config) {
             return result;
         }
 
-        // Check mode name uniqueness and output resolution uniqueness (§3.6)
+        // Check mode name uniqueness and output resolution uniqueness
         std::set<std::string> modeNames;
         std::set<std::string> outputSizes;
         for(size_t modeIdx = 0; modeIdx < cam.modes.size(); ++modeIdx) {
@@ -441,7 +564,7 @@ ValidateResult validateFieldValues(const ConvertConfig &config) {
                 }
             }
 
-            // Bayer-grid alignment (design doc §3.6 / §4.5): the crop origin and
+            // Bayer-grid alignment: the crop origin and
             // size must be multiples of kCropAlignment, otherwise a colour
             // sensor's phase is shifted and the resulting image is corrupted.
             const int cropX = mode.transform.crop.x;
@@ -456,7 +579,7 @@ ValidateResult validateFieldValues(const ConvertConfig &config) {
                 result.error_message =
                     modePrefix + ": crop (x=" + std::to_string(cropX) + ", y=" + std::to_string(cropY)
                     + ", w=" + std::to_string(cropW) + ", h=" + std::to_string(cropH) + ") must be a multiple of "
-                    + std::to_string(kCropAlignment) + " (Bayer alignment, design doc §4.5)";
+                    + std::to_string(kCropAlignment) + " (Bayer alignment)";
                 return result;
             }
 
@@ -468,16 +591,16 @@ ValidateResult validateFieldValues(const ConvertConfig &config) {
                 result.valid      = false;
                 result.error_code = 45;
                 result.error_message =
-                    modePrefix + ": (sensor − crop) must be a multiple of " + std::to_string(kCropAlignment)
-                    + " (sensor " + std::to_string(cam.sensor_size.width) + "×" + std::to_string(cam.sensor_size.height)
-                    + ", crop " + std::to_string(cropW) + "×" + std::to_string(cropH)
+                    modePrefix + ": (sensor - crop) must be a multiple of " + std::to_string(kCropAlignment)
+                    + " (sensor " + std::to_string(cam.sensor_size.width) + "x" + std::to_string(cam.sensor_size.height)
+                    + ", crop " + std::to_string(cropW) + "x" + std::to_string(cropH)
                     + "); a mirrored crop origin would land off the Bayer grid";
                 return result;
             }
         }
     }
 
-    // Check b2 (design doc §3.6): a params file must be internally consistent — its body
+    // Check b2: a params file must be internally consistent — its body
     // must still hash to the `body_fingerprint` it carries. This is what catches a
     // tampered, truncated or half-flashed body: `fingerprint` only proves the file came
     // from the config (and legitimately differs from the body, because lock=false modes
@@ -541,7 +664,7 @@ ValidateResult validateConsistency(const ConvertConfig &config) {
                 result.error_code = 50;
                 std::ostringstream oss;
                 oss << prefix << ": width " << actualW << " does not match expected " << expectedW
-                    << " (crop=" << t.crop.width << "×" << t.crop.height << ", scale=" << t.scale.x << "×" << t.scale.y
+                    << " (crop=" << t.crop.width << "x" << t.crop.height << ", scale=" << t.scale.x << "x" << t.scale.y
                     << ", rotate=" << rotVal << ", sbFactor=" << sbFactor << ")";
                 result.error_message = oss.str();
                 return result;
@@ -552,7 +675,7 @@ ValidateResult validateConsistency(const ConvertConfig &config) {
                 result.error_code = 51;
                 std::ostringstream oss;
                 oss << prefix << ": height " << actualH << " does not match expected " << expectedH
-                    << " (crop=" << t.crop.width << "×" << t.crop.height << ", scale=" << t.scale.x << "×" << t.scale.y
+                    << " (crop=" << t.crop.width << "x" << t.crop.height << ", scale=" << t.scale.x << "x" << t.scale.y
                     << ", rotate=" << rotVal << ", sbFactor=" << sbFactor << ")";
                 result.error_message = oss.str();
                 return result;
@@ -657,7 +780,7 @@ ValidateResult validateCalibrationSensor(const CalibrationData &calib, const Sen
         const int dh = sensorSize.height - cam.image_size.height;
 
         // The calibration may use the full sensor or a CENTRED sub-window of it with no
-        // scaling (design doc §4.10) — e.g. early TN2608-A-250201157 units calibrated at
+        // scaling (centred sub-window calibration) — e.g. early production units calibrated at
         // 1600x1200 on a 1920x1200 sensor. Reject anything larger, and reject a
         // sub-window whose centring offset would not be an integer.
         if(dw < 0 || dh < 0) {
@@ -886,10 +1009,17 @@ ValidateResult validateConvertJson(const std::string &jsonContent) {
         return consistencyResult;
     }
 
-    // Step 5: Required per-camera read-out orientation (design doc §4.9). Checked
+    // Step 5: Required per-camera read-out orientation. Checked
     // last and against the raw JSON, because a parsed CameraConfig cannot express
-    // "absent"; keeping it last preserves the pre-existing error codes.
-    return validateReadoutOrientationPresence(jsonContent);
+    // "absent"; keeping it last keeps the earlier checks' error codes first.
+    ValidateResult readoutResult = validateReadoutOrientationPresence(jsonContent);
+    if(!readoutResult.valid) {
+        return readoutResult;
+    }
+
+    // Step 6: Optional camera↔IMU time-shift window (all three keys or none, numbers of seconds,
+    // non-negative durations). Also raw-JSON based, for the same "absent vs declared 0" reason.
+    return validateTimeShiftCompatPresence(jsonContent);
 }
 
 }  // namespace camadapt

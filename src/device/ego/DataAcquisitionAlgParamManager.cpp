@@ -250,23 +250,6 @@ std::vector<OBStreamType> getCandidateStreamsFromDeviceSensors(IDevice *owner) {
     return candidateStreams;
 }
 
-bool dumpRawTextToFile(const std::string &fileName, const std::string &content) {
-    auto dumpDir = utils::joinPaths(utils::getCurrentWorkDirectory(), "ego_raw_params");
-    if(!utils::checkDir(dumpDir.c_str()) && utils::mkDirs(dumpDir.c_str()) != 0) {
-        LOG_WARN("Failed to create dump dir: {}", dumpDir);
-        return false;
-    }
-
-    auto filePath = utils::joinPaths(dumpDir, fileName);
-    if(!camadapt::writeTextFile(filePath, content)) {
-        LOG_WARN("Failed to dump raw text file: {}", filePath);
-        return false;
-    }
-
-    LOG_INFO("Dumped raw property text to {}", filePath);
-    return true;
-}
-
 bool isResolutionSupportedForCamera(const camadapt::ConvertConfig &config, const std::string &cameraId, int width, int height) {
     auto supportedCameras = camadapt::listCamerasSupportingResolution(config, width, height);
     return std::find(supportedCameras.begin(), supportedCameras.end(), cameraId) != supportedCameras.end();
@@ -380,16 +363,6 @@ void DataAcquisitionAlgParamManager::fetchParamFromDevice() {
     }
     if(!hasConvertParamsRaw) {
         LOG_WARN("OB_RAW_DATA_CONVERT_PARAMS is unavailable");
-    }
-
-    if(hasAlignCalibYaml) {
-        dumpRawTextToFile("align_calib.yaml", alignCalibYaml);
-    }
-    if(hasImuCalibYaml) {
-        dumpRawTextToFile("imu_calib.yaml", imuCalibYaml);
-    }
-    if(hasConvertParamsRaw) {
-        dumpRawTextToFile("convert_params.json", convertParamsJson);
     }
 
     if(hasAlignCalibYaml) {

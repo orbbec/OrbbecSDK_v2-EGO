@@ -1,3 +1,6 @@
+// Copyright (c) Orbbec Inc. All Rights Reserved.
+// Licensed under the MIT License.
+
 /**
  * @file ConvertJsonGen.cpp
  * @brief Implementation of convert.json generation and semantic fingerprinting.
@@ -32,14 +35,14 @@ namespace {
  * scale is stored as double, but its source values are config decimals that
  * only need single-precision resolution. Compare with the float epsilon so a
  * near-1.0 value (e.g. 0.9999999) still counts as no magnification while a
- * genuinely different scale (e.g. 0.5) does not (design doc §4.3).
+ * genuinely different scale (e.g. 0.5) does not.
  */
 bool isUnityScale(double v) {
     return std::fabs(v - 1.0) <= std::numeric_limits<float>::epsilon();
 }
 
 /**
- * @brief Round v to the nearest multiple of kCropAlignment (design doc §4.5).
+ * @brief Round v to the nearest multiple of kCropAlignment.
  *
  * Crop origins must sit on the Bayer grid, otherwise a colour sensor's phase is
  * shifted and the picture is corrupted; so the generator produces aligned
@@ -94,8 +97,8 @@ JsonObject toJson(const CameraConfig &cam) {
     j["module"]        = cam.module;   // module model, lowercase (multi-product identification)
     j["sensor_width"]  = cam.sensor_size.width;
     j["sensor_height"] = cam.sensor_size.height;
-    j["temp_coeff"]    = cam.temp_coeff;   // px/°C, 0 = temperature compensation disabled (§3.7)
-    // Read-out mirror/flip (§4.9): required, filled in memory by firmware, and it IS part of
+    j["temp_coeff"]    = cam.temp_coeff;   // px/°C, 0 = temperature compensation disabled
+    // Read-out mirror/flip: required, filled in memory by firmware, and it IS part of
     // the semantic fingerprint (overriding it therefore regenerates convert_params.json) and
     // IS written into convert_params.json — that is exactly how the params copy ends up
     // recording the real read-out state instead of the shipped placeholder.
@@ -120,6 +123,14 @@ JsonObject toJson(const ConvertConfig &config) {
     j["body_fingerprint"] = config.body_fingerprint;
     j["pid"]              = config.pid;   // product PID (multi-product firmware selects by pid + modules)
     j["description"]      = config.description;
+    // Optional camera↔IMU time-shift window: emitted only when declared, so a config/params file
+    // that does not use the migration keeps its exact previous byte layout (and the SDK that reads
+    // convert_params.json sees the same three keys the config carried, in seconds).
+    if(config.time_shift_compat.present) {
+        j["time_shift_value"] = config.time_shift_compat.value;
+        j["time_shift_range"] = config.time_shift_compat.range;
+        j["readout_time"]     = config.time_shift_compat.readout_time;
+    }
     j["cameras"]          = JsonObject::array();
     for(const auto &cam : config.cameras) {
         j["cameras"].push_back(toJson(cam));
@@ -161,7 +172,7 @@ ImageTransform computeTransform(const Size &sensorSize, const Size &targetSize) 
     // Crop geometry must sit on the Bayer grid (kCropAlignment): the validator rejects an
     // off-grid crop (errors 44/45), so a config generated here must be aligned or it would
     // not even load. This mirrors what the adaptive path in generateParamsJson() does —
-    // without it, e.g. 848x480 on a 1600x1300 sensor produced an odd crop height.
+    // without it, e.g. 848x480 on a 1600x1300 sensor would produce an odd crop height.
     t.crop.width  = std::max(alignFloor(static_cast<int>(std::round(cropW))), kCropAlignment);
     t.crop.height = std::max(alignFloor(static_cast<int>(std::round(cropH))), kCropAlignment);
     t.crop.x      = alignFloor((sensorSize.width - t.crop.width) / 2);
@@ -174,7 +185,7 @@ ImageTransform computeTransform(const Size &sensorSize, const Size &targetSize) 
         t.crop.y = alignFloor(sensorSize.height - t.crop.height);
     }
 
-    // Derive the scale from the ALIGNED crop so the size equation (§9.1) holds exactly:
+    // Derive the scale from the ALIGNED crop so the size equation holds exactly:
     // width == round(crop_width × scale_x). Computing it from the pre-alignment crop would
     // leave up to ~1 px of error and trip the ±0.5 px consistency check (errors 50/51).
     t.scale.x     = static_cast<double>(targetSize.width) / static_cast<double>(t.crop.width);
@@ -230,8 +241,8 @@ ConvertConfig generateConvertJson(const std::vector<CameraConfig> &cameraSpecs, 
         // Product identity and read-out state must survive generation: `module` is the
         // mandatory per-camera identity check (validateConfigIdentity(), error 65 when the
         // config declares none) and readout_orientation is what makes the params copy record
-        // the ACTUAL mirror/flip instead of a hard-coded placeholder (design doc §4.9 约定 3/5).
-        // Leaving the default here generated a config with module="" and {false,false} even
+        // the ACTUAL mirror/flip instead of a hard-coded placeholder (readout-orientation convention).
+        // Leaving the default here would generate a config with module="" and {false,false} even
         // for a mirrored module — the "image looks fine, parameters all wrong" failure mode.
         camConfig.module      = spec.module;
         camConfig.readout_orientation = spec.readout_orientation;
@@ -299,7 +310,7 @@ uint64_t fnv1a64(const std::string &data) {
  * temp_coeff (px/°C) is a floating point, but the fingerprint must be bit-identical
  * across platforms: printf %g/%f formatting is not guaranteed identical across libc
  * implementations (exponent digit count, locale decimal separator), which is exactly
- * why scale_x/scale_y were excluded from the hash. Quantizing to 1e-6 px/°C keeps the
+ * why scale_x/scale_y are excluded from the hash. Quantizing to 1e-6 px/°C keeps the
  * fingerprint:
  *  - fully deterministic (pure integer, no float formatting / locale involved);
  *  - insensitive to sub-1e-6 float noise (authoring "0.35" vs "0.3500000001" hashes
@@ -312,23 +323,44 @@ int64_t quantizeTempCoeff(double v) {
 }
 
 /**
+ * @brief Quantize a time in seconds to whole nanoseconds for deterministic fingerprinting.
+ *
+ * The time-shift window is authored in seconds (0.003 / 0.005 / 0.016). Hashing the raw doubles
+ * would need float formatting, which is not bit-identical across libc implementations/locales -
+ * exactly why scale_x/scale_y and temp_coeff are handled this way. One nanosecond is far below
+ * anything a timestamp window can care about (the values are milliseconds), and the conversion is
+ * pure integer arithmetic, so the hash is stable across platforms.
+ */
+int64_t quantizeSeconds(double v) {
+    return static_cast<int64_t>(std::llround(v * 1e9));
+}
+
+/**
  * @brief Build the canonical semantic string a config is fingerprinted by.
  *
- * Covers the fields that flow into params (design doc §3.1): format_version,
- * per-camera id/name/sensor_width/sensor_height/temp_coeff/readout_orientation,
+ * Covers the fields that flow into params: format_version, pid,
+ * per-camera id/name/module/sensor_width/sensor_height/temp_coeff/readout_orientation,
  * per-mode name/width/height/crop_x/crop_y/crop_width/crop_height/rotate/mirror/flip/
  * skipping/binning/lock. scale_x/scale_y (floating point), description and fingerprint
  * are excluded.
  *
+ * pid and module are included because several product models share one PID and differ only by
+ * the per-camera module model, so a params file generated for another product must not pass.
+ *
  * temp_coeff is included (quantized to an integer, see quantizeTempCoeff) because it
  * directly changes the output focal length and is read from the params copy at runtime,
- * so the firmware must detect config changes to it (§3.7).
+ * so the firmware must detect config changes to it.
  *
- * readout_orientation is included on purpose (§4.9): firmware fills it in memory from
+ * readout_orientation is included on purpose: firmware fills it in memory from
  * the sensor read-out registers, so a change here means the device's read-out state
  * changed and the stored convert_params.json must be regenerated — that is exactly what
  * makes the params copy record the ACTUAL state instead of the placeholder shipped in
  * the config.
+ *
+ * The optional time-shift window (time_shift_value / time_shift_range / readout_time) is
+ * included CONDITIONALLY, quantized to nanoseconds (see quantizeSeconds): a config that does not
+ * declare it hashes exactly as it did before the field existed, so shipped files stay valid,
+ * while a config that does declare it can never keep a params file generated with different values.
  */
 std::string canonicalSemanticString(const ConvertConfig &config) {
     std::ostringstream oss;
@@ -347,7 +379,7 @@ std::string canonicalSemanticString(const ConvertConfig &config) {
             << ",module=" << cam.module
             << ",sensor=" << cam.sensor_size.width << "x" << cam.sensor_size.height
             << ",temp_coeff=" << quantizeTempCoeff(cam.temp_coeff)
-            // Read-out state, filled by firmware in memory (§4.9). Fingerprinted on
+            // Read-out state, filled by firmware in memory. Fingerprinted on
             // purpose so a change regenerates convert_params.json and the params copy
             // ends up recording the actual state.
             << ",readout_mirror=" << (cam.readout_orientation.mirror ? 1 : 0)
@@ -374,6 +406,19 @@ std::string canonicalSemanticString(const ConvertConfig &config) {
                 << "]";
         }
         oss << "]";
+    }
+
+    // Optional camera↔IMU time-shift window (firmware EoF -> F-Sync migration). Appended ONLY
+    // when the config declares it, so a config/params file WITHOUT the three keys hashes exactly
+    // as it did before this field existed: every shipped convert_params.json keeps passing its own
+    // body check (error 62) after a library upgrade, and the other products' fingerprints do not
+    // move with this release. When it IS declared it must take part, because the window decides
+    // whether the written timeshift_cam_imu is rewritten: a params file generated with another
+    // readout_time would otherwise stay "valid" and silently keep the un-migrated value.
+    if(config.time_shift_compat.present) {
+        oss << ";time_shift[value=" << quantizeSeconds(config.time_shift_compat.value)
+            << ",range=" << quantizeSeconds(config.time_shift_compat.range)
+            << ",readout=" << quantizeSeconds(config.time_shift_compat.readout_time) << "]";
     }
     return oss.str();
 }
@@ -433,10 +478,10 @@ ConvertConfig generateParamsJson(const ConvertConfig &config, const CalibrationD
 
         // The calibration (params_cam.yaml) may have been done on a centred sub-window
         // of the sensor (calib image <= sensor, even difference, no scaling) — e.g. the
-        // early TN2608-A-250201157 units calibrated at 1600x1200 on a 1920x1200 sensor.
+        // early production units calibrated at 1600x1200 on a 1920x1200 sensor.
         // Crops below live in the SENSOR frame, so anchor the calibration first; a
         // calibration larger than the sensor, or one whose difference is odd (so no
-        // centred offset exists), is a hard error (design doc §4.10).
+        // centred offset exists), is a hard error.
         CameraParams anchored;
         try {
             anchored = anchorCalibrationToSensor(*calibCam, sensorSize);
@@ -476,7 +521,7 @@ ConvertConfig generateParamsJson(const ConvertConfig &config, const CalibrationD
                 idealCropX = cx - b.output_size.height / 2.0;
                 idealCropY = cy - b.output_size.width / 2.0;
             }
-            // Crop origins must land on the Bayer grid (design doc §4.5). The
+            // Crop origins must land on the Bayer grid. The
             // clamp bound is aligned down as well: clamping against an unaligned
             // bound could return an off-grid origin even for an aligned ideal.
             int maxX = alignFloor(sensorSize.width - b.transform.crop.width);
@@ -522,7 +567,7 @@ ConvertConfig generateParamsJson(const ConvertConfig &config, const CalibrationD
 
     // The body hash covers the values THIS file actually stores — i.e. after the adaptive
     // crops above were applied — so firmware can tell a tampered/corrupted body apart from
-    // an intact one (§3.6 check b2). It cannot be derived from `fingerprint`, which binds
+    // an intact one (check b2). It cannot be derived from `fingerprint`, which binds
     // the params to their SOURCE config and therefore differs from the adapted body
     // whenever a lock=false mode was recomputed.
     result.body_fingerprint = computeFingerprint(result);

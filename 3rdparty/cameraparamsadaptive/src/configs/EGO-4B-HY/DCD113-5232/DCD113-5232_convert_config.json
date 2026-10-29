@@ -1,47 +1,40 @@
 {
   // ============================================================================
-  // EGO-4B-HY / DCD113-5232（产品 PID 0x1211，项目 TN2615）
-  // 4 路，**同一整机混装两种模组 / 两种 sensor 分辨率**（§1.2 需求 8 的现成用例）。
+  // EGO-4B-HY / DCD113-5232 - convert_config.json (format_version "2.5", file_type "config")
   //
-  // 已确认规格（每路**只开放一个分辨率**，且它就是标定分辨率）：
-  //   cam_0（左相机）    / cam_1（右相机）    ：模组 rgb2616，sensor 可用区 2592x1944
-  //   cam_2（右外侧相机）/ cam_3（左外侧相机）：模组 rgb2617，sensor 可用区 1920x1200
-  //   两种分辨率混装 ⇒ 固件/示例必须**逐 cam** 上报 sensor 尺寸
-  //   （validateConfigSensor(..., SensorSizeConfig)，错误码 60）。
+  // 4 cameras, 2 module types, 2 sensor resolutions (2592x1944, 1920x1200) mixed in one unit:
+  //   cam_0  rgb2616  2592x1944  <- master camera (carries the params_imu.yaml block)
+  //   cam_1  rgb2616  2592x1944
+  //   cam_2  rgb2617  1920x1200
+  //   cam_3  rgb2617  1920x1200
+  // Each camera exposes exactly one full-frame mode, locked (crop is always 0).
   //
-  // raw 读出：**四路全部为镜像 + 翻转**（readout_orientation，§4.9；与 EGO-4B /
-  //   DCD111-523 同一编码约定），配置阶段已知，直接写实际值；该字段计入语义指纹
-  //   ⇒ params 与真实读出状态绑定。
-  //
-  // 单 mode / 整幅：每个 cam 只有一个模式，命名 `<W>x<H>_native`，crop_x=crop_y=0、
-  //   crop_width/height = 整幅、scale=1.0、rotate=0、lock=true（与 EGO-2 / DCD111-811
-  //   的"单模式整幅"风格一致）。因为只有一个分辨率，本产品**没有**"按各机主点
-  //   自适应裁剪"的空间（裁剪窗口无余量），lock=true 恒成立。
-  //
-  // 多产品固件按 **PID + 各 cam 模组型号** 选择本文件：validateConfigIdentity()（错误码
-  //   64/65）或 selectConfigByDevice()。两者都进语义指纹 ⇒ convert_params.json 会记录
-  //   产品身份，SDK 可自证。
+  // Integrator contract:
+  //  - sensor_width/height must equal the size the firmware reports (error code 60).
+  //  - module must equal the module the firmware reports (error code 65).
+  //  - pid together with the per-camera modules selects this file (error codes 64/65).
+  //  - readout_orientation takes part in the semantic fingerprint.
   // ============================================================================
   "format_version": "2.5",
-  "description": "EGO-4B-HY / DCD113-5232（cam_0/1 rgb2616 2592x1944 + cam_2/3 rgb2617 1920x1200，混装两种分辨率）",
+  "description": "EGO-4B-HY / DCD113-5232 (cam_0/1 rgb2616 2592x1944 + cam_2/3 rgb2617 1920x1200, two resolutions mixed)",
   "file_type": "config",
-  "fingerprint": "", // config 恒为空；params 写入 hash(来源 config 语义字段)（check b）。本文件语义指纹 = d0e3da3da28fdd61（example_calib 打印）
-  "body_fingerprint": "", // config 恒为空；params 写入 hash(本文件自身语义字段)（check b2，错误码 62）
-  "pid": "0x1211", // 多产品固件据此 + 各 cam 模组型号选择本文件
+  "fingerprint": "", // always empty here; the generated params records hash(source config semantic fields)
+  "body_fingerprint": "", // always empty here; the generated params records hash(its own semantic fields)
+  "pid": "0x1211", // product PID; with the per-camera module it selects this file in multi-product firmware
   "cameras": [
     {
-      "id": "cam_0", // 左相机
+      "id": "cam_0", // left camera
       "name": "0",
-      "module": "rgb2616", // 模组型号（小写）：与固件读到的模组比对（错误码 65）
+      "module": "rgb2616", // must match the module the firmware reports (error code 65)
       "sensor_width": 2592,
       "sensor_height": 1944,
-      "temp_coeff": 0.0, // 温补系数 px/°C（0=不温补，§3.7）
-      // 读出朝向（§4.9）：本产品 raw 读出为**镜像+翻转**（已知，直接写实际值）
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
       "readout_orientation": { "mirror": true, "flip": true },
       "modes": [
         {
           "name": "2592x1944_native",
-          "description": "整幅（本型号唯一开放分辨率，也是标定分辨率）",
+          "description": "Full frame (the only exposed resolution of this model, and also the calibration resolution)",
           "width": 2592,
           "height": 1944,
           "crop_x": 0,
@@ -55,23 +48,23 @@
           "flip": false,
           "skipping": 0,
           "binning": 0,
-          "lock": true // 整幅模式：锁定（无裁剪，无可移动空间）
+          "lock": true // full frame, crop locked (nothing to move)
         }
       ]
     },
     {
-      "id": "cam_1", // 右相机
+      "id": "cam_1", // right camera
       "name": "1",
-      "module": "rgb2616", // 模组型号（小写）：与固件读到的模组比对（错误码 65）
+      "module": "rgb2616", // must match the module the firmware reports (error code 65)
       "sensor_width": 2592,
       "sensor_height": 1944,
-      "temp_coeff": 0.0, // 温补系数 px/°C（0=不温补，§3.7）
-      // 读出朝向（§4.9）：本产品 raw 读出为**镜像+翻转**（已知，直接写实际值）
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
       "readout_orientation": { "mirror": true, "flip": true },
       "modes": [
         {
           "name": "2592x1944_native",
-          "description": "整幅（本型号唯一开放分辨率，也是标定分辨率）",
+          "description": "Full frame (the only exposed resolution of this model, and also the calibration resolution)",
           "width": 2592,
           "height": 1944,
           "crop_x": 0,
@@ -85,23 +78,23 @@
           "flip": false,
           "skipping": 0,
           "binning": 0,
-          "lock": true // 整幅模式：锁定（无裁剪，无可移动空间）
+          "lock": true // full frame, crop locked (nothing to move)
         }
       ]
     },
     {
-      "id": "cam_2", // 右外侧相机
+      "id": "cam_2", // right outer camera
       "name": "2",
-      "module": "rgb2617", // 模组型号（小写）：与固件读到的模组比对（错误码 65）
+      "module": "rgb2617", // must match the module the firmware reports (error code 65)
       "sensor_width": 1920,
       "sensor_height": 1200,
-      "temp_coeff": 0.0, // 温补系数 px/°C（0=不温补，§3.7）
-      // 读出朝向（§4.9）：本产品 raw 读出为**镜像+翻转**（已知，直接写实际值）
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
       "readout_orientation": { "mirror": true, "flip": true },
       "modes": [
         {
           "name": "1920x1200_native",
-          "description": "整幅（本型号唯一开放分辨率，也是标定分辨率）",
+          "description": "Full frame (the only exposed resolution of this model, and also the calibration resolution)",
           "width": 1920,
           "height": 1200,
           "crop_x": 0,
@@ -115,23 +108,23 @@
           "flip": false,
           "skipping": 0,
           "binning": 0,
-          "lock": true // 整幅模式：锁定（无裁剪，无可移动空间）
+          "lock": true // full frame, crop locked (nothing to move)
         }
       ]
     },
     {
-      "id": "cam_3", // 左外侧相机
+      "id": "cam_3", // left outer camera
       "name": "3",
-      "module": "rgb2617", // 模组型号（小写）：与固件读到的模组比对（错误码 65）
+      "module": "rgb2617", // must match the module the firmware reports (error code 65)
       "sensor_width": 1920,
       "sensor_height": 1200,
-      "temp_coeff": 0.0, // 温补系数 px/°C（0=不温补，§3.7）
-      // 读出朝向（§4.9）：本产品 raw 读出为**镜像+翻转**（已知，直接写实际值）
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
       "readout_orientation": { "mirror": true, "flip": true },
       "modes": [
         {
           "name": "1920x1200_native",
-          "description": "整幅（本型号唯一开放分辨率，也是标定分辨率）",
+          "description": "Full frame (the only exposed resolution of this model, and also the calibration resolution)",
           "width": 1920,
           "height": 1200,
           "crop_x": 0,
@@ -145,9 +138,11 @@
           "flip": false,
           "skipping": 0,
           "binning": 0,
-          "lock": true // 整幅模式：锁定（无裁剪，无可移动空间）
+          "lock": true // full frame, crop locked (nothing to move)
         }
       ]
     }
   ]
 }
+
+

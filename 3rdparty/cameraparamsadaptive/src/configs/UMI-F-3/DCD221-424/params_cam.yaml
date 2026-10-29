@@ -1,0 +1,108 @@
+# ============================================================
+# Camera Calibration Parameters
+# Coordinate System: Right-handed (OpenCV convention)
+#   X -> right, Y -> down, Z -> forward
+# ============================================================
+
+calibration_info:
+  format_version: "1.0"
+  calibration_date: "2026-10-19"
+  serial_number: "BF7M960009V"
+  chart_type: "chAruco"
+  chart_version: "0.3"
+  num_cameras: 3
+  num_temperature_sensors: 3
+  reference_camera: "cam_0"
+  reserved: 0
+environment:
+  temperature:
+    - sensor: "cam_0"
+      value_t: 25.683334
+    - sensor: "cam_1"
+      value_t: 26.916670
+    - sensor: "cpu"
+      value_t: 26.083334
+  relative_humidity: "50% RH"
+  ambient_atmospheric_pressure: "/"
+  location: "ORBBEC Calibration Factory, ShunDe, Guangdong"
+cameras:
+  - id: "cam_0"
+    name: "COLOR"
+    distortion_model: "KB"
+    image_width: 1600
+    image_height: 1200
+    intrinsics:
+      fx: 507.99215943954647
+      fy: 507.82415155353328
+      cx: 807.44366733026618
+      cy: 582.86871986419442
+    distortion:
+      k1: 0.07284538828868764
+      k2: -0.011688253125580386
+      k3: -0.00011884602318098257
+      k4: 0.00045863411052026159
+      k5: 0
+      k6: 0
+      p1: 0
+      p2: 0
+    extrinsics:
+      rotation:
+        - [1, 0, 0]
+        - [0, 1, 0]
+        - [0, 0, 1]
+      translation: [0, 0, 0]
+    vcm_code: 0
+
+  - id: "cam_1"
+    name: "IR_R"
+    distortion_model: "KB"
+    image_width: 1280
+    image_height: 960
+    intrinsics:
+      fx: 595.07390184495239
+      fy: 594.14395010449346
+      cx: 644.40718673259062
+      cy: 480.33626556760873
+    distortion:
+      k1: -0.022784158246071991
+      k2: 0.0058263975675587236
+      k3: -0.0062298775611757395
+      k4: 9.515806974518402e-05
+      k5: 0
+      k6: 0
+      p1: 0
+      p2: 0
+    extrinsics:
+      rotation:
+        - [0.99992151937123785, -0.0095010577526204818, 0.008166088408575755]
+        - [0.002495630873361234, 0.78981231705144705, 0.6133435217399531]
+        - [-0.012277089429471113, -0.61327500661237278, 0.78977404321725775]
+      translation: [-23.951987089186435, -26.626849534569892, 10.543739659242112]
+    vcm_code: 0
+
+  - id: "cam_2"
+    name: "IR_L"
+    distortion_model: "KB"
+    image_width: 1280
+    image_height: 960
+    intrinsics:
+      fx: 592.31723441293809
+      fy: 591.84260818747805
+      cx: 646.69182763573656
+      cy: 488.46362157778657
+    distortion:
+      k1: -0.027646120577511601
+      k2: 0.017871209864555357
+      k3: -0.01520614015206116
+      k4: 0.0024895017941209898
+      k5: 0
+      k6: 0
+      p1: 0
+      p2: 0
+    extrinsics:
+      rotation:
+        - [0.99998803623232746, -0.0036740762778459252, 0.0032293274405250797]
+        - [0.00091699050463750975, 0.78928223357805416, 0.61402989738810942]
+        - [-0.0048048434550943576, -0.61401959001447393, 0.78927615988184352]
+      translation: [25.533807570763372, -27.11247036917468, 9.0422448163895854]
+    vcm_code: 0

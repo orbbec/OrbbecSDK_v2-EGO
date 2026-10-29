@@ -1,7 +1,10 @@
 # ============================================================
-# EGO-2-DST / DCD114-711 —— **合成标定数据（仅用于工程验证，不是真实标定）**
-#   2 路，整幅 1920x1200 标定；主点略微偏心以体现自适应（当前 config 全 lock=true，不影响裁剪值）
-#   真实标定到位后请直接替换本文件
+# Camera calibration data for EGO-2-DST / DCD114-711 (format_version "1.0").
+#
+# Cameras: cam_0 1920x1200 KB, cam_1 1920x1200 KB
+# Reference camera: cam_0. Chart: Ux. Calibrated: 2026-3-1.
+#
+# NOTE: synthetic calibration data - engineering verification only, do not use in production.
 # ============================================================
 calibration_info:
   format_version: 1.0
@@ -77,3 +80,4 @@ cameras:
         - [-0.00000000, 0.00000000, 1.00000000]
       translation: [-119.09679114, -0.39325823, -0.32722539]
     vcm_code: 0
+

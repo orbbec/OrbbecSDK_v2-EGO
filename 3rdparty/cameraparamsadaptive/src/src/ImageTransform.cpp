@@ -1,10 +1,13 @@
+// Copyright (c) Orbbec Inc. All Rights Reserved.
+// Licensed under the MIT License.
+
 /**
  * @file ImageTransform.cpp
  * @brief Image-geometry helpers shared by firmware and the SDK.
  *
- * Currently: re-expressing a crop origin in the sensor read-out frame, so that a
- * module whose read-out is mirrored/flipped still crops the intended region
- * (design doc §4.9).
+ * Re-expresses a crop origin in the sensor read-out frame (so a module whose read-out is
+ * mirrored/flipped still crops the intended region), and writes the read-out states firmware
+ * actually configured into an in-memory config.
  */
 
 #include "camadapt/ImageTransform.h"
@@ -35,7 +38,7 @@ Rect mapCropToReadoutFrame(const Rect &crop, const Size &sensorSize, const Reado
     int y = crop.y;
 
     // Mirroring/flipping the read-out re-expresses the origin about the sensor
-    // centre (design doc §4.9 约定 2). Width/height do not change: the same
+    // centre (readout-orientation convention). Width/height do not change: the same
     // physical region is selected, only its position in the read-out frame differs.
     if(readout.mirror) {
         x = sensorSize.width - crop.x - crop.width;

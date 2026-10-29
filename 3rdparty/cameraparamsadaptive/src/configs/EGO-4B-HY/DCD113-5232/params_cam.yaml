@@ -1,16 +1,10 @@
 # ============================================================
-# EGO-4B-HY / DCD113-5232 —— **合成标定数据（仅用于工程验证，不是真实标定，不可用于量产）**
-#   该型号规格已确认；但**真标定尚未产出**，本文件是**合成标定数据（仅用于工程验证，不可用于量产）**，
-#   用于把 "同一整机混装两种模组 / 两种 sensor 分辨率" 这条链路（§1.2 需求 8）跑通并可验证。
-#   4 路**整幅**标定，标定分辨率 = 该 cam 的 sensor 可用区（= 本型号唯一开放分辨率）：
-#     cam_0 / cam_1：rgb2616，2592x1944（整幅标定 ⇒ anchorCalibrationToSensor() 空操作）
-#     cam_2 / cam_3：rgb2617，1920x1200（整幅标定 ⇒ anchorCalibrationToSensor() 空操作）
-#   fx/fy 由同一光学族的 1920x1200 参考值按"宽度比"缩放而来（1920→2592 即 ×1.35），
-#   主点取图像中心附近并**逐台略有不同**（体现标定噪声）。本型号每路只有整幅一个 mode
-#   且 lock=true，故主点差异不影响任何裁剪值。
-#   外参/温度/时间约定**完全沿用** configs/EGO-4B/DCD111-523/params_cam.yaml（同一整机布局：
-#     cam_1 水平基线约 119 mm、cam_2 / cam_3 相对 cam_0 垂直偏移 60 mm），未发明新的符号约定。
-#   真实标定到位后请直接替换本文件。
+# Camera calibration data for EGO-4B-HY / DCD113-5232 (format_version "1.0").
+#
+# Cameras: cam_0 Color_Left 2592x1944 KB, cam_1 Color_Right 2592x1944 KB, cam_2 Color_Right_Outer 1920x1200 KB, cam_3 Color_Left_Outer 1920x1200 KB
+# Reference camera: cam_0. Chart: Ux. Calibrated: 2026-9-28.
+#
+# NOTE: synthetic calibration data - engineering verification only, do not use in production.
 # ============================================================
 calibration_info:
   format_version: 1.0
@@ -39,7 +33,7 @@ environment:
   location: SYNTH_LAB
 cameras:
   - id: cam_0
-    name: 左相机
+    name: Color_Left
     distortion_model: KB
     image_width: 2592
     image_height: 1944
@@ -65,7 +59,7 @@ cameras:
       translation: [0.00000000, 0.00000000, 0.00000000]
     vcm_code: 0
   - id: cam_1
-    name: 右相机
+    name: Color_Right
     distortion_model: KB
     image_width: 2592
     image_height: 1944
@@ -91,7 +85,7 @@ cameras:
       translation: [-119.09679114, -0.39325823, -0.32722539]
     vcm_code: 0
   - id: cam_2
-    name: 右外侧相机
+    name: Color_Right_Outer
     distortion_model: KB
     image_width: 1920
     image_height: 1200
@@ -117,7 +111,7 @@ cameras:
       translation: [0.00000000, 60.00000000, -0.32722539]
     vcm_code: 0
   - id: cam_3
-    name: 左外侧相机
+    name: Color_Left_Outer
     distortion_model: KB
     image_width: 1920
     image_height: 1200
@@ -142,3 +136,4 @@ cameras:
         - [-0.00311304, -0.00035554, 0.99999509]
       translation: [-119.09679114, 60.00000000, -0.32722539]
     vcm_code: 0
+

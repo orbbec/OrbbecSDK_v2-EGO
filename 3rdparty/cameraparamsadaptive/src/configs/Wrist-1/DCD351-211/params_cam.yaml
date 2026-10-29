@@ -1,12 +1,10 @@
 # ============================================================
-# Wrist-1 / DCD351-211 —— **合成标定数据（仅用于工程验证，不是真实标定，不可用于量产）**
-#   该型号尚无真实标定；本文件仅用于把本型号的标定/运行链路跑通并可验证。
-#   单相机（cam_0），**整幅 1600x1200** 标定 = 固件交付帧 = 本型号唯一开放分辨率
-#   ⇒ anchorCalibrationToSensor() 空操作（calib == sensor，无需居中平移）。
-#   主点取图像中心附近（略偏心，体现标定噪声；唯一 mode 为整幅且 lock=true，不影响裁剪值）。
-#   外参/温度/时间约定**完全沿用** configs/EGO-2/DCD111-811/params_cam.yaml
-#   （同为 rgb2612 / 1600x1200 / 无镜像翻转），未发明新的符号约定。
-#   真实标定到位后请直接替换本文件。
+# Camera calibration data for Wrist-1 / DCD351-211 (format_version "1.0").
+#
+# Cameras: cam_0 Color 1600x1200 KB
+# Reference camera: cam_0. Chart: Ux. Calibrated: 2026-9-28.
+#
+# NOTE: synthetic calibration data - engineering verification only, do not use in production.
 # ============================================================
 calibration_info:
   format_version: 1.0
@@ -29,7 +27,7 @@ environment:
   location: SYNTH_LAB
 cameras:
   - id: cam_0
-    name: 腕部相机
+    name: Color
     distortion_model: KB
     image_width: 1600
     image_height: 1200
@@ -54,3 +52,4 @@ cameras:
         - [-0.00000000, 0.00000000, 1.00000000]
       translation: [0.00000000, 0.00000000, 0.00000000]
     vcm_code: 0
+

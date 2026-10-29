@@ -1,0 +1,148 @@
+{
+  // ============================================================================
+  // EGO-D3B / DCD161-623 - convert_config.json (format_version "2.5", file_type "config")
+  //
+  // 4 cameras, 2 module types, 2 sensor resolutions (1280x800, 1600x1200) mixed in one unit:
+  //   cam_0  rgb2403  1280x800  Color             <- master camera (carries the params_imu.yaml block)
+  //   cam_1  rgb2612  1600x1200 Color_Top       
+  //   cam_2  rgb2612  1600x1200 Color_Right     
+  //   cam_3  rgb2612  1600x1200 Color_Left      
+  // Each camera exposes exactly one full-frame mode, locked (crop is always 0).
+  //
+  // Integrator contract:
+  //  - sensor_width/height must equal the size the firmware reports (error code 60).
+  //  - module must equal the module the firmware reports (error code 65).
+  //  - pid together with the per-camera modules selects this file (error codes 64/65).
+  //  - readout_orientation takes part in the semantic fingerprint.
+  // ============================================================================
+  "format_version": "2.5",
+  "description": "EGO-D3B / DCD161-623 (cam_0 rgb2403 1280x800 master camera + cam_1/2/3 rgb2612 1600x1200, two resolutions mixed)",
+  "file_type": "config",
+  "fingerprint": "", // always empty here; the generated params records hash(source config semantic fields)
+  "body_fingerprint": "", // always empty here; the generated params records hash(its own semantic fields)
+  "pid": "0x1205", // product PID; with the per-camera module it selects this file in multi-product firmware
+  "cameras": [
+    {
+      "id": "cam_0", // master camera / color (reference_camera of params_cam.yaml)
+      "name": "Color",
+      "module": "rgb2403", // must match the module the firmware reports (error code 65)
+      "sensor_width": 1280,
+      "sensor_height": 800,
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation (write 0.0 when unmeasured, never invent one)
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
+      "readout_orientation": { "mirror": true, "flip": true },
+      "modes": [
+        {
+          "name": "1280x800_native",
+          "description": "Full frame (the only exposed resolution of this model, and also the calibration resolution)",
+          "width": 1280,
+          "height": 800,
+          "crop_x": 0,
+          "crop_y": 0,
+          "crop_width": 1280,
+          "crop_height": 800,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // full frame, crop locked (nothing to move)
+        }
+      ]
+    },
+    {
+      "id": "cam_1", // color / top (Color_Top)
+      "name": "Color_Top",
+      "module": "rgb2612", // must match the module the firmware reports (error code 65)
+      "sensor_width": 1600,
+      "sensor_height": 1200,
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation (write 0.0 when unmeasured, never invent one)
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
+      "readout_orientation": { "mirror": true, "flip": true },
+      "modes": [
+        {
+          "name": "1600x1200_native",
+          "description": "Full frame (the size the firmware actually reports, and also the only exposed resolution and the calibration resolution of this model)",
+          "width": 1600,
+          "height": 1200,
+          "crop_x": 0,
+          "crop_y": 0,
+          "crop_width": 1600,
+          "crop_height": 1200,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // full frame, crop locked (nothing to move)
+        }
+      ]
+    },
+    {
+      "id": "cam_2", // color / right (Color_Right)
+      "name": "Color_Right",
+      "module": "rgb2612", // must match the module the firmware reports (error code 65)
+      "sensor_width": 1600,
+      "sensor_height": 1200,
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation (write 0.0 when unmeasured, never invent one)
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
+      "readout_orientation": { "mirror": true, "flip": true },
+      "modes": [
+        {
+          "name": "1600x1200_native",
+          "description": "Full frame (the size the firmware actually reports, and also the only exposed resolution and the calibration resolution of this model)",
+          "width": 1600,
+          "height": 1200,
+          "crop_x": 0,
+          "crop_y": 0,
+          "crop_width": 1600,
+          "crop_height": 1200,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // full frame, crop locked (nothing to move)
+        }
+      ]
+    },
+    {
+      "id": "cam_3", // color / left (Color_Left)
+      "name": "Color_Left",
+      "module": "rgb2612", // must match the module the firmware reports (error code 65)
+      "sensor_width": 1600,
+      "sensor_height": 1200,
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation (write 0.0 when unmeasured, never invent one)
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
+      "readout_orientation": { "mirror": true, "flip": true },
+      "modes": [
+        {
+          "name": "1600x1200_native",
+          "description": "Full frame (the size the firmware actually reports, and also the only exposed resolution and the calibration resolution of this model)",
+          "width": 1600,
+          "height": 1200,
+          "crop_x": 0,
+          "crop_y": 0,
+          "crop_width": 1600,
+          "crop_height": 1200,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // full frame, crop locked (nothing to move)
+        }
+      ]
+    }
+  ]
+}
+
+

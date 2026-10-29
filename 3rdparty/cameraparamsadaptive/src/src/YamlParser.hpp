@@ -1,3 +1,6 @@
+// Copyright (c) Orbbec Inc. All Rights Reserved.
+// Licensed under the MIT License.
+
 /**
  * @file YamlParser.hpp
  * @brief Internal minimal YAML parsers for params_cam.yaml / params_imu.yaml.
@@ -10,6 +13,8 @@
 
 #include "camadapt/Types.h"
 
+#include <algorithm>
+#include <cctype>
 #include <limits>
 #include <map>
 #include <sstream>
@@ -43,8 +48,31 @@ inline std::string yamlStripQuotes(const std::string &s) {
     return s;
 }
 
+/// True when the source wrote the scalar in double quotes (`name: "IR_L"`). The stripped raw
+/// token is inspected, so the quote information survives even though the parsed value does not
+/// carry it (writeYamlScalar() re-emits exactly the source-quoted fields quoted).
+inline bool yamlIsDoubleQuoted(const std::string &s) {
+    return s.size() >= 2 && s.front() == '"' && s.back() == '"';
+}
+
 inline bool yamlIsSequenceItem(const std::string &stripped) {
     return stripped.size() >= 2 && stripped[0] == '-' && stripped[1] == ' ';
+}
+
+/// Indentation of a raw line: the number of leading spaces / tabs. Used to tell a top-level
+/// section key (column 0) from a key nested inside a section.
+inline size_t yamlIndent(const std::string &line) {
+    size_t i = 0;
+    while(i < line.size() && (line[i] == ' ' || line[i] == '\t')) {
+        ++i;
+    }
+    return i;
+}
+
+/// True for the primary camera block `cameras` and for every alternative parameter set whose key
+/// is `cameras` + a non-empty suffix (`cameras_ext1`, `cameras_ext2`, any future `cameras_...`).
+inline bool yamlIsCameraSetKey(const std::string &key) {
+    return key.compare(0, 7, "cameras") == 0;
 }
 
 /**
@@ -73,9 +101,9 @@ inline std::vector<double> yamlParseInlineSequence(const std::string &s) {
 
 enum class CamYamlState {
     TOP,
-    IN_CALIBRATION_INFO,   // skipped (calibration record, not modeled, §5.1)
-    IN_ENVIRONMENT,        // skipped (calibration record, not modeled, §5.1)
-    IN_ENVIRONMENT_TEMPERATURE,  // environment.temperature: per-camera calibration temperature (§3.7)
+    IN_CALIBRATION_INFO,   // skipped (calibration record, not modeled)
+    IN_ENVIRONMENT,        // skipped (calibration record, not modeled)
+    IN_ENVIRONMENT_TEMPERATURE,  // environment.temperature: per-camera calibration temperature
     IN_CAMERAS,
     IN_CAMERA,
     IN_CAMERA_INTRINSICS,
@@ -87,16 +115,30 @@ enum class CamYamlState {
 /**
  * @brief Minimal line-by-line parser for params_cam.yaml.
  *
- * Only the camera section is captured; calibration_info is skipped and the
- * environment block is skipped except environment.temperature, whose per-camera
- * calibration temperature (sensor id → value_t) is stored on CameraParams
- * (design doc §5.1 / §3.7). The parsed CalibrationData starts from cameras.
+ * The camera sections are modeled. Everything else in the file (comment header, `calibration_info`,
+ * `environment`, any other top-level block) is not modeled but is kept verbatim as part of
+ * CalibrationData::header_comment (captureHeaderComment()), so the generated file carries it
+ * unchanged; the only value read out of it is environment.temperature, whose per-camera
+ * calibration temperature (sensor id → value_t) is stored on CameraParams.
+ *
+ * The camera section may be written as more than one block: `cameras` is parameter set 0 and a
+ * key of the form `cameras` + suffix (`cameras_ext1`, ...) is an ALTERNATIVE complete parameter
+ * set for the same camera ids (e.g. a second distortion model). Every block keeps its own camera
+ * context (activeBlockKey_ / activeSetIndex_), so a key of one block can never write into the
+ * camera of another block or of the primary set.
+ *
+ * Parsing stays liberal - a block of an unexpected shape (not a sequence, or items without an
+ * id) and any unrecognised top-level key are skipped rather than rejected; validation is a
+ * separate step.
  */
 class YamlParser {
 public:
-    YamlParser() : state_(CamYamlState::TOP), currentCamera_(nullptr), rotationRow_(0) {}
+    YamlParser()
+        : state_(CamYamlState::TOP), currentCamera_(nullptr), rotationRow_(0), activeSetIndex_(-1) {}
 
     CalibrationData parse(const std::string &content) {
+        captureHeaderComment(content);
+
         std::istringstream stream(content);
         std::string        line;
         int                lineNum = 0;
@@ -122,11 +164,15 @@ public:
         }
 
         // The environment.temperature block precedes the cameras section, so the
-        // per-camera calibration temperature is applied after all cameras are parsed.
+        // per-camera calibration temperature is applied after all cameras are parsed. One file is
+        // one calibration, so an alternative parameter set of the same cameras shares it.
         for(auto &cam : data_.cameras) {
-            auto it = calibTemps_.find(cam.camera_id);
-            cam.calibration_temperature =
-                (it != calibTemps_.end()) ? it->second : std::numeric_limits<double>::quiet_NaN();
+            applyCalibrationTemperature(cam);
+        }
+        for(auto &set : data_.extra_model_sets) {
+            for(auto &cam : set.cameras) {
+                applyCalibrationTemperature(cam);
+            }
         }
 
         return data_;
@@ -137,11 +183,173 @@ private:
     CamYamlState              state_;
     CameraParams *            currentCamera_;
     int                       rotationRow_;
-    std::map<std::string, double> calibTemps_;      ///< environment.temperature: sensor id → °C (§3.7)
+    std::string               activeBlockKey_;    ///< Raw key of the camera block being parsed ("" = none)
+    int                       activeSetIndex_;    ///< Index into extra_model_sets, or -1 for set 0 / no set
+    std::map<std::string, double> calibTemps_;      ///< environment.temperature: sensor id → °C
     std::string               currentTempSensor_;   ///< sensor id of the temperature item being parsed
 
+    /// Per-camera calibration temperature of the environment.temperature block; a camera
+    /// the file does not list keeps NaN (= its temperature compensation stays off).
+    void applyCalibrationTemperature(CameraParams &cam) const {
+        auto it = calibTemps_.find(cam.camera_id);
+        cam.calibration_temperature =
+            (it != calibTemps_.end()) ? it->second : std::numeric_limits<double>::quiet_NaN();
+    }
+
+    /// Close the block being parsed: no camera and no model set stays current, so nothing that
+    /// follows can write into the previous block's camera.
+    void endBlock() {
+        currentCamera_ = nullptr;
+        activeBlockKey_.clear();
+        activeSetIndex_ = -1;
+        rotationRow_    = 0;
+    }
+
+    /// True while the parser is inside one camera of the active block.
+    bool inCameraState() const {
+        return state_ == CamYamlState::IN_CAMERA || state_ == CamYamlState::IN_CAMERA_INTRINSICS
+               || state_ == CamYamlState::IN_CAMERA_DISTORTION || state_ == CamYamlState::IN_CAMERA_EXTRINSICS
+               || state_ == CamYamlState::IN_EXTRINSICS_ROTATION;
+    }
+
+    /// The camera vector of the active block: `data_.cameras` for set 0 (`cameras`) and the set's
+    /// own vector for `cameras` + suffix.
+    std::vector<CameraParams> &activeCameras() {
+        if(activeSetIndex_ >= 0) {
+            return data_.extra_model_sets[static_cast<size_t>(activeSetIndex_)].cameras;
+        }
+        return data_.cameras;
+    }
+
+    /// Give the active block its own entry the first time one of its cameras starts: set 0 is
+    /// `data_.cameras` (always there), a `cameras` + suffix block gets a CameraModelSet carrying
+    /// its raw key. A block that never starts a camera never creates an entry.
+    void commitActiveSet() {
+        if(activeSetIndex_ >= 0 || activeBlockKey_.empty() || activeBlockKey_ == "cameras") {
+            return;
+        }
+        CameraModelSet set;
+        set.name = activeBlockKey_;
+        data_.extra_model_sets.push_back(set);
+        activeSetIndex_ = static_cast<int>(data_.extra_model_sets.size()) - 1;
+    }
+
+    /**
+     * @brief Keep every NON-camera byte of the file verbatim, for re-output.
+     *
+     * Stored in CalibrationData::header_comment, which the writer emits above the camera blocks:
+     * the leading comment block, `calibration_info`, `environment`, and any other top-level block
+     * the library does not model - present or future - are all captured as TEXT, in source order,
+     * with key names, values, quote styles, inner comments and blank lines untouched.
+     *
+     * The rule is "everything that is not part of a camera block": a top-level line whose key is
+     * `cameras` + suffix opens a camera block (the same yamlIsCameraSetKey() rule the state machine
+     * uses), and every line while that block lasts is skipped. A top-level line that is a
+     * `- ` sequence item continues the enclosing block (YAML allows a block sequence at its key's
+     * own indentation), so it never starts a camera block by accident.
+     *
+     * The purpose is information preservation, not decoration: `calibration_info` (calibration
+     * record), `environment` (humidity / location / per-sensor calibration temperatures) and any
+     * field the calibration tool adds later must reach output_params_cam.yaml unchanged, and a
+     * field the tool adds must need no library change. None of it is modeled or parsed into the
+     * computed parameters - except `environment.temperature`, which is ALSO read into
+     * CameraParams::calibration_temperature for temperature compensation; the text itself is the
+     * source's record and is never rewritten.
+     *
+     * Why a pre-scan instead of the state machine: the main loop drops blank lines and comments
+     * before parseLine() ever sees them, so only a pre-scan can keep this content byte-exact. It
+     * also keeps the round trip idempotent - a generated file carries the same prefix, so
+     * re-parsing and re-writing it reproduces the same bytes instead of losing the content on the
+     * second pass.
+     *
+     * Note the one positional consequence: a non-camera block that the source wrote AFTER a camera
+     * block is hoisted above the cameras on output (one blank line separates it from the next
+     * hoisted block). Top-level YAML mappings are order-independent, so no data changes - and the
+     * shipped files put all of it before `cameras:` anyway, which keeps their bytes as they were.
+     */
+    void captureHeaderComment(const std::string &content) {
+        const std::vector<std::string> lines = splitLines(content);
+
+        std::vector<std::string> prefix;
+        bool                     insideCameraBlock  = false;
+        bool                     skippedCameraBlock = false;
+
+        for(size_t i = 0; i < lines.size(); ++i) {
+            const std::string &line     = lines[i];
+            const std::string  stripped = yamlStrip(line);
+            const bool         blank    = stripped.empty();
+            const bool         comment  = !blank && stripped[0] == '#';
+            const bool         seqItem  = yamlIsSequenceItem(stripped);
+
+            // Only a top-level key line can open or close a block; a `- ` item belongs to the
+            // block it is in (also when written at the key's own indentation).
+            if(!blank && !comment && !seqItem && yamlIndent(line) == 0) {
+                insideCameraBlock = isCameraBlockLine(line);
+            }
+
+            if(insideCameraBlock) {
+                skippedCameraBlock = true;  // camera blocks are re-generated by the writer
+                continue;
+            }
+            if(skippedCameraBlock) {
+                if(!prefix.empty()) {
+                    prefix.push_back("");  // a hoisted block after the cameras keeps one blank line
+                }
+                skippedCameraBlock = false;
+            }
+            prefix.push_back(line);
+        }
+
+        while(!prefix.empty() && yamlStrip(prefix.back()).empty()) {
+            prefix.pop_back();  // no trailing blank lines: the writer adds the separator
+        }
+        for(size_t k = 0; k < prefix.size(); ++k) {
+            if(k > 0) data_.header_comment += '\n';
+            data_.header_comment += prefix[k];
+        }
+    }
+
+    /// Split @p content into LF-normalized lines (`\r` stripped), the way every parser here reads it.
+    static std::vector<std::string> splitLines(const std::string &content) {
+        std::vector<std::string> lines;
+        std::istringstream       stream(content);
+        std::string              line;
+        while(std::getline(stream, line)) {
+            if(!line.empty() && line.back() == '\r') {
+                line.pop_back();
+            }
+            lines.push_back(line);
+        }
+        return lines;
+    }
+
+    /// True for a top-level line that opens a camera block: a key starting with `cameras`
+    /// (`cameras`, `cameras_ext1`, ...) - the same rule the state machine applies.
+    static bool isCameraBlockLine(const std::string &line) {
+        const std::string stripped = yamlStrip(line);
+        const size_t      colonPos = stripped.find(':');
+        if(colonPos == std::string::npos) {
+            return false;
+        }
+        return yamlIsCameraSetKey(yamlStrip(stripped.substr(0, colonPos)));
+    }
+
+    /// Remember that the source wrote this string field in double quotes, so writeCameraParams()
+    /// can re-emit it quoted (per-field quote fidelity). Any string field that goes through the
+    /// parser can be recorded the same way, without touching the writer's field list.
+    void markSourceQuoted(const std::string &key, const std::string &rawValue) {
+        if(!currentCamera_ || !yamlIsDoubleQuoted(rawValue)) {
+            return;
+        }
+        std::vector<std::string> &fields = currentCamera_->quoted_fields;
+        if(std::find(fields.begin(), fields.end(), key) == fields.end()) {
+            fields.push_back(key);
+        }
+    }
+
     void parseLine(const std::string &line) {
-        std::string stripped = yamlStrip(line);
+        std::string  stripped = yamlStrip(line);
+        const size_t indent   = yamlIndent(line);
 
         if(yamlIsSequenceItem(stripped)) {
             parseSequenceItem(stripped);
@@ -159,46 +367,72 @@ private:
             value = yamlStrip(stripped.substr(colonPos + 1));
         }
 
-        handleKeyValue(key, value);
+        handleKeyValue(key, value, indent);
     }
 
-    void handleKeyValue(const std::string &key, const std::string &value) {
+    /**
+     * @brief Route one `key: value` line through the params_cam.yaml state machine.
+     *
+     * A key at column 0 is a top-level section key. The recognised ones open their section; any
+     * other one ENDS the block being parsed (state TOP) instead of being read as a continuation
+     * of `cameras` - which would otherwise turn an unknown block's `- id: ...` items into extra
+     * cameras with duplicated ids, and its `intrinsics:` / `distortion:` keys into writes to the
+     * previous camera.
+     */
+    void handleKeyValue(const std::string &key, const std::string &value, size_t indent) {
         // Top-level section keys
-        if(key == "calibration_info") {
-            state_ = CamYamlState::IN_CALIBRATION_INFO;
-            return;
-        }
-        if(key == "environment") {
-            state_ = CamYamlState::IN_ENVIRONMENT;
-            return;
-        }
-        if(key == "cameras") {
-            state_ = CamYamlState::IN_CAMERAS;
+        if(indent == 0) {
+            if(key == "calibration_info") {
+                endBlock();
+                state_ = CamYamlState::IN_CALIBRATION_INFO;
+                return;
+            }
+            if(key == "environment") {
+                endBlock();
+                state_ = CamYamlState::IN_ENVIRONMENT;
+                return;
+            }
+            if(yamlIsCameraSetKey(key)) {
+                // `cameras` (set 0) or `cameras` + suffix (an alternative parameter set). The
+                // block is only taken as a set once its first sequence item turns out to carry
+                // an id (see parseSequenceItem), so an unexpected shape adds nothing.
+                endBlock();
+                activeBlockKey_ = key;
+                state_          = CamYamlState::IN_CAMERAS;
+                return;
+            }
+            endBlock();
+            state_ = CamYamlState::TOP;  // unrecognised top-level key: skipped from here on
             return;
         }
 
-        // Sub-block transitions within a camera section
-        if(key == "intrinsics") {
-            state_ = CamYamlState::IN_CAMERA_INTRINSICS;
-            return;
-        }
-        if(key == "distortion") {
-            state_ = CamYamlState::IN_CAMERA_DISTORTION;
-            return;
-        }
-        if(key == "extrinsics") {
-            state_ = CamYamlState::IN_CAMERA_EXTRINSICS;
-            return;
-        }
-        if(key == "temperature") {
-            // environment.temperature: per-camera calibration temperature (§3.7)
+        // environment.temperature: per-camera calibration temperature
+        if(key == "temperature"
+           && (state_ == CamYamlState::IN_ENVIRONMENT || state_ == CamYamlState::IN_ENVIRONMENT_TEMPERATURE)) {
             state_ = CamYamlState::IN_ENVIRONMENT_TEMPERATURE;
             return;
         }
 
+        // Sub-block transitions are only reachable from inside a camera: elsewhere (an unknown
+        // map, a top-level block) they must never touch the camera parsed before.
+        if(currentCamera_ != nullptr && inCameraState()) {
+            if(key == "intrinsics") {
+                state_ = CamYamlState::IN_CAMERA_INTRINSICS;
+                return;
+            }
+            if(key == "distortion") {
+                state_ = CamYamlState::IN_CAMERA_DISTORTION;
+                return;
+            }
+            if(key == "extrinsics") {
+                state_ = CamYamlState::IN_CAMERA_EXTRINSICS;
+                return;
+            }
+        }
+
         switch(state_) {
         case CamYamlState::IN_ENVIRONMENT_TEMPERATURE:
-            // "value_t: 32.48" lines inside "- sensor: ..." items (§3.7)
+            // "value_t: 32.48" lines inside "- sensor: ..." items
             if(key == "value_t" && !currentTempSensor_.empty()) {
                 calibTemps_[currentTempSensor_] = std::stod(value);
             }
@@ -218,24 +452,24 @@ private:
         case CamYamlState::IN_EXTRINSICS_ROTATION:
             // The three rotation rows are sequence items, so nothing else moves the state
             // out of IN_EXTRINSICS_ROTATION: the following "translation: [...]" key:value
-            // line must still be routed to the extrinsics handler (regression: cam_1's
-            // non-zero translation was silently dropped).
+            // line must still be routed to the extrinsics handler, otherwise a cam_1 with
+            // a non-zero translation would be dropped.
             //
             // Any OTHER key ends the extrinsics block and belongs to the camera level
-            // again — design doc §5.1 places camera-level keys such as `vcm_code` after
-            // `extrinsics` (that is also the order toYaml() writes). Swallowing them here
-            // lost them (regression: vcm_code always read back as 0 and the
-            // toYaml() → parseParamsYaml() round trip dropped it), so re-dispatch the key
-            // through the normal camera-field path.
+            // again — camera-level keys such as `vcm_code` may follow `extrinsics` (that is
+            // also the order toYaml() writes), so the key is re-dispatched through the
+            // normal camera-field path. Swallowing it here would make vcm_code read back as
+            // 0 and break the toYaml() → parseParamsYaml() round trip for every camera that
+            // carries one.
             if(key == "rotation" || key == "translation") {
                 handleExtrinsics(key, value);
                 break;
             }
             state_ = CamYamlState::IN_CAMERA;
-            handleKeyValue(key, value);
+            handleKeyValue(key, value, indent);
             break;
         default:
-            break;  // calibration_info / environment / other: skipped
+            break;  // TOP / calibration_info / environment / cameras block head: skipped
         }
     }
 
@@ -244,7 +478,7 @@ private:
 
         switch(state_) {
         case CamYamlState::IN_ENVIRONMENT_TEMPERATURE: {
-            // "- sensor: \"cam_0\"" / "- value_t: 32.48" pairs (§3.7)
+            // "- sensor: \"cam_0\"" / "- value_t: 32.48" pairs
             size_t colonPos = content.find(':');
             if(colonPos != std::string::npos) {
                 std::string k = yamlStrip(content.substr(0, colonPos));
@@ -257,7 +491,24 @@ private:
             }
             return;
         }
-        case CamYamlState::IN_CAMERAS:
+        case CamYamlState::IN_CAMERAS: {
+            // The head of a camera block: it is a model set only when it is a sequence whose
+            // items carry an id, and the first item decides. Any other shape (a map, a sequence
+            // of other scalars) is dropped as a whole rather than becoming cameras with bogus or
+            // duplicated ids.
+            size_t      colonPos = content.find(':');
+            std::string itemKey;
+            if(colonPos != std::string::npos) {
+                itemKey = yamlStrip(content.substr(0, colonPos));
+            }
+            if(itemKey != "id") {
+                endBlock();
+                state_ = CamYamlState::TOP;  // the rest of this block is not camera data
+                return;
+            }
+            startCamera(content);
+            return;
+        }
         case CamYamlState::IN_CAMERA:
         case CamYamlState::IN_CAMERA_INTRINSICS:
         case CamYamlState::IN_CAMERA_DISTORTION:
@@ -277,17 +528,7 @@ private:
             }
 
             // Otherwise, start a new camera item
-            state_ = CamYamlState::IN_CAMERA;
-            CameraParams cam;
-            data_.cameras.push_back(cam);
-            currentCamera_ = &data_.cameras.back();
-
-            size_t colonPos = content.find(':');
-            if(colonPos != std::string::npos) {
-                std::string k = yamlStrip(content.substr(0, colonPos));
-                std::string v = yamlStrip(content.substr(colonPos + 1));
-                handleCamera(k, v);
-            }
+            startCamera(content);
             return;
         }
         default:
@@ -295,12 +536,35 @@ private:
         }
     }
 
+    /// Begin one camera item of the active block and dispatch its first `key: value` pair. The
+    /// block is committed to its model set here, so a block that never yields a camera (a map, a
+    /// sequence without ids) creates no set and no camera at all.
+    void startCamera(const std::string &content) {
+        commitActiveSet();
+        state_ = CamYamlState::IN_CAMERA;
+        activeCameras().push_back(CameraParams());
+        currentCamera_ = &activeCameras().back();
+
+        size_t colonPos = content.find(':');
+        if(colonPos != std::string::npos) {
+            std::string k = yamlStrip(content.substr(0, colonPos));
+            std::string v = yamlStrip(content.substr(colonPos + 1));
+            handleCamera(k, v);
+        }
+    }
+
     void handleCamera(const std::string &key, const std::string &value) {
         if(!currentCamera_) return;
-        if(key == "id") currentCamera_->camera_id = yamlStripQuotes(value);
-        else if(key == "name") currentCamera_->camera_name = yamlStripQuotes(value);
-        else if(key == "distortion_model") currentCamera_->distortion.model = yamlStripQuotes(value);
-        else if(key == "image_width") currentCamera_->image_size.width = std::stoi(value);
+        if(key == "id") {
+            currentCamera_->camera_id = yamlStripQuotes(value);
+            markSourceQuoted(key, value);
+        } else if(key == "name") {
+            currentCamera_->camera_name = yamlStripQuotes(value);
+            markSourceQuoted(key, value);
+        } else if(key == "distortion_model") {
+            currentCamera_->distortion.model = yamlStripQuotes(value);
+            markSourceQuoted(key, value);
+        } else if(key == "image_width") currentCamera_->image_size.width = std::stoi(value);
         else if(key == "image_height") currentCamera_->image_size.height = std::stoi(value);
         else if(key == "vcm_code") currentCamera_->vcm_code = std::stoi(value);
         else if(key == "intrinsics") state_ = CamYamlState::IN_CAMERA_INTRINSICS;
@@ -358,9 +622,9 @@ enum class ImuYamlState {
 /**
  * @brief Minimal line-by-line parser for params_imu.yaml.
  *
- * Models the cam0 block (intrinsics, resolution, distortion, T_cam_imu,
- * timeshift) and the gravity vector; the imu0 block is captured verbatim as
- * passthrough text (design doc §5.2).
+ * Models the camera block (intrinsics, resolution, distortion, T_cam_imu,
+ * timeshift) - the master camera, always `cam_0` - and the gravity vector; the
+ * imu0 block is captured verbatim as passthrough text.
  */
 class ImuYamlParser {
 public:
@@ -422,10 +686,30 @@ public:
 
 private:
     CameraImuParams data_;
-    ImuYamlState   state_;
-    int            tRow_;
+    ImuYamlState   state_ = ImuYamlState::TOP;
+    int            tRow_  = 0;
     std::string    pendingValue_;  // multi-line inline sequence being accumulated
     std::string    pendingKey_;    // owning key ("" = T_cam_imu row)
+
+    // ------------------------------------------------------------------
+    // Camera block key: recognised by the `cam` prefix - any key of at least
+    // four characters that starts with "cam" (in the shipped files always
+    // cam0; cam2, cam7, ... are accepted the same way). The master camera is
+    // always cam_0, so the key is recognized but not recorded; the block is
+    // re-emitted as `cam0:`.
+    // ------------------------------------------------------------------
+
+    static bool isCameraBlockKey(const std::string &key) {
+        if(key.size() < 4 || key.compare(0, 3, "cam") != 0) {
+            return false;
+        }
+        for(size_t i = 3; i < key.size(); ++i) {
+            if(std::isdigit(static_cast<unsigned char>(key[i])) == 0) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     // ------------------------------------------------------------------
     // Multi-line inline sequence support ([...] wrapped across lines)
@@ -502,7 +786,9 @@ private:
             value = yamlStrip(stripped.substr(colonPos + 1));
         }
 
-        if(key == "cam0") {
+        if(isCameraBlockKey(key)) {
+            // The camera block. The master camera is ALWAYS cam_0 (params_imu.yaml is written with
+            // it first), so the key is not recorded: the block is re-emitted as `cam0:`.
             state_ = ImuYamlState::IN_CAM0;
             return;
         }
@@ -551,7 +837,7 @@ private:
             data_.cam0_order.push_back(key);
         } else {
             // Non-modeled cam0 field (camera_model / lineDelay / rostopic /
-            // baseline ...): preserve it for re-output (design doc §5.2).
+            // baseline ...): preserve it for re-output.
             if(startsBracketUnclosed(value)) {
                 pendingValue_ = value;
                 pendingKey_   = key;
@@ -593,15 +879,15 @@ private:
 
 /**
  * @brief Minimal line-by-line parser for the IMU's own intrinsics in the `imu0`
- *        block of params_imu.yaml (design doc §5.2).
+ *        block of params_imu.yaml.
  *
  * Completely self-contained and independent from ImuYamlParser: it walks the imu0
  * subtree (nested `accelerometer` / `gyroscope` blocks, `- [ ... ]` matrix rows and
  * inline sequences wrapped across lines) plus the top-level `gravity` vector, and
  * ignores everything else. Indentation is used only to tell "still inside imu0"
  * from "back at the top level" (a key at or above the `imu0:` indent ends the
- * block), so both indentation styles found in the shipped configs parse: 3 spaces
- * (configs/EGO-2/DCD111-*) and 2 spaces (configs/EGO-4B/DCD111-523).
+ * block), so both indentation styles that appear in the shipped product files parse:
+ * 3 spaces and 2 spaces.
  *
  * Tolerant of missing keys - a key that is not there keeps its default - and of
  * malformed rows/sequences under unmodeled matrices (T_imu_body, Ma_gyr), which are

@@ -1,3 +1,6 @@
+// Copyright (c) Orbbec Inc. All Rights Reserved.
+// Licensed under the MIT License.
+
 /**
  * @file YamlSerialization.cpp
  * @brief Implementation of YAML parsing and serialization for params_cam.yaml / params_imu.yaml.
@@ -6,12 +9,18 @@
 #include "camadapt/YamlSerialization.h"
 
 #include "YamlParser.hpp"
+#include "camadapt/CamParamsAPI.h"
 #include "camadapt/FileIo.h"
 #include "camadapt/ParamTransform.h"
 
+#include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <iomanip>
 #include <sstream>
+#include <vector>
 
 namespace camadapt {
 
@@ -53,12 +62,17 @@ void writeRotationRow(std::ostringstream &oss, int indent, const Mat33 &R, int r
  *
  * Identifiers such as cam_0 / IR_L / KB are emitted bare, matching the algorithm
  * team's hand-written params_cam.yaml. Values that would otherwise change
- * meaning stay quoted so the field is still a string on re-parse (design doc
- * §11.2: Name is a string type): numeric-looking strings (a camera named "0"),
+ * meaning stay quoted so the field is still a string on re-parse (the `name`
+ * field is a string type): numeric-looking strings (a camera named "0"),
  * YAML 1.1 booleans/null, empty strings, and any string containing spaces or
  * other special characters.
+ *
+ * @param sourceQuoted  The value was written in double quotes in the source params_cam.yaml:
+ *                      keep it quoted even where the plain form would be safe, so the generated
+ *                      file follows the source's quoting (output fidelity). Never removes a quote
+ *                      the plain-form safety rule above requires.
  */
-std::string yamlScalar(const std::string &s) {
+std::string yamlScalar(const std::string &s, bool sourceQuoted = false) {
     bool plain = !s.empty();
     for(size_t i = 0; plain && i < s.size(); ++i) {
         const unsigned char c          = static_cast<unsigned char>(s[i]);
@@ -79,7 +93,7 @@ std::string yamlScalar(const std::string &s) {
             }
         }
     }
-    if(plain) {
+    if(plain && !sourceQuoted) {
         return s;
     }
     std::string quoted = "\"";
@@ -94,6 +108,22 @@ std::string yamlScalar(const std::string &s) {
 }
 
 /**
+ * @brief Whether the source params_cam.yaml wrote this string field in double quotes.
+ *
+ * The parser records the quoted field names per camera (CameraParams::quoted_fields), so any
+ * string field it models is covered without the writer knowing about that field: a new string
+ * field only has to ask this helper for its own key.
+ */
+bool sourceQuotedField(const CameraParams &cam, const char *key) {
+    for(const auto &field : cam.quoted_fields) {
+        if(field == key) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * @brief Write a CameraParams to YAML.
  */
 void writeCameraParams(std::ostringstream &oss, const CameraParams &cam, int indent) {
@@ -101,9 +131,10 @@ void writeCameraParams(std::ostringstream &oss, const CameraParams &cam, int ind
     std::string in2(indent + 2, ' ');
     std::string in4(indent + 4, ' ');
 
-    oss << in << "- id: " << yamlScalar(cam.camera_id) << "\n";
-    oss << in2 << "name: " << yamlScalar(cam.camera_name) << "\n";
-    oss << in2 << "distortion_model: " << yamlScalar(cam.distortion.model) << "\n";
+    oss << in << "- id: " << yamlScalar(cam.camera_id, sourceQuotedField(cam, "id")) << "\n";
+    oss << in2 << "name: " << yamlScalar(cam.camera_name, sourceQuotedField(cam, "name")) << "\n";
+    oss << in2 << "distortion_model: "
+        << yamlScalar(cam.distortion.model, sourceQuotedField(cam, "distortion_model")) << "\n";
     oss << in2 << "image_width: " << cam.image_size.width << "\n";
     oss << in2 << "image_height: " << cam.image_size.height << "\n";
 
@@ -148,10 +179,28 @@ std::string toYaml(const CameraParams &params) {
 
 std::string toYaml(const CalibrationData &data) {
     std::ostringstream oss;
+    // The source file's leading verbatim prefix comes first: its comment block and, when it opens
+    // with one, the whole `calibration_info` block (calibration record, never modeled). A blank
+    // line then separates it from the camera section. `header_comment` holds both parts, so this
+    // writer needs no knowledge of `calibration_info` at all.
+    if(!data.header_comment.empty()) {
+        oss << data.header_comment << "\n\n";
+    }
     oss << "cameras:\n";
     for(const auto &cam : data.cameras) {
         writeCameraParams(oss, cam, 2);
         oss << "\n";
+    }
+    // Alternative parameter sets follow, each under the block key it was read from and in the
+    // original order; every camera goes through the same writer, so the per-camera quoting
+    // fidelity holds inside every block. A calibration without extra sets therefore writes only
+    // its `cameras:` block.
+    for(const auto &set : data.extra_model_sets) {
+        oss << set.name << ":\n";
+        for(const auto &cam : set.cameras) {
+            writeCameraParams(oss, cam, 2);
+            oss << "\n";
+        }
     }
     return oss.str();
 }
@@ -172,7 +221,7 @@ bool saveYamlFile(const std::string &path, const CameraImuParams &imu) {
  * @brief Emit one cam0 field in its preserved source order.
  *
  * Known keys are rendered from the modeled struct fields; unknown entries are
- * raw "key: value" lines captured by the parser (design doc §5.2).
+ * raw "key: value" lines captured by the parser.
  */
 static void writeCam0Field(std::ostringstream &oss, const CameraImuParams &imu, const std::string &entry) {
     if(entry == "T_cam_imu") {
@@ -210,6 +259,7 @@ static void writeCam0Field(std::ostringstream &oss, const CameraImuParams &imu, 
 
 std::string toYaml(const CameraImuParams &imu) {
     std::ostringstream oss;
+    // The master camera is always cam_0, so the block key is fixed.
     oss << "cam0:\n";
     if(imu.cam0_order.empty()) {
         // Programmatically-built data without a recorded source order: standard order
@@ -237,11 +287,136 @@ std::string toYaml(const CameraImuParams &imu) {
     return oss.str();
 }
 
-CameraImuParams reoutputImuParams(const CameraImuParams &original, const CameraParams &newCam0, const ImageTransform &orientation) {
+
+// ============================================================================
+// Camera↔IMU time-shift migration (firmware timeline changed from EoF to F-Sync)
+// ============================================================================
+
+double applyImuTimeShiftCompat(double timeshiftCamImu, const ImuTimeShiftCompat &compat) {
+    if(!compat.present) {
+        return timeshiftCamImu;  // no migration declared: the value is passthrough data
+    }
+    if(std::fabs(timeshiftCamImu - compat.value) <= compat.range) {
+        return timeshiftCamImu;  // already the new (F-Sync) scheme
+    }
+    // Old (EoF) scheme: the frame stamp moved EARLIER by the read-out time, so a camera-minus-IMU
+    // offset gains that amount. The result lands inside the window, which is what makes a second
+    // application a no-op (idempotent), so a caller that migrates twice cannot double-shift.
+    return timeshiftCamImu + compat.readout_time;
+}
+
+namespace {
+
+/// Render @p value the way the source line rendered numbers: scientific when it used an exponent,
+/// plain otherwise. Used only when the line's value actually changes.
+///
+/// The SHORTEST text that still parses back to exactly this double is chosen, so a 1 µs-quantized
+/// offset reads as `2.926e-03` instead of `2.9260000000000002e-03`, while nothing loses a bit - which
+/// is also what keeps the block byte-stable when the written file is fed in again.
+std::string formatTimeValueLikeSource(const std::string &sourceNumber, double value) {
+    const bool scientific = sourceNumber.find_first_of("eE") != std::string::npos;
+    char       buffer[64];
+    for(int digits = 1; digits < 17; ++digits) {
+        if(scientific) {
+            snprintf(buffer, sizeof(buffer), "%.*e", digits - 1, value);  // digits-1 == decimals
+        } else {
+            snprintf(buffer, sizeof(buffer), "%.*g", digits, value);  // digits == significant digits
+        }
+        if(std::strtod(buffer, nullptr) == value) {
+            return std::string(buffer);
+        }
+    }
+    snprintf(buffer, sizeof(buffer), scientific ? "%.16e" : "%.17g", value);
+    return std::string(buffer);
+}
+
+/// The value the cam0 block will actually carry: toYaml() writes timeshift_cam_imu with 6 fixed
+/// decimals, so this is the number the written file shows. The imu0 alignment uses it, otherwise the
+/// two keys would differ in their last digits (full double vs the 1 µs the file can express) and a
+/// re-fed file would rewrite that line once more - the block is supposed to be byte-stable instead.
+double writtenTimeShift(double value) {
+    return std::round(value * 1e6) / 1e6;
+}
+
+/**
+ * @brief Align the `time_offset:` line of the `imu0` block with @p value.
+ *
+ * The imu0 block is verbatim passthrough, so only the numeric text after the colon is touched:
+ * indentation, key spelling and every other line stay byte-identical. A line that already carries
+ * exactly @p value (and a block without such a line) is returned unchanged, so an un-migrated or
+ * already-migrated file does not churn.
+ *
+ * The SHALLOWEST `time_offset:` line wins: it is the direct child of `imu0`, which is the value the
+ * calibration tool writes next to `cam0.timeshift_cam_imu`. A deeper key of the same name (should a
+ * future file nest one under a sub-block) is left alone, so aligning the block's own offset can
+ * never rewrite a sub-block's unrelated value.
+ *
+ * @param imu0Text  Raw imu0 block text as parsed (verbatim).
+ * @param value     Value the line must carry, in seconds.
+ * @return The block text, with that one value aligned when needed.
+ */
+std::string alignImuTimeOffset(const std::string &imu0Text, double value) {
+    static const std::string kKey = "time_offset";
+
+    std::vector<std::string> lines;
+    {
+        std::istringstream in(imu0Text);
+        std::string        line;
+        while(std::getline(in, line)) {
+            lines.push_back(line);
+        }
+    }
+
+    size_t targetLine   = std::string::npos;
+    size_t targetIndent = std::string::npos;
+    for(size_t i = 0; i < lines.size(); ++i) {
+        const size_t keyStart = lines[i].find_first_not_of(" \t");
+        if(keyStart == std::string::npos || lines[i].compare(keyStart, kKey.size(), kKey) != 0) {
+            continue;
+        }
+        if(keyStart + kKey.size() >= lines[i].size() || lines[i][keyStart + kKey.size()] != ':') {
+            continue;
+        }
+        if(keyStart < targetIndent) {  // strictly shallower: an equal-depth duplicate keeps the first
+            targetLine   = i;
+            targetIndent = keyStart;
+        }
+    }
+    if(targetLine == std::string::npos) {
+        return imu0Text;  // no such key: never invent one
+    }
+
+    const size_t      colon      = targetIndent + kKey.size();
+    const std::string sourceText = lines[targetLine].substr(colon + 1);
+    const char       *begin      = sourceText.c_str();
+    char             *end        = nullptr;
+    const double      current    = std::strtod(begin, &end);
+    if(end == begin || current == value) {
+        return imu0Text;  // unparsable source, or already correct: keep the source bytes
+    }
+    lines[targetLine] = lines[targetLine].substr(0, colon + 1) + " "
+                        + formatTimeValueLikeSource(sourceText, value);
+
+    std::ostringstream out;
+    for(size_t i = 0; i < lines.size(); ++i) {
+        if(i > 0) {
+            out << "\n";
+        }
+        out << lines[i];
+    }
+    return out.str();
+}
+
+}  // anonymous namespace
+
+CameraImuParams reoutputImuParams(const CameraImuParams &original, const CameraParams &newCam0,
+                                  const ImageTransform &orientation, const ImuTimeShiftCompat &timeShiftCompat) {
     CameraImuParams result = original;
 
+    // The camera block is always emitted as `cam0:` (the master camera is cam_0).
+
     // cam0 intrinsics and resolution follow the freshly computed cam0 parameters
-    // so they stay consistent with params_cam.yaml (design doc §5.2).
+    // so they stay consistent with params_cam.yaml.
     result.intrinsics = newCam0.intrinsics;
     result.resolution = newCam0.image_size;
 
@@ -254,6 +429,214 @@ CameraImuParams reoutputImuParams(const CameraImuParams &original, const CameraP
     orientationOnly.flip   = orientation.flip;
     result.T_cam_imu = transformExtrinsics(original.T_cam_imu, orientationOnly);
 
+    // Camera↔IMU time shift: re-express an old-scheme (EoF) value in the firmware's new (F-Sync)
+    // scheme; a value already inside the declared window - and every file of a product that declares
+    // no window - travels through unchanged.
+    result.timeshift_cam_imu = applyImuTimeShiftCompat(original.timeshift_cam_imu, timeShiftCompat);
+
+    // The calibration tool writes that same offset twice (`cam0.timeshift_cam_imu` and
+    // `imu0.time_offset`, byte-identical in every shipped file), so a corrected camera offset next
+    // to a verbatim imu0 block would leave the written file contradicting itself - and the consumers
+    // that read `time_offset` (Kalibr-style IMU chains) would keep using the old scheme. Alignment
+    // is therefore unconditional whenever a window is declared, but it never invents the key and
+    // never touches the rest of the block. It targets the value the cam0 block will SHOW (6 decimals,
+    // see toYaml), so the two keys agree and re-feeding the written file changes nothing.
+    if(timeShiftCompat.present) {
+        result.imu0_text = alignImuTimeOffset(original.imu0_text, writtenTimeShift(result.timeshift_cam_imu));
+    }
+
+    return result;
+}
+
+namespace {
+
+/// The camera of @p config carrying this id, or nullptr when the config does not list it.
+const CameraConfig *configCameraById(const ConvertConfig &config, const std::string &cameraId) {
+    for(const auto &cam : config.cameras) {
+        if(cam.id == cameraId) {
+            return &cam;
+        }
+    }
+    return nullptr;
+}
+
+/// The FIRST mode of @p camera whose output size is exactly (width x height), or nullptr: the same
+/// by-size lookup every adaptation path uses (CamParamsAPI.cpp's findModeByOutputSize). The output
+/// resolution is unique within one camera for any config validateConvertJson() accepts, so the
+/// first match is THE match.
+const CameraMode *modeByOutputSize(const CameraConfig &camera, int width, int height) {
+    for(const auto &mode : camera.modes) {
+        if(mode.output_size.width == width && mode.output_size.height == height) {
+            return &mode;
+        }
+    }
+    return nullptr;
+}
+
+}  // anonymous namespace
+
+namespace {
+
+/// ASCII lowercase, for comparing distortion-model names ("KB10" vs "kb10").
+std::string lowerAscii(std::string s) {
+    for(char &c : s) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return s;
+}
+
+/// The cameras of one parameter set: index 0 is `cameras`, 1.. are `cameras_ext1`, ...
+const std::vector<CameraParams> &setCameras(const CalibrationData &calib, size_t index) {
+    if(index == 0) {
+        return calib.cameras;
+    }
+    return calib.extra_model_sets[index - 1].cameras;
+}
+
+/// The named camera inside one parameter set, or nullptr when the set does not carry it.
+const CameraParams *setCamera(const CalibrationData &calib, size_t index, const std::string &cameraId) {
+    const std::vector<CameraParams> &cameras = setCameras(calib, index);
+    for(const CameraParams &camera : cameras) {
+        if(camera.camera_id == cameraId) {
+            return &camera;
+        }
+    }
+    return nullptr;
+}
+
+/// Relative difference of one intrinsic entry, made scale-free so the ranking still holds when the
+/// IMU block was written at a different resolution than the calibration.
+double relativeDifference(double a, double b) {
+    return std::fabs(a - b) / std::max(1.0, std::fabs(a));
+}
+
+/// Mean relative distance between two intrinsic sets (0 = identical).
+double intrinsicDistance(const Intrinsics &a, const Intrinsics &b) {
+    const double fx = relativeDifference(a.fx, b.fx);
+    const double fy = relativeDifference(a.fy, b.fy);
+    const double cx = relativeDifference(a.cx, b.cx);
+    const double cy = relativeDifference(a.cy, b.cy);
+    return (fx + fy + cx + cy) / 4.0;
+}
+
+}  // anonymous namespace
+
+size_t selectModelSetForImu(const CalibrationData &calib, const CameraImuParams &imu, const std::string &masterCameraId) {
+    const size_t setCount = 1 + calib.extra_model_sets.size();
+    if(setCount <= 1) {
+        return 0;  // single-set calibration: set 0 is the only answer
+    }
+
+    const std::string wantedModel = lowerAscii(imu.distortion_model);
+
+    // One pass over the sets, optionally requiring the lens model to agree; returns the closest
+    // intrinsics match, or setCount when no set carries the master camera.
+    const auto closestSet = [&](bool requireModel) -> size_t {
+        size_t bestIndex    = setCount;
+        double bestDistance = 0.0;
+        for(size_t i = 0; i < setCount; ++i) {
+            const CameraParams *camera = setCamera(calib, i, masterCameraId);
+            if(camera == nullptr) {
+                continue;
+            }
+            if(requireModel && !wantedModel.empty() && lowerAscii(camera->distortion.model) != wantedModel) {
+                continue;
+            }
+            const double distance = intrinsicDistance(camera->intrinsics, imu.intrinsics);
+            if(bestIndex == setCount || distance < bestDistance) {
+                bestIndex    = i;
+                bestDistance = distance;
+            }
+        }
+        return bestIndex;
+    };
+
+    // The block names a lens model: that is the strongest signal (it is what tells a KB set apart
+    // from a kb10 set of the very same camera), and the intrinsics only break ties between sets
+    // that share it. A model no set uses (or none at all) falls back to the closest intrinsics, so a
+    // renamed model still lands on the right set instead of silently on set 0.
+    const size_t byModel = closestSet(true);
+    return byModel != setCount ? byModel : closestSet(false);
+}
+AdaptedDevice adaptDevice(const ConvertConfig &config, const CalibrationData &calib, const CameraImuParams &imu,
+                          const CameraRuntimeStateConfig &runtimeStates, size_t modelSetIndex) {
+    AdaptedDevice result;
+
+    // 1. EVERY camera of the device, each at its own runtime resolution and temperature; every
+    //    parameter set of the calibration is adapted the same way and travels under its own block
+    //    name, so the result is a drop-in CalibrationData. adaptAllCameras() keeps its own
+    //    all-or-nothing contract here: the library never invents a target resolution and never
+    //    returns a half-adapted device.
+    result.cameras = adaptAllCameras(config, calib, runtimeStates);
+
+    // 2. The MASTER camera is always cam_0, and the config lists it first: params_imu.yaml is written
+    //    by the calibration tool with the master camera as its camera block. There is no key to
+    //    detect and nothing to correct.
+    if(config.cameras.empty()) {
+        // No camera at all: nothing to adapt an IMU block against. Hand the parsed file back.
+        result.imu = imu;
+        return result;
+    }
+    const std::string masterId = config.cameras.front().id;
+
+    // 2b. Which parameter set does the params_imu.yaml block come from? Unless the caller pinned one,
+    //     the block itself answers: it repeats the master camera's distortion model and intrinsics,
+    //     so a calibration whose sets use different lens models (cameras = KB, cameras_ext1 = kb10)
+    //     refreshes the block from the set it was written from instead of from set 0. "Cannot tell"
+    //     keeps the legacy set 0.
+    if(modelSetIndex == kModelSetAuto) {
+        modelSetIndex = selectModelSetForImu(calib, imu, masterId);
+        if(modelSetIndex >= 1 + result.cameras.extra_model_sets.size()) {
+            modelSetIndex = 0;
+        }
+    }
+
+    // 3. That camera's ADAPTED parameters, inside the chosen set. An index the adapted result does
+    //    not offer degrades to set 0: the caller still gets a usable block instead of an exception.
+    const std::vector<CameraParams> *setCameras = &result.cameras.cameras;
+    if(modelSetIndex > 0 && modelSetIndex <= result.cameras.extra_model_sets.size()) {
+        setCameras = &result.cameras.extra_model_sets[modelSetIndex - 1].cameras;
+    }
+
+    const CameraParams *masterParams = nullptr;
+    for(const auto &cam : *setCameras) {
+        if(cam.camera_id == masterId) {
+            masterParams = &cam;
+            break;
+        }
+    }
+    if(masterParams == nullptr && !setCameras->empty()) {
+        // The master camera is not in the chosen set: fall back to the set's first camera instead of
+        // failing the IMU refresh.
+        masterParams = &setCameras->front();
+    }
+    if(masterParams == nullptr) {
+        result.imu = imu;  // nothing adapted to write with
+        return result;
+    }
+
+    // 4. The mode the master camera was adapted at: its requested runtime size matched against its
+    //    OWN modes, the same by-size rule adaptAllCameras() resolved it with. That mode's transform
+    //    is the orientation the re-output applies to T_cam_imu; a camera without modes (which
+    //    adaptAllCameras() cannot produce) leaves the identity transform.
+    ImageTransform      modeTransform;
+    const CameraConfig *targetConfig = configCameraById(config, masterParams->camera_id);
+    if(targetConfig != nullptr) {
+        const CameraRuntimeState *state = runtimeStates.find(masterParams->camera_id);
+        const CameraMode         *mode =
+            (state != nullptr) ? modeByOutputSize(*targetConfig, state->width, state->height) : nullptr;
+        if(mode == nullptr && !targetConfig->modes.empty()) {
+            mode = &targetConfig->modes.front();
+        }
+        if(mode != nullptr) {
+            modeTransform = mode->transform;
+        }
+    }
+
+    // 5. Re-output; imu0 / gravity / distortion pass through unchanged. The config's optional
+    //    camera↔IMU time-shift window travels with it, so an already-shipped (EoF-stamped) camera
+    //    ends up with the same offset as a new (F-Sync-stamped) one.
+    result.imu = reoutputImuParams(imu, *masterParams, modeTransform, config.time_shift_compat);
     return result;
 }
 

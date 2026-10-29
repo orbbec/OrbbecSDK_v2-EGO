@@ -3,6 +3,7 @@
 
 #include "EGONetDevice.hpp"
 #include "DataAcquisitionAlgParamManager.hpp"
+#include "EgoImuCalibYamlAccessor.hpp"
 #include "EGOStreamStrategy.hpp"
 #include "environment/EnvConfig.hpp"
 #include "stream/StreamProfileFactory.hpp"
@@ -523,7 +524,8 @@ void EGONetDevice::initProperties() {
     // propertyServer->registerProperty(OB_RAW_DATA_ALIGN_CALIB_PARAM, "", "r", vendorPropertyAccessor);
 
     propertyServer->registerProperty(OB_RAW_DATA_ALIGN_CALIB_YAML, "r", "r", vendorPropertyAccessor);
-    propertyServer->registerProperty(OB_RAW_DATA_IMU_CALIB_YAML, "r", "r", vendorPropertyAccessor);
+    auto imuCalibYamlAccessor = std::make_shared<EgoImuCalibYamlAccessor>(vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_RAW_DATA_IMU_CALIB_YAML, "r", "r", imuCalibYamlAccessor);
     propertyServer->registerProperty(OB_RAW_DATA_CONVERT_PARAMS, "r", "r", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_RAW_DATA_EXPORT_LOG, "r", "r", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_PROP_MJPEG_QUALITY_INT, "rw", "rw", vendorPropertyAccessor);

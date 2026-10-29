@@ -1,3 +1,6 @@
+// Copyright (c) Orbbec Inc. All Rights Reserved.
+// Licensed under the MIT License.
+
 /**
  * @file Types.h
  * @brief Foundational geometric types, enums, and camera parameter structures.
@@ -5,7 +8,6 @@
 
 #pragma once
 
-#include <cstring>
 #include <limits>
 #include <string>
 #include <vector>
@@ -63,16 +65,14 @@ struct Mat33 {
 // ============================================================================
 
 /**
- * @brief Rotation angle in counter-clockwise direction.
- *
- * The enumerator values equal the physical angle in degrees, which lets them be
- * read/written from JSON/YAML without any mapping.
+ * @brief Rotation angle in degrees; the enumerator value is the physical angle, so the enum is
+ *        read/written from JSON/YAML without any mapping.
  */
 enum class Rotation : int {
     DEG_0   = 0,    ///< 0 degrees
-    DEG_90  = 90,   ///< 90 degrees clockwise (image frame: x right, y down; design doc §9.3)
+    DEG_90  = 90,   ///< 90 degrees clockwise (image frame: x right, y down)
     DEG_180 = 180,  ///< 180 degrees
-    DEG_270 = 270   ///< 270 degrees clockwise (image frame: x right, y down; design doc §9.3)
+    DEG_270 = 270   ///< 270 degrees clockwise (image frame: x right, y down)
 };
 
 // ============================================================================
@@ -90,7 +90,8 @@ struct Intrinsics {
 };
 
 /**
- * @brief Camera distortion coefficients (Brown-Conrady model).
+ * @brief Camera distortion coefficients (Brown-Conrady radial/tangential model, extended with the
+ *        optional rational terms k4..k6).
  */
 struct Distortion {
     std::string model;  ///< Distortion model: "brown"
@@ -125,7 +126,7 @@ struct CameraParams {
     CameraParams()
         : camera_id(), camera_name(), image_size(), intrinsics(), distortion(), extrinsics(), vcm_code(0),
           calibration_temperature(std::numeric_limits<double>::quiet_NaN()) {
-        std::memset(reserved, 0, sizeof(reserved));
+        memset(reserved, 0, sizeof(reserved));
     }
 
     std::string  camera_id;       ///< Camera ID (string, e.g. "cam_0")
@@ -135,7 +136,8 @@ struct CameraParams {
     Distortion   distortion;      ///< Distortion coefficients
     Extrinsics   extrinsics;      ///< Camera extrinsics
     int          vcm_code;        ///< VCM focus position (0 = infinity)
-    double       calibration_temperature;  ///< Calibration temperature (°C) from params_cam.yaml environment.temperature; NaN when the calibration file does not provide one
+    double       calibration_temperature;  ///< Calibration temperature (°C) from params_cam.yaml environment.temperature; NaN when the file provides none
+    std::vector<std::string> quoted_fields;  ///< Names of the string fields that were double-quoted in the source params_cam.yaml (`id`, `name`, `distortion_model`); the YAML writer re-emits exactly those in double quotes, so the generated file keeps the source's quoting. Empty for programmatically built data
     int          reserved[16];    ///< Reserved for future extension
 };
 
@@ -154,25 +156,46 @@ struct ValidateResult {
     std::string error_message;  ///< Error description
 };
 
+/**
+ * @brief One alternative parameter set of a calibration file: the same cameras as the primary
+ *        set, each with its own intrinsics / extrinsics / distortion.
+ *
+ * A calibration file may offer several distortion models for the same cameras (for example the
+ * primary `cameras:` block with model `KB` plus a `cameras_ext1:` block with model `kb10`).
+ * @ref name is the block key exactly as the file writes it ("cameras_ext1"), so the set can be
+ * written back under its own name.
+ */
+struct CameraModelSet {
+    std::string               name;     ///< Block key exactly as written, e.g. "cameras_ext1"
+    std::vector<CameraParams> cameras;  ///< Same camera ids as the primary set
+};
+
 // ============================================================================
 // Calibration Data (params_cam.yaml)
 // ============================================================================
 
 /**
- * @brief Complete calibration data (corresponds to the camera section of
- *        params_cam.yaml).
+ * @brief Complete calibration data (corresponds to the camera section of params_cam.yaml).
  *
- * The source YAML may additionally carry calibration_info / environment blocks used
- * for calibration records (see design doc §5.1); those blocks are intentionally
- * not modeled here and are dropped on serialization - the YAML output starts
- * directly from the camera section.
+ * The source YAML may also carry file-level blocks that describe the calibration rather than a
+ * camera: `calibration_info` (format version, calibration date, serial number, chart type, camera
+ * count), `environment` (humidity, location, per-sensor calibration temperatures) and any block a
+ * later version of the calibration tool adds. NONE of them is modeled - they never feed a
+ * computation - but ALL of them are kept verbatim in @ref header_comment, so the YAML output
+ * starts with them, byte for byte, followed by the camera sections.
+ *
+ * The one value read out of them is `environment.temperature`, which also reaches
+ * @ref CameraParams::calibration_temperature (temperature compensation); that text is still the
+ * source's record and is never rewritten.
  */
 struct CalibrationData {
     CalibrationData() {
-        std::memset(reserved, 0, sizeof(reserved));
+        memset(reserved, 0, sizeof(reserved));
     }
 
-    std::vector<CameraParams>  cameras;  ///< Original resolution camera parameters
+    std::vector<CameraParams>  cameras;  ///< Original resolution camera parameters (parameter set 0)
+    std::string                header_comment;  ///< Every NON-camera byte of the source params_cam.yaml, verbatim (LF, no trailing newline): the leading comment block, `calibration_info`, `environment` and any other top-level block, in source order. Emitted verbatim above the camera sections, so the generated file keeps the source's header and calibration record instead of losing them. None of it is parsed (except `environment.temperature`, which is ALSO read into @ref CameraParams::calibration_temperature) and none of it feeds a computation; empty when the source has no such content. A file-level block the source wrote after a camera block is hoisted above the cameras on output (mappings are order-independent)
+    std::vector<CameraModelSet> extra_model_sets;  ///< Alternative parameter sets of the same cameras (sets 1..N; set 0 is @ref cameras), in the order the file writes them; empty for a file with a single `cameras:` block
     int                        reserved[16];  ///< Reserved for future extension
 };
 
@@ -183,16 +206,22 @@ struct CalibrationData {
 /**
  * @brief Camera+IMU calibration data (corresponds to params_imu.yaml).
  *
- * Only the camera side (cam0 intrinsics, resolution, distortion, T_cam_imu) is
- * modeled and re-output by the SDK when the master camera resolution or orientation
- * changes; the imu0 block is passthrough data that is never transformed.
+ * Only the camera side (the MASTER camera's intrinsics, resolution, distortion, T_cam_imu) is
+ * modeled and re-output by the SDK when the master camera resolution or orientation changes; the
+ * imu0 block is passthrough data that is never transformed. T_cam_imu is the 4x4 homogeneous
+ * transform, expressed here through @ref Extrinsics (rotation 3x3 + translation 3).
  *
- * The 4x4 homogeneous transform T_cam_imu is expressed via @ref Extrinsics
- * (rotation 3x3 + translation 3) as required by the design doc §5.2.
+ * THE MASTER CAMERA IS ALWAYS `cam_0`, and the file's camera block is always emitted as `cam0:`.
+ * That is a fixed convention, not something the library resolves: params_imu.yaml is written by the
+ * calibration tool with the master camera first, so there is no key to detect or correct.
  */
 struct CameraImuParams {
-    CameraImuParams() : timeshift_cam_imu(0.0), gravity() {
-        std::memset(reserved, 0, sizeof(reserved));
+    /// Every member is value-initialized: a params_imu.yaml without a recognizable camera block
+    /// yields deterministic zeros, never indeterminate memory.
+    CameraImuParams()
+        : intrinsics(), resolution(), distortion_model(), distortion_coeffs(), timeshift_cam_imu(0.0),
+          T_cam_imu(), cam0_order(), imu0_text(), gravity() {
+        memset(reserved, 0, sizeof(reserved));
     }
 
     Intrinsics                intrinsics;          ///< cam0 intrinsics
@@ -201,9 +230,9 @@ struct CameraImuParams {
     std::vector<double>      distortion_coeffs;  ///< Distortion coefficients (KB: [k1..k4])
     double                  timeshift_cam_imu;   ///< Time shift between camera and IMU
     Extrinsics              T_cam_imu;          ///< Transform from IMU frame to camera frame
-    std::vector<std::string> cam0_order;         ///< cam0 field emission order: known-key tokens ("T_cam_imu", "timeshift_cam_imu", "intrinsics", "distortion_model", "distortion_coeffs", "resolution") or raw "key: value" lines for non-modeled fields; preserves the source order on re-output (§5.2)
+    std::vector<std::string> cam0_order;         ///< cam0 field emission order: known-key tokens ("T_cam_imu", "timeshift_cam_imu", "intrinsics", "distortion_model", "distortion_coeffs", "resolution") or raw "key: value" lines for non-modeled fields; preserves the source order on re-output
     std::string              imu0_text;          ///< Raw passthrough imu0 block (never transformed)
-    std::vector<double>      gravity;            ///< Gravity vector [gx, gy, gz], in the **unified world frame (calibration-board plane 0)**, m/s^2 - NOT the IMU frame (design doc §5.2)
+    std::vector<double>      gravity;            ///< Gravity vector [gx, gy, gz] in the **unified world frame (calibration-board plane 0)**, m/s^2 - NOT the IMU frame
     int                      reserved[16];       ///< Reserved for future extension
 };
 
@@ -214,24 +243,14 @@ struct CameraImuParams {
 /**
  * @brief Accelerometer intrinsics.
  *
- * Mirrors the released SDK struct `OBAccelIntrinsic` (orbbec_accelerometer)
- * field-for-field, so the SDK can copy field-by-field (never memcpy the whole
- * struct: the SDK struct may carry extra fields or a different packing).
+ * Mirrors the released SDK accelerometer struct field-for-field: copy field by field, never
+ * memcpy (the SDK struct may carry extra fields or a different packing). The 9-element matrices
+ * are 3x3 in **row-major** order: `m[r * 3 + c]` is row @c r, column @c c.
  *
- * The 9-element arrays are 3x3 matrices in **row-major** order: `m[r * 3 + c]` is
- * row @c r, column @c c.
- *
- * Correction model (design doc §5.2):
- * @code
- *   AccCalib = M_acc * AccRaw - AccBias
- * @endcode
- * @ref scale_misalignment is the file's `M_acc`, flattened row-major and used
- * **as-is**: no transpose and no inverse is applied, because the file already
- * stores the matrix that left-multiplies the raw reading.
- *
- * @note @ref gravity is in the **unified world frame (calibration-board plane 0),
- *       in m/s^2 - NOT the IMU frame** (design doc §5.2). It is the top-level
- *       `gravity` key of params_imu.yaml, copied here for the SDK's convenience.
+ * Correction model: `AccCalib = M_acc * AccRaw - AccBias`, with @ref scale_misalignment the
+ * file's `M_acc`, flattened row-major and used **as-is** (no transpose, no inverse).
+ * @ref gravity is in the **unified world frame (calibration-board plane 0)**, in m/s^2 - NOT
+ * the IMU frame.
  */
 struct AccelIntrinsics {
     double noise_density;      ///< Noise density
@@ -240,25 +259,19 @@ struct AccelIntrinsics {
     double bias[3];            ///< Accelerometer bias (file key `AccBias`)
     double gravity[3];         ///< Gravity vector [gx, gy, gz] in the **unified world frame (calibration-board plane 0)**, m/s^2 - NOT the IMU frame
     double scale_misalignment[9];  ///< 3x3 scale/misalignment matrix, row-major (file key `M_acc`, used as-is)
-    double temp_slope[9];      ///< 3x3 temperature slope, row-major (file key `imu0.accelerometer.temp_slope`; no source key in the current files -> all zeros)
+    double temp_slope[9];      ///< 3x3 temperature slope, row-major (file key `imu0.accelerometer.temp_slope`; absent in the current files -> all zeros)
 };
 
 /**
  * @brief Gyroscope intrinsics.
  *
- * Mirrors the released SDK struct `OBGyroIntrinsic` (orbbec_gyroscope)
- * field-for-field - **no `gravity`** (gravity is an accelerometer quantity, and it
- * lives in the unified world frame, not the IMU frame).
+ * Mirrors the released SDK gyroscope struct field-for-field - **no `gravity`** (gravity is an
+ * accelerometer quantity, and it lives in the unified world frame, not the IMU frame). The
+ * 9-element matrices are 3x3 in **row-major** order: `m[r * 3 + c]` is row @c r, column @c c.
  *
- * The 9-element arrays are 3x3 matrices in **row-major** order: `m[r * 3 + c]` is
- * row @c r, column @c c.
- *
- * Correction model (design doc §5.2):
- * @code
- *   GyrCalib = M_gyr * (C_gyro_i * GyrRaw) - GyroBias
- * @endcode
- * @ref scale_misalignment is therefore the flattened row-major **matrix product**
- * `M_gyr * C_gyro_i` (in that order), not simply `M_gyr`.
+ * Correction model: `GyrCalib = M_gyr * (C_gyro_i * GyrRaw) - GyroBias`, so @ref
+ * scale_misalignment is the flattened row-major **matrix product** `M_gyr * C_gyro_i` (in that
+ * order), not simply `M_gyr`.
  */
 struct GyroIntrinsics {
     double noise_density;      ///< Noise density
@@ -266,27 +279,21 @@ struct GyroIntrinsics {
     double reference_temp;     ///< Reference temperature (degC) the intrinsics were calibrated at
     double bias[3];            ///< Gyroscope bias (file key `GyrBias`)
     double scale_misalignment[9];  ///< 3x3 scale/misalignment matrix, row-major = `M_gyr * C_gyro_i`
-    double temp_slope[9];      ///< 3x3 temperature slope, row-major (file key `imu0.gyroscope.temp_slope`; no source key in the current files -> all zeros)
+    double temp_slope[9];      ///< 3x3 temperature slope, row-major (file key `imu0.gyroscope.temp_slope`; absent in the current files -> all zeros)
 };
 
 /**
  * @brief Magnetometer intrinsics.
  *
- * Mirrors the released SDK struct `orbbec_magnetometer`, whose field set is
- * **different** from the accelerometer/gyroscope ones: no noise density, no random
- * walk, no bias and no gravity; it carries a different misalignment matrix plus the
- * soft-iron matrix, a per-axis scale and the hard-iron offset.
+ * Mirrors the released SDK magnetometer struct, whose field set differs from the
+ * accelerometer/gyroscope ones: no noise density, random walk, bias or gravity; instead a
+ * misalignment matrix, a soft-iron matrix, a per-axis scale and a hard-iron offset. The
+ * 9-element matrices are 3x3 in **row-major** order.
  *
- * The 9-element arrays are 3x3 matrices in **row-major** order: `m[r * 3 + c]` is
- * row @c r, column @c c.
- *
- * This type is the **forward-compatibility slot** for a future magnetometer: no
- * magnetometer section exists in params_imu.yaml yet, so @ref ImuIntrinsics::has_mag
- * is false and every field here stays zero. Adding one later changes **no
- * `format_version`, no fingerprint and no existing struct layout** (the `mag` /
- * `has_mag` slot is pre-reserved), but it **does require a library release with a new
- * parse branch** to be mapped out: until then a `magnetometer` section is simply not
- * modelled and leaves @ref ImuIntrinsics::has_mag false (design doc §5.2).
+ * No magnetometer section exists in params_imu.yaml yet, so every field here stays zero and
+ * @ref ImuIntrinsics::has_mag is false. Adding one later changes no `format_version`, no
+ * fingerprint and no existing struct layout, but it does require a library release with a new
+ * parse branch.
  */
 struct MagIntrinsics {
     double reference_temp;     ///< Reference temperature (degC) the intrinsics were calibrated at
@@ -300,16 +307,13 @@ struct MagIntrinsics {
 /**
  * @brief The IMU's own intrinsics, parsed out of the `imu0` block of params_imu.yaml.
  *
- * Produced by @ref parseImuIntrinsics(). This is a purely **additive** read-only
- * view: @ref CameraImuParams keeps the `imu0` block as verbatim passthrough text
- * (`imu0_text`), the file format and `format_version` are unchanged, and IMU
- * intrinsics never participate in any fingerprint - so a firmware does not have to
- * be rebuilt to gain this data (design doc §5.2).
+ * Produced by @ref parseImuIntrinsics(). This is a purely **additive** read-only view:
+ * @ref CameraImuParams keeps the `imu0` block as verbatim passthrough text (`imu0_text`), the
+ * file format and `format_version` are unchanged, and IMU intrinsics never participate in any
+ * fingerprint - so a firmware does not have to be rebuilt to gain this data.
  *
- * @ref mag / @ref has_mag are the **set-level forward-compatibility slot** for a
- * future magnetometer section: @ref has_mag distinguishes "this file has no
- * magnetometer" (false, all of @ref mag zero) from "the magnetometer is present but
- * happens to read all zeros" (true).
+ * @ref has_mag distinguishes "this file has no magnetometer" (false, all of @ref mag zero) from
+ * "the magnetometer is present but reads all zeros" (true).
  */
 struct ImuIntrinsics {
     AccelIntrinsics accel;  ///< Accelerometer intrinsics (bias + `M_acc` + top-level gravity)

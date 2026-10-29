@@ -1,11 +1,10 @@
 # ============================================================
-# EGO-4B-HY / DCD113-5232 —— params_imu.yaml
-# **合成标定数据（仅用于工程验证，不是真实标定，不可用于量产）**：
-# cam0 块的 resolution/intrinsics 取自本型号自身 params_cam.yaml 的 cam_0
-#   （整幅 2592x1944，cx=1297.0 / cy=973.0，fx/fy=685.08803331/684.73968627；
-#    内参顺序 [cx, cy, fx, fy]）。
-# imu0 与 T_cam_imu 沿用模板产品 configs/EGO-4B/DCD111-523/params_imu.yaml 的实测值，
-#   未改动、未发明新的符号/时间约定（同族整机，时间偏移一致）。
+# IMU + master-camera calibration data for EGO-4B-HY / DCD113-5232 (format_version "1.0").
+#
+# The camera block is keyed `cam0` and carries the MASTER camera's calibration;
+# imu0 / T_cam_imu / gravity pass through unchanged.
+#
+# NOTE: synthetic calibration data - engineering verification only, do not use in production.
 # ============================================================
 cam0:
   T_cam_imu:
@@ -58,3 +57,4 @@ imu0:
     - [-3.1207755247456828e-04, 9.9609110240191445e-01, 3.7917706845149194e-03]
     - [4.5217059892737800e-05, 4.6812487776758879e-03, 9.9172981880908018e-01]
 gravity: [-3.2327504659108698e-02, 1.2565407276018464e-01, 9.8091419597455776e+00]
+

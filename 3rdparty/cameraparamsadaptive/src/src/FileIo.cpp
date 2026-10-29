@@ -1,3 +1,6 @@
+// Copyright (c) Orbbec Inc. All Rights Reserved.
+// Licensed under the MIT License.
+
 /**
  * @file FileIo.cpp
  * @brief Implementation of the text file I/O helpers.

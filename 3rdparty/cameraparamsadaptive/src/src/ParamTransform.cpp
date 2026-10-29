@@ -1,3 +1,6 @@
+// Copyright (c) Orbbec Inc. All Rights Reserved.
+// Licensed under the MIT License.
+
 /**
  * @file ParamTransform.cpp
  * @brief Implementation of the parameter transformation engine.
@@ -50,7 +53,7 @@ static void validateTransform(const ImageTransform &transform, const Size &origS
     // crop_x/crop_width (e.g. crop_x = 2147483646, crop_width = 2 on a 1600-wide image
     // wraps to INT_MIN and "passes"), letting an out-of-bounds crop through. Widening
     // cannot overflow for any int inputs, and crop_x >= 0 / crop_width > 0 were already
-    // established above, so the rejection semantics are otherwise unchanged.
+    // established above, so the widened comparison rejects exactly the same crops.
     const long long cropRight  = static_cast<long long>(transform.crop.x) + transform.crop.width;
     const long long cropBottom = static_cast<long long>(transform.crop.y) + transform.crop.height;
     if(cropRight > origSize.width || cropBottom > origSize.height) {
@@ -190,12 +193,10 @@ Intrinsics compensateTemperature(const Intrinsics &origK, double calibTempC, dou
     if(tempCoeff == 0.0 || std::isnan(runtimeTempC)) {
         return K;
     }
-    // A missing calibration temperature cannot be compensated for: dT would be NaN and
-    // would silently poison fx/fy. Same policy as the query path (CamParamsAPI throws for
-    // "temp_coeff != 0 but the camera has no calibration temperature", §3.7).
+    // A missing calibration temperature cannot be compensated for: dT would be NaN and would
+    // silently poison fx/fy. Compensation is SKIPPED (intrinsics unchanged, no exception).
     if(!std::isfinite(calibTempC)) {
-        throw std::invalid_argument(
-            "compensateTemperature: calibration temperature is missing/invalid while temp_coeff != 0 (§3.7)");
+        return K;
     }
     double dT = runtimeTempC - calibTempC;
     if(dT == 0.0) {
@@ -383,10 +384,14 @@ CameraParams computeCameraParams(const CameraParams &original, const ImageTransf
     result.camera_id   = original.camera_id;
     result.camera_name = original.camera_name;
     result.vcm_code    = original.vcm_code;
+    // Quote fidelity is a property of the calibration file, not of the resolution mode, so the
+    // source-quoted string fields (id / name / distortion_model) stay quoted in the output.
+    result.quoted_fields = original.quoted_fields;
     // The calibration temperature is a property of the calibration itself (from
-    // params_cam.yaml environment.temperature, §3.7), not of the resolution mode, so it
-    // is carried through unchanged. Dropping it made the temperature compensation of
-    // every derived mode throw ("calibration temperature is missing") / read back as NaN.
+    // params_cam.yaml environment.temperature), not of the resolution mode, so it
+    // is carried through unchanged. Dropping it would leave every derived mode without a
+    // calibration temperature, so its temperature compensation would silently stay off
+    // (since 2.5.0 a missing calibration temperature is skipped, never an error).
     result.calibration_temperature = original.calibration_temperature;
 
     // Compute output image size

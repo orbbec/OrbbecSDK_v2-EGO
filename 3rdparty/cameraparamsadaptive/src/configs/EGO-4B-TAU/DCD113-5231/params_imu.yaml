@@ -1,10 +1,8 @@
 # ============================================================
-# EGO-4B-TAU / DCD113-5231 —— params_imu.yaml
-# cam0 块的 resolution/intrinsics 取自本型号自身标定（params_cam.yaml 的 cam_0：
-#   整幅 1920x1200，cx=968.0 / cy=606.0，fx/fy=507.47261727/507.21458242），
-#   替换此前借用的 configs/EGO-4B/DCD111-523/params_imu.yaml 副本
-#   （同源于早期 1600x1200 子窗口标定，与本型号标定帧不一致）。
-# imu0 与 T_cam_imu 沿用原实测值，未改动。
+# IMU + master-camera calibration data for EGO-4B-TAU / DCD113-5231 (format_version "1.0").
+#
+# The camera block is keyed `cam0` and carries the MASTER camera's calibration;
+# imu0 / T_cam_imu / gravity pass through unchanged.
 # ============================================================
 cam0:
   T_cam_imu:
