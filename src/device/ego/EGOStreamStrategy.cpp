@@ -22,6 +22,23 @@ void EGOStreamStrategy::validateStream(const std::shared_ptr<const StreamProfile
 }
 
 void EGOStreamStrategy::validateStream(const std::vector<std::shared_ptr<const StreamProfile>> &profiles) {
+    std::vector<std::shared_ptr<const StreamProfile>> profilesToValidate;
+    profilesToValidate.reserve(profiles.size());
+
+    for(const auto &profile: profiles) {
+        // EgoDepth depth streaming is not restricted by the active SD recording profile.
+        // When depth is the only requested stream, do not query recording state or profiles.
+        if(profile && profile->getType() == OB_STREAM_DEPTH) {
+            continue;
+        }
+
+        profilesToValidate.push_back(profile);
+    }
+
+    if(profilesToValidate.empty()) {
+        return;
+    }
+
     bool recording = false;
     try {
         recording = isRecording();
@@ -50,7 +67,7 @@ void EGOStreamStrategy::validateStream(const std::vector<std::shared_ptr<const S
         THROW_UNSUPPORTED_OPERATION_EXCEPTION("Device is recording to SD card, but the recording profile list is empty.");
     }
 
-    for(const auto &profile: profiles) {
+    for(const auto &profile: profilesToValidate) {
         validateRecordingProfile(profile, recordingProfiles);
     }
 }
