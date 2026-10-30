@@ -9,13 +9,14 @@
 //   downloadSdcardFile  – download to local file, or push to a remote HTTP/HTTPS URL
 //   deleteSdcardFile    – delete a file or directory
 //
-// Connect via network (enter the device IP at startup).
+// Connect via USB or network (select at startup). USB requires firmware 1.2.3+
+// and supports all operations except download-to-local.
 //
 // Key map (triggered from the console):
 //   1  – List SD card root (non-recursive)
 //   2  – Stat a path (prints exists/type/size; non-existent path prints exists=false, no error)
-//   3  – List a specific directory non-recursively
-//   4  – List a path recursively
+//   3  – List a specific directory non-recursively, including recording duration when available
+//   4  – List a path recursively, including recording duration when available
 //   5  – Download a single file to local working directory
 //   6  – Resume download: download same file again, SDK resumes from existing local bytes
 //   7  – Download a directory: list files then download each one (app-level loop)
@@ -26,7 +27,7 @@
 //   m  – Multi-file concurrent download: list directory, download all files simultaneously
 //   c  – Cancel all in-progress operations
 //   d  – Delete a file or directory (asks for confirmation)
-//   e  – Error path test: try stat with an invalid path (e.g. "../escape") to verify 400 handling
+//   e  – Error path test: stat a non-existent path (USB returns exists=false)
 //   h  – Show this help
 //   q  – Quit
 
@@ -58,11 +59,12 @@
 // Implements the same algorithm as cos_presign() in test(1).py.
 // Reference: https://cloud.tencent.com/document/product/436/7778
 //
-// Hard-coded test credentials (same as test(1).py) — replace for production.
-static const std::string kCosSecretId   = "AKIDCC5rUxLhz9EAvSmvra62mJcidLq7D6lG";
-static const std::string kCosSecretKey  = "PbcQtImFrLpKhrnV2OayDMK6fCJG2e3F";
+// Configure test credentials locally before using COS upload.
+static const std::string kCosSecretId   = "";
+static const std::string kCosSecretKey  = "";
 static const std::string kCosBucketHost = "test-1326643791.cos.ap-guangzhou.myqcloud.com";
-static const int         kCosExpireSecs = 600;
+static const int         kCosExpireSecs = 3600;
+static const uint16_t    kDefaultDevicePort = 8090;
 
 // ── SHA-1 (RFC 3174) ──────────────────────────────────────────────────────
 
@@ -286,7 +288,7 @@ static void onProgress(ob_sdcard_download_state state, const char *fileName, int
 
 // ── operations ─────────────────────────────────────────────────────────────
 
-static void doList(ob::DataAcquisitionDevice &dev, const std::string &path, bool recursive) {
+static void doList(ob::DataAcquisitionDevice &dev, const std::string &path, bool recursive, bool includeFileInfo = false) {
     const auto entries = dev.getSdcardFileList(path, recursive);
     if(entries.empty()) {
         std::cout << "  (empty)" << std::endl;
@@ -300,6 +302,21 @@ static void doList(ob::DataAcquisitionDevice &dev, const std::string &path, bool
                   << std::left << std::setw(52) << e.name;
         if(!e.isDir) {
             std::cout << "  " << humanSize(e.size);
+            if(includeFileInfo) {
+                const auto entryPath = path.empty() ? e.name : path + "/" + e.name;
+                try {
+                    const auto info = dev.getSdcardFileInfo(entryPath);
+                    if(!info.exists) {
+                        std::cout << "  [file no longer exists]";
+                    } else if(info.hasDuration) {
+                        std::cout << "  Has duration: yes"
+                                  << "  Duration: " << info.durationMs << " ms";
+                    }
+                }
+                catch(const ob::Error &error) {
+                    std::cout << "  [stat failed: " << error.what() << ']';
+                }
+            }
         }
         std::cout << std::endl;
     }
@@ -315,6 +332,10 @@ static void doStat(ob::DataAcquisitionDevice &dev, const std::string &path) {
         std::cout << "  Type : " << (info.isDir ? "directory" : "file") << std::endl;
         if(!info.isDir) {
             std::cout << "  Size : " << humanSize(info.size) << " (" << info.size << " bytes)" << std::endl;
+            std::cout << "  Has duration : " << (info.hasDuration ? "yes" : "no") << std::endl;
+            if(info.hasDuration) {
+                std::cout << "  Duration : " << info.durationMs << " ms" << std::endl;
+            }
         }
     }
 }
@@ -346,8 +367,8 @@ static void printHelp() {
               << "  +-- SD-card File Service ---------------------------------------------------+\n"
               << "  |  1  List SD card root (non-recursive)                                     |\n"
               << "  |  2  Stat a path (exists=false for non-existent, no exception thrown)      |\n"
-              << "  |  3  List a specific directory non-recursively                             |\n"
-              << "  |  4  List a path recursively                                               |\n"
+              << "  |  3  List a directory, including recording duration when available         |\n"
+              << "  |  4  List recursively, including recording duration when available         |\n"
               << "  |  5  Download single file to local                                         |\n"
               << "  |  6  Resume download: re-download same file, SDK resumes (Range header)    |\n"
               << "  |  7  Download directory: list + download each file (app-level loop)       |\n"
@@ -358,7 +379,7 @@ static void printHelp() {
               << "  |  m  Multi-file concurrent download: list dir, download all files async   |\n"
               << "  |  c  Cancel all in-progress operations                                    |\n"
               << "  |  d  Delete a file or directory                                            |\n"
-              << "  |  e  Error-path test: stat an invalid path to verify 400 handling          |\n"
+              << "  |  e  Error-path test: stat a non-existent path (USB: exists=false)         |\n"
               << "  |  h  Show this help                                                        |\n"
               << "  |  q  Quit                                                                  |\n"
               << "  +---------------------------------------------------------------------------+\n"
@@ -371,22 +392,31 @@ int main() try {
     ob::Context                 context;
     std::shared_ptr<ob::Device> rawDevice;
 
-    const auto ip = readLine("Enter device IP address: ");
-    if(ip.empty()) {
-        std::cerr << "No IP address entered." << std::endl;
+    const auto connection = readLine("Connection [u]sb / [n]etwork: ");
+    if(connection == "u" || connection == "U") {
+        auto deviceList = context.queryDeviceList();
+        if(deviceList->getCount() == 0) {
+            std::cerr << "No USB EGO device found." << std::endl;
+            return EXIT_FAILURE;
+        }
+        rawDevice = deviceList->getDevice(0);
+        std::cout << "Using the first connected USB device (SD-card file service requires firmware 1.2.3+)." << std::endl;
+    }
+    else if(connection == "n" || connection == "N") {
+        const auto ip = readLine("Enter device IP address: ");
+        if(ip.empty()) {
+            std::cerr << "No IP address entered." << std::endl;
+            return EXIT_FAILURE;
+        }
+        rawDevice = context.createNetDevice(ip.c_str(), kDefaultDevicePort);
+        std::cout << "Connected to network device " << ip << ':' << kDefaultDevicePort << std::endl;
+    }
+    else {
+        std::cerr << "Unknown connection mode. Use u or n." << std::endl;
         return EXIT_FAILURE;
     }
-    rawDevice = context.createNetDevice(ip.c_str(), 8090);
-    std::cout << "Connected to network device " << ip << std::endl;
 
     auto device = ob::DataAcquisitionDevice::fromDevice(rawDevice);
-
-    // Quick connectivity check: list root to confirm the file service is up
-    std::cout << "\nChecking SD-card file service (listing root) ..." << std::endl;
-    {
-        const auto root = device->getSdcardFileList("", false);
-        std::cout << "SD-card root contains " << root.size() << " top-level entries." << std::endl;
-    }
 
     printHelp();
 
@@ -411,13 +441,13 @@ int main() try {
             case '3': {
                 const auto path = readLine("  Directory to list non-recursively (empty=root): ");
                 std::cout << "  Listing '" << (path.empty() ? "/" : path) << "' (non-recursive) ..." << std::endl;
-                doList(*device, path, false);
+                doList(*device, path, false, true);
                 break;
             }
             case '4': {
                 const auto path = readLine("  Path to list recursively (empty=root): ");
                 std::cout << "  Listing '" << (path.empty() ? "/" : path) << "' recursively ..." << std::endl;
-                doList(*device, path, true);
+                doList(*device, path, true, true);
                 break;
             }
             case '5': {
@@ -497,7 +527,7 @@ int main() try {
             case '8': {
                 // HTTPS integration test: push a file to Tencent COS using an
                 // auto-generated COS V5 pre-signed URL.
-                // Credentials: kCosSecretId / kCosSecretKey / kCosBucketHost (hard-coded above).
+                // Credentials: configure kCosSecretId / kCosSecretKey locally before testing.
                 const auto devicePath = readLine("  Device file path to push to COS: ");
                 if(devicePath.empty()) { std::cout << "  (cancelled)" << std::endl; break; }
                 const std::string url  = cosPresign(kCosSecretId, kCosSecretKey,
@@ -615,11 +645,11 @@ int main() try {
                 break;
             }
             case 'e': case 'E': {
-                // Error-path test: try an invalid path; firmware should return HTTP 400.
+                // USB STAT returns exists=false for a non-existent path.
                 const auto badPath = readLine("  Invalid path to test (e.g. ../escape or /absolute): ");
                 if(badPath.empty()) { std::cout << "  (cancelled)" << std::endl; break; }
-                std::cout << "  Stat-ing invalid path '" << badPath << "' — expect SDK error (400) ..." << std::endl;
-                doStat(*device, badPath);  // will throw ob::Error on 400, caught below
+                std::cout << "  Stating non-existent path '" << badPath << "' (USB returns exists=false) ..." << std::endl;
+                doStat(*device, badPath);
                 break;
             }
             case 'h': case 'H':

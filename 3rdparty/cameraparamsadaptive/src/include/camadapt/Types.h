@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <cstring>
 #include <limits>
 #include <string>
 #include <vector>
@@ -126,7 +127,7 @@ struct CameraParams {
     CameraParams()
         : camera_id(), camera_name(), image_size(), intrinsics(), distortion(), extrinsics(), vcm_code(0),
           calibration_temperature(std::numeric_limits<double>::quiet_NaN()) {
-        memset(reserved, 0, sizeof(reserved));
+        std::memset(reserved, 0, sizeof(reserved));
     }
 
     std::string  camera_id;       ///< Camera ID (string, e.g. "cam_0")
@@ -190,7 +191,7 @@ struct CameraModelSet {
  */
 struct CalibrationData {
     CalibrationData() {
-        memset(reserved, 0, sizeof(reserved));
+        std::memset(reserved, 0, sizeof(reserved));
     }
 
     std::vector<CameraParams>  cameras;  ///< Original resolution camera parameters (parameter set 0)
@@ -221,7 +222,7 @@ struct CameraImuParams {
     CameraImuParams()
         : intrinsics(), resolution(), distortion_model(), distortion_coeffs(), timeshift_cam_imu(0.0),
           T_cam_imu(), cam0_order(), imu0_text(), gravity() {
-        memset(reserved, 0, sizeof(reserved));
+        std::memset(reserved, 0, sizeof(reserved));
     }
 
     Intrinsics                intrinsics;          ///< cam0 intrinsics
