@@ -5,11 +5,13 @@
 #include "UsbSdcardFileServiceProtocol.hpp"
 
 #include "exception/ObException.hpp"
+#include "logger/Logger.hpp"
 #include "property/InternalProperty.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <exception>
 #include <iterator>
 #include <limits>
 #include <thread>
@@ -22,6 +24,24 @@ using namespace usbSdcardFileService;
 std::string baseName(const std::string &path) {
     const auto pos = path.find_last_of('/');
     return pos == std::string::npos ? path : path.substr(pos + 1);
+}
+
+std::string redactUrlForLog(const std::string &url) {
+    const auto queryPos = url.find('?');
+    return queryPos == std::string::npos ? url : url.substr(0, queryPos) + "?<redacted>";
+}
+
+std::string sanitizeForLog(const uint8_t *data, size_t size, size_t maxLength = 256) {
+    std::string result;
+    result.reserve((std::min)(size, maxLength));
+    for(size_t i = 0; i < size && result.size() < maxLength; ++i) {
+        const auto value = data[i];
+        result.push_back(value >= 0x20 && value <= 0x7e ? static_cast<char>(value) : '?');
+    }
+    if(size > maxLength) {
+        result += "...";
+    }
+    return result;
 }
 
 ob_sdcard_download_state stateFromError(uint8_t error) {
@@ -140,6 +160,8 @@ uint64_t UsbFileServiceManager::startUpload(const std::string &path, const std::
        || url.size() > static_cast<size_t>((std::numeric_limits<uint16_t>::max)())) {
         THROW_INVALID_PARAM_EXCEPTION("Upload path or URL is invalid");
     }
+    LOG_DEBUG("UsbFileServiceManager: upload initiate, file={}, destination={}", path, redactUrlForLog(url));
+
     SdcardFileUploadStartRequestHeader header{ static_cast<uint16_t>(path.size()), static_cast<uint16_t>(url.size()) };
     const size_t size = sizeof(header) + path.size() + url.size() + 12;
     std::vector<uint8_t> request((size + 1) & ~size_t(1), 0);
@@ -153,6 +175,7 @@ uint64_t UsbFileServiceManager::startUpload(const std::string &path, const std::
     if(start.taskId == 0 || !std::all_of(std::begin(start.reserved), std::end(start.reserved), [](uint8_t value) { return value == 0; })) {
         THROW_IO_EXCEPTION("USB upload start response is invalid");
     }
+    LOG_DEBUG("UsbFileServiceManager: upload started, file={}, taskId={}", path, start.taskId);
     return start.taskId;
 }
 
@@ -244,6 +267,10 @@ void UsbFileServiceManager::runUpload(const std::string &path, const std::string
                    && status.uploadErrorCode == static_cast<uint8_t>(UsbUploadTaskErrorCode::None))) {
                 THROW_IO_EXCEPTION("USB upload status fields are invalid");
             }
+            const auto statusMessage = sanitizeForLog(response.data() + sizeof(status), status.messageLength);
+            LOG_DEBUG("UsbFileServiceManager: upload status, taskId={}, state={}, percent={}, sentBytes={}, totalBytes={}, errorCode={}, message={}",
+                      operation->taskId, static_cast<unsigned int>(status.taskState), status.percent,
+                      status.sentBytes, status.totalBytes, static_cast<unsigned int>(status.uploadErrorCode), statusMessage);
             if(state == UsbUploadTaskState::Pending || state == UsbUploadTaskState::Uploading) {
                 emit(operation, cb, OB_SDCARD_DOWNLOAD_TRANSFERRING, name, static_cast<int>(status.percent), "");
             } else if(state == UsbUploadTaskState::Done) {
@@ -258,9 +285,18 @@ void UsbFileServiceManager::runUpload(const std::string &path, const std::string
             } else THROW_IO_EXCEPTION("USB upload status returned unknown state");
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
         }
-    } catch(...) {
+    } catch(const std::exception &e) {
         releaseUploadSlot();
         emit(operation, cb, operation->cancelled ? OB_SDCARD_DOWNLOAD_CANCELLED : OB_SDCARD_DOWNLOAD_FAILED, name, -1, "", true);
+        LOG_WARN("UsbFileServiceManager: upload finished abnormally, file={}, taskId={}, cancelled={}, reason={}",
+                 path, operation->taskId, operation->cancelled.load(), e.what());
+        if(!operation->cancelled) throw;
+    }
+    catch(...) {
+        releaseUploadSlot();
+        emit(operation, cb, operation->cancelled ? OB_SDCARD_DOWNLOAD_CANCELLED : OB_SDCARD_DOWNLOAD_FAILED, name, -1, "", true);
+        LOG_WARN("UsbFileServiceManager: upload finished abnormally, file={}, taskId={}, cancelled={}, reason=unknown exception",
+                 path, operation->taskId, operation->cancelled.load());
         if(!operation->cancelled) throw;
     }
 }
@@ -303,6 +339,7 @@ void UsbFileServiceManager::cancel() noexcept {
         std::lock_guard<std::mutex> lock(deviceUploadCommandMutex_);
         OBPropertyValue value{}; value.intValue = 1;
         accessor_->setPropertyValue(OB_PROP_SDCARD_FILE_UPLOAD_CANCEL_BOOL, value);
+        LOG_DEBUG("UsbFileServiceManager: cancel requested");
     } catch(...) {}
 }
 

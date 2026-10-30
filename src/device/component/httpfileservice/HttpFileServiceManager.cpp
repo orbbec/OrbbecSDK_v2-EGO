@@ -63,6 +63,53 @@ bool parseJson(const std::string &body, Json::Value &root, std::string &errors) 
     return Json::parseFromStream(builder, input, &root, &errors);
 }
 
+std::string redactUrlForLog(const std::string &url) {
+    const auto queryPos = url.find('?');
+    return queryPos == std::string::npos ? url : url.substr(0, queryPos) + "?<redacted>";
+}
+
+std::string truncateForLog(const std::string &value, size_t maxLength = 256) {
+    return value.size() <= maxLength ? value : value.substr(0, maxLength) + "...";
+}
+
+std::string summarizeUploadResponseForLog(const std::string &body) {
+    Json::Value root;
+    std::string errors;
+    if(!parseJson(body, root, errors)) {
+        return "non-json response, size=" + std::to_string(body.size());
+    }
+
+    std::ostringstream summary;
+    bool               hasField = false;
+    const auto appendField = [&summary, &hasField](const char *name, const std::string &value) {
+        if(hasField) summary << ", ";
+        summary << name << "=" << value;
+        hasField = true;
+    };
+    if(root.isMember("code")) appendField("code", std::to_string(root["code"].asInt()));
+    if(root.isMember("taskId")) appendField("taskId", truncateForLog(root["taskId"].asString(), 64));
+    if(root.isMember("status")) appendField("status", truncateForLog(root["status"].asString(), 32));
+    if(root.isMember("percent")) appendField("percent", std::to_string(root["percent"].asInt()));
+    if(root.isMember("msg")) appendField("msg", truncateForLog(root["msg"].asString()));
+    const auto &error = root["error"];
+    if(error.isObject()) {
+        if(error.isMember("code")) appendField("errorCode", std::to_string(error["code"].asInt()));
+        if(error.isMember("msg")) appendField("errorMsg", truncateForLog(error["msg"].asString()));
+    }
+    return hasField ? summary.str() : "json response without upload status fields";
+}
+
+void logUploadHttpResult(const char *method, const std::string &url, CURLcode curlResult, long httpCode,
+                         const std::string &responseBody) {
+    if(url.find("/api/fs/upload") == std::string::npos) {
+        return;
+    }
+
+    LOG_DEBUG("HttpFileServiceManager: upload HTTP {} {}, curlCode={} ({}), httpStatus={}, response={}",
+              method, redactUrlForLog(url), static_cast<int>(curlResult), curl_easy_strerror(curlResult),
+              httpCode, summarizeUploadResponseForLog(responseBody));
+}
+
 void checkJsonCode(const std::string &body, const std::string &context) {
     Json::Value root;
     std::string errors;
@@ -141,9 +188,9 @@ static ob_sdcard_download_state stateFromCurrentException(
                                "HTTP file service: operation cancelled");
     if(res == CURLE_OPERATION_TIMEDOUT)
         throw FileServiceError(OB_SDCARD_DOWNLOAD_FAILED_TIMEOUT,
-                               "HTTP file service: timed out for " + url);
+                               "HTTP file service: timed out for " + redactUrlForLog(url));
     throw FileServiceError(OB_SDCARD_DOWNLOAD_FAILED_NETWORK,
-                           "HTTP file service: request failed for " + url +
+                           "HTTP file service: request failed for " + redactUrlForLog(url) +
                            ": " + curl_easy_strerror(res));
 }
 
@@ -166,9 +213,9 @@ void checkHttpCode(long httpCode, const std::string &responseBody, const std::st
                                "HTTP file service: camera streaming, operation not allowed (" + msg + ")", httpCode);
     if(httpCode >= 500)
         throw FileServiceError(OB_SDCARD_DOWNLOAD_FAILED_SERVER,
-                               "HTTP file service: " + url + " server error " + msg, httpCode);
+                               "HTTP file service: " + redactUrlForLog(url) + " server error " + msg, httpCode);
     throw FileServiceError(OB_SDCARD_DOWNLOAD_FAILED,
-                           "HTTP file service: " + url + " returned " + msg, httpCode);
+                           "HTTP file service: " + redactUrlForLog(url) + " returned " + msg, httpCode);
 }
 
 constexpr long kConnectTimeoutMs         = 5000;
@@ -321,6 +368,7 @@ std::string HttpFileServiceManager::httpGet(const std::string &url, bool allowNo
 
     const CURLcode res = curl_easy_perform(curl);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
+    logUploadHttpResult("GET", url, res, httpCode, responseBody);
     curl_easy_cleanup(curl);
 
     if(res != CURLE_OK) throwCurlError(res, url);
@@ -351,6 +399,7 @@ std::string HttpFileServiceManager::httpPost(const std::string &url, long transf
 
     const CURLcode res = curl_easy_perform(curl);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
+    logUploadHttpResult("POST", url, res, httpCode, responseBody);
     curl_easy_cleanup(curl);
 
     if(res != CURLE_OK) throwCurlError(res, url);
@@ -630,6 +679,8 @@ std::string HttpFileServiceManager::initiateUpload(const std::string &devicePath
     if(curl) curl_easy_cleanup(curl);
 
     const std::string postUrl = makeUrl("/api/fs/upload?path=") + encodedPath + "&url=" + encodedUrl + "&method=put";
+    LOG_DEBUG("HttpFileServiceManager: upload initiate, file={}, destination={}",
+              devicePath, redactUrlForLog(remoteUrl));
     const std::string body    = httpPost(postUrl, kQuickOpTimeoutMs, cancelFlag);
 
     Json::Value root;
@@ -679,6 +730,8 @@ HttpFileServiceManager::pollUploadStatus(const std::string &taskId,
         s.errorCode = err.get("code", 0).asInt();
         s.errorMsg  = err.get("msg",  "").asString();
     }
+    LOG_DEBUG("HttpFileServiceManager: upload status, taskId={}, status={}, percent={}, errorCode={}, errorMsg={}",
+              taskId, s.statusStr, s.percent, s.errorCode, truncateForLog(s.errorMsg));
     return s;
 }
 
@@ -701,6 +754,9 @@ void HttpFileServiceManager::cancelUploadTask(const std::string &taskId) const n
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, kConnectTimeoutMs);
         curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, kQuickOpTimeoutMs);
         const CURLcode curlResult = curl_easy_perform(curl);
+        long httpCode = 0;
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
+        logUploadHttpResult("POST", postUrl, curlResult, httpCode, responseBody);
         curl_easy_cleanup(curl);
         if(curlResult == CURLE_OK) {
             LOG_DEBUG("HttpFileServiceManager: cancellation request sent for upload task {}", taskId);
