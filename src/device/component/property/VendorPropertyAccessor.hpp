@@ -36,6 +36,9 @@ public:
     void getRawData(uint32_t propertyId, GetDataCallback callback) override;
     void setRawData(uint32_t propertyId, const std::vector<uint8_t> &data) override;
 
+    std::vector<uint8_t> exchangeRawData(uint32_t propertyId, const std::vector<uint8_t> &request, uint32_t maxResponseSize);
+    std::vector<uint8_t> exchangeStructureData(uint32_t propertyId, const std::vector<uint8_t> &request);
+
     uint16_t             getCmdVersionProtoV1_1(uint32_t propertyId) override;
     std::vector<uint8_t> getStructureDataProtoV1_1(uint32_t propertyId, uint16_t cmdVersion) override;
     void                 setStructureDataProtoV1_1(uint32_t propertyId, const std::vector<uint8_t> &data, uint16_t cmdVersion) override;

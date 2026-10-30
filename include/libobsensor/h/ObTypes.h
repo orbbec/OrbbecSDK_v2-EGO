@@ -2820,9 +2820,11 @@ typedef enum {
  * @brief Result of ob_device_get_sdcard_file_info().
  */
 typedef struct {
-    bool     exists; /**< Whether the path exists on the SD card. */
-    bool     isDir;  /**< Whether the path is a directory. */
-    uint64_t size;   /**< File size in bytes; 0 for directories. */
+    bool     exists;      /**< Whether the path exists on the SD card. */
+    bool     isDir;       /**< Whether the path is a directory. */
+    uint64_t size;        /**< File size in bytes; 0 for directories. */
+    bool     hasDuration; /**< Whether durationMs is valid. */
+    uint64_t durationMs;  /**< Recording duration in milliseconds when hasDuration is true. */
 } OBDeviceSdcardFileInfo,
     ob_device_sdcard_file_info;
 

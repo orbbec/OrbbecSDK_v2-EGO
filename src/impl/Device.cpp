@@ -27,7 +27,7 @@
 #include "ICustomMetadataManager.hpp"
 #include "component/fwlog/FirmwareLogManager.hpp"
 #include "component/audio/IAudioPlayer.hpp"
-#include "component/httpfileservice/IHttpFileServiceManager.hpp"
+#include "component/httpfileservice/ISdcardFileServiceManager.hpp"
 #include "hid/EgoStateService.hpp"
 #include "hid/BatteryInfoService.hpp"
 #include "hid/DirectionKeyService.hpp"
@@ -740,7 +740,7 @@ void ob_device_get_sdcard_file_info(ob_device *device, const char *path, ob_devi
     VALIDATE_NOT_NULL(device);
     VALIDATE_NOT_NULL(path);
     VALIDATE_NOT_NULL(info);
-    auto mgr = device->device->getComponentT<libobsensor::IHttpFileServiceManager>(libobsensor::OB_DEV_COMPONENT_HTTP_FILE_SERVICE_MANAGER, false);
+    auto mgr = device->device->getComponentT<libobsensor::ISdcardFileServiceManager>(libobsensor::OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, false);
     if(!mgr) {
         THROW_UNSUPPORTED_OPERATION_EXCEPTION("SD-card file service is not supported by this device");
     }
@@ -748,6 +748,8 @@ void ob_device_get_sdcard_file_info(ob_device *device, const char *path, ob_devi
     info->exists = result.exists;
     info->isDir  = result.isDir;
     info->size   = result.size;
+    info->hasDuration = result.hasDuration;
+    info->durationMs  = result.hasDuration ? result.durationMs : 0;
 }
 HANDLE_EXCEPTIONS_NO_RETURN(device, path, info)
 
@@ -755,7 +757,7 @@ void ob_device_get_sdcard_file_list(ob_device *device, const char *path, int rec
                                      ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);
     VALIDATE_NOT_NULL(entry_count);
-    auto mgr = device->device->getComponentT<libobsensor::IHttpFileServiceManager>(libobsensor::OB_DEV_COMPONENT_HTTP_FILE_SERVICE_MANAGER, false);
+    auto mgr = device->device->getComponentT<libobsensor::ISdcardFileServiceManager>(libobsensor::OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, false);
     if(!mgr) {
         THROW_UNSUPPORTED_OPERATION_EXCEPTION("SD-card file service is not supported by this device");
     }
@@ -787,7 +789,7 @@ void ob_device_download_sdcard_file(ob_device *device, const char *device_path,
     VALIDATE_NOT_NULL(device);
     VALIDATE_NOT_NULL(device_path);
     VALIDATE_NOT_NULL(destination);
-    auto mgr = device->device->getComponentT<libobsensor::IHttpFileServiceManager>(libobsensor::OB_DEV_COMPONENT_HTTP_FILE_SERVICE_MANAGER, false);
+    auto mgr = device->device->getComponentT<libobsensor::ISdcardFileServiceManager>(libobsensor::OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, false);
     if(!mgr) {
         THROW_UNSUPPORTED_OPERATION_EXCEPTION("SD-card file service is not supported by this device");
     }
@@ -814,7 +816,7 @@ HANDLE_EXCEPTIONS_NO_RETURN(device, device_path, destination)
 void ob_device_delete_sdcard_file(ob_device *device, const char *path, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);
     VALIDATE_NOT_NULL(path);
-    auto mgr = device->device->getComponentT<libobsensor::IHttpFileServiceManager>(libobsensor::OB_DEV_COMPONENT_HTTP_FILE_SERVICE_MANAGER, false);
+    auto mgr = device->device->getComponentT<libobsensor::ISdcardFileServiceManager>(libobsensor::OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, false);
     if(!mgr) {
         THROW_UNSUPPORTED_OPERATION_EXCEPTION("SD-card file service is not supported by this device");
     }
@@ -824,7 +826,7 @@ HANDLE_EXCEPTIONS_NO_RETURN(device, path)
 
 void ob_device_cancel_sdcard_file_operation(ob_device *device, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);
-    auto mgr = device->device->getComponentT<libobsensor::IHttpFileServiceManager>(libobsensor::OB_DEV_COMPONENT_HTTP_FILE_SERVICE_MANAGER, false);
+    auto mgr = device->device->getComponentT<libobsensor::ISdcardFileServiceManager>(libobsensor::OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, false);
     if(mgr) {
         mgr->cancel();
     }

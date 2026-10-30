@@ -321,6 +321,125 @@ void VendorPropertyAccessor::setRawData(uint32_t propertyId, const std::vector<u
     executeAndCheck(port, sendData_.data(), sizeof(*finishReq), recvData_.data(), &respDataSize, propertyId);
 }
 
+std::vector<uint8_t> VendorPropertyAccessor::exchangeStructureData(uint32_t propertyId, const std::vector<uint8_t> &request) {
+    if(request.empty() || request.size() % 2 != 0) {
+        THROW_INVALID_PARAM_EXCEPTION("Structure data request must be non-empty and even-sized");
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    const size_t reqSize = sizeof(protocol::SetStructureDataReq) + request.size() - 1;
+    if(request.size() > static_cast<size_t>((std::numeric_limits<uint16_t>::max)()) || reqSize > sendData_.size()) {
+        THROW_INVALID_PARAM_EXCEPTION("Structure data request is too large");
+    }
+
+    auto port = std::dynamic_pointer_cast<IVendorDataPort>(backend_);
+    clearBuffers();
+    auto setReq = protocol::initSetStructureDataReq(sendData_.data(), propertyId, request.data(), static_cast<uint16_t>(request.size()));
+    uint16_t responseSize = 0;
+    executeAndCheck(port, sendData_.data(), static_cast<uint16_t>(sizeof(*setReq) + request.size() - 1), recvData_.data(), &responseSize, propertyId);
+
+    clearBuffers();
+    auto getReq = protocol::initGetStructureDataReq(sendData_.data(), propertyId);
+    responseSize = static_cast<uint16_t>(recvData_.size());
+    auto status = executeAndCheck(port, sendData_.data(), sizeof(*getReq), recvData_.data(), &responseSize, propertyId);
+    auto response = protocol::parseGetStructureDataResp(recvData_.data(), responseSize);
+    const auto dataSize = protocol::getStructureDataSize(response);
+    constexpr size_t responseDataOffset = sizeof(protocol::GetStructureDataResp) - 1;
+    if(responseSize < responseDataOffset || dataSize <= 0 || static_cast<size_t>(dataSize) > responseSize - responseDataOffset) {
+        status.statusCode = protocol::HP_STATUS_DEVICE_RESPONSE_DATA_SIZE_ERROR;
+        status.respErrorCode = protocol::HP_RESP_ERROR_UNKNOWN;
+        status.msg = "exchange structure data response size invalid";
+        protocol::checkStatus(propertyId, status);
+    }
+    return std::vector<uint8_t>(response->data, response->data + dataSize);
+}
+
+std::vector<uint8_t> VendorPropertyAccessor::exchangeRawData(uint32_t propertyId, const std::vector<uint8_t> &request,
+                                                               uint32_t maxResponseSize) {
+    if(request.size() > static_cast<size_t>((std::numeric_limits<int32_t>::max)()) || request.size() % 2 != 0) {
+        THROW_INVALID_PARAM_EXCEPTION("Raw data request must be even and fit int32");
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    constexpr size_t writeHeaderSize = sizeof(protocol::SetRawDataReq) - 1;
+    if(sendData_.size() <= writeHeaderSize) {
+        THROW_INVALID_DATA_EXCEPTION("Raw data request buffer is too small");
+    }
+    const size_t packetSize = std::min<size_t>(std::min<uint32_t>(rawdataTransferPacketSize_, DEFAULT_CMD_MAX_DATA_SIZE),
+                                               sendData_.size() - writeHeaderSize) & ~size_t(1);
+    if(packetSize == 0) {
+        THROW_INVALID_DATA_EXCEPTION("Raw data packet size must be at least two bytes");
+    }
+    auto port = std::dynamic_pointer_cast<IVendorDataPort>(backend_);
+    bool writeStarted = false;
+    bool readStarted = false;
+    try {
+        clearBuffers();
+        auto initWrite = protocol::initWriteRawDataLengthReq(sendData_.data(), propertyId, static_cast<uint32_t>(request.size()));
+        uint16_t responseSize = 0;
+        executeAndCheck(port, sendData_.data(), sizeof(*initWrite), recvData_.data(), &responseSize, propertyId);
+        writeStarted = true;
+        for(size_t offset = 0; offset < request.size(); offset += packetSize) {
+            const auto chunkSize = std::min(packetSize, request.size() - offset);
+            clearBuffers();
+            auto write = protocol::initWriteRawDataReq(sendData_.data(), propertyId, static_cast<uint32_t>(offset), request.data() + offset,
+                                                        static_cast<uint32_t>(chunkSize));
+            responseSize = 0;
+            executeAndCheck(port, sendData_.data(), static_cast<uint16_t>(sizeof(*write) + chunkSize - 1), recvData_.data(), &responseSize, propertyId);
+        }
+        clearBuffers();
+        auto finishWrite = protocol::initFinishWriteRawDataReq(sendData_.data(), propertyId);
+        responseSize = 0;
+        executeAndCheck(port, sendData_.data(), sizeof(*finishWrite), recvData_.data(), &responseSize, propertyId);
+        writeStarted = false;
+
+        clearBuffers();
+        auto initRead = protocol::initGetRawDataLengthReq(sendData_.data(), propertyId, 0);
+        responseSize = static_cast<uint16_t>(recvData_.size());
+        executeAndCheck(port, sendData_.data(), sizeof(*initRead), recvData_.data(), &responseSize, propertyId);
+        const auto dataSize = protocol::parseGetRawDataLengthResp(recvData_.data(), responseSize)->dataSize;
+        if(dataSize > maxResponseSize) {
+            THROW_INVALID_DATA_EXCEPTION("Raw data response exceeds limit");
+        }
+        std::vector<uint8_t> output(dataSize);
+        const auto readPacketSize = static_cast<uint32_t>(std::min<size_t>(rawdataTransferPacketSize_, recvData_.size() - sizeof(protocol::RespHeader)));
+        if(readPacketSize == 0) {
+            THROW_INVALID_DATA_EXCEPTION("Raw data response buffer is too small");
+        }
+        readStarted = true;
+        for(uint32_t offset = 0; offset < dataSize; offset += readPacketSize) {
+            const auto chunkSize = std::min(readPacketSize, dataSize - offset);
+            clearBuffers();
+            auto read = protocol::initReadRawDataReq(sendData_.data(), propertyId, offset, chunkSize);
+            responseSize = static_cast<uint16_t>(recvData_.size());
+            executeAndCheck(port, sendData_.data(), sizeof(*read), recvData_.data(), &responseSize, propertyId);
+            auto response = protocol::parseReadRawDataResp(recvData_.data(), responseSize);
+            const auto responsePayloadSize = static_cast<size_t>(response->header.sizeInHalfWords) * 2 - sizeof(protocol::RespHeader::errorCode);
+            if(responsePayloadSize < chunkSize || responseSize < sizeof(protocol::RespHeader) + chunkSize) {
+                THROW_INVALID_DATA_EXCEPTION("Raw data response chunk size invalid");
+            }
+            std::memcpy(output.data() + offset, recvData_.data() + sizeof(protocol::RespHeader), chunkSize);
+        }
+        clearBuffers();
+        auto finishRead = protocol::initGetRawDataLengthReq(sendData_.data(), propertyId, 1);
+        responseSize = 0;
+        executeAndCheck(port, sendData_.data(), sizeof(*finishRead), recvData_.data(), &responseSize, propertyId);
+        readStarted = false;
+        return output;
+    }
+    catch(...) {
+        if(readStarted) {
+            try { clearBuffers(); uint16_t s = 0; auto req = protocol::initGetRawDataLengthReq(sendData_.data(), propertyId, 1); executeAndCheck(port, sendData_.data(), sizeof(*req), recvData_.data(), &s, propertyId); }
+            catch(...) {}
+        }
+        if(writeStarted) {
+            try { clearBuffers(); uint16_t s = 0; auto req = protocol::initFinishWriteRawDataReq(sendData_.data(), propertyId); executeAndCheck(port, sendData_.data(), sizeof(*req), recvData_.data(), &s, propertyId); }
+            catch(...) {}
+        }
+        throw;
+    }
+}
+
 uint16_t VendorPropertyAccessor::getCmdVersionProtoV1_1(uint32_t propertyId) {
     std::lock_guard<std::mutex> lock(mutex_);
     clearBuffers();

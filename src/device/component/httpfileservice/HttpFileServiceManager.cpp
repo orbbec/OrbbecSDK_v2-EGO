@@ -911,6 +911,12 @@ SdcardFileInfo HttpFileServiceManager::getFileInfo(const std::string &path) cons
     info.exists = root.get("exists", 0).asInt() != 0;
     info.isDir  = root.get("isDir",  0).asInt() != 0;
     info.size   = static_cast<uint64_t>(root.get("size", 0u).asUInt64());
+    const auto &hasDuration = root["hasDuration"];
+    const auto &durationMs = root["durationMs"];
+    if(hasDuration.isBool() && hasDuration.asBool() && (durationMs.isUInt64() || durationMs.isUInt())) {
+        info.hasDuration = true;
+        info.durationMs = durationMs.asUInt64();
+    }
     return info;
 }
 

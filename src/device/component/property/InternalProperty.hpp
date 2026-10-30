@@ -35,6 +35,7 @@ typedef enum {
     // Current local-time offset from UTC, in minutes. value = local time - UTC time; UTC+8 is 480.
     // SDK internal write-only property.
     OB_PROP_LOCAL_UTC_OFFSET_MINUTES_INT  = 295,
+    OB_PROP_SDCARD_FILE_UPLOAD_CANCEL_BOOL = 315, /**< Cancel all SD-card file upload tasks */
 
     OB_STRUCT_VERSION                           = 1000, /**< version information*/
     OB_STRUCT_INTERNAL_CAMERA_PARAM             = 1001, /**< Camera intrinsic and extrinsic parameters */
@@ -92,6 +93,11 @@ typedef enum {
     OB_RAW_DATA_DEPTH_POST_FILTER_PARAMS                 = 4063, /**< Comprehensive filter parameters*/
     OB_RAW_DATA_EXPORT_LOG                               = 4066, /**< Export device log package from firmware */
     OB_RAW_DATA_CONVERT_PARAMS                           = 4067, /**< Convert json parameters*/
+    OB_STRUCT_SDCARD_FILE_STAT                            = 4069, /**< SD-card file or directory metadata */
+    OB_RAW_DATA_SDCARD_FILE_LIST                          = 4070, /**< SD-card directory listing */
+    OB_STRUCT_SDCARD_FILE_DELETE                          = 4071, /**< Delete an SD-card file or directory */
+    OB_RAW_DATA_SDCARD_FILE_UPLOAD_START                  = 4072, /**< Start SD-card file upload to a remote URL */
+    OB_STRUCT_SDCARD_FILE_UPLOAD_STATUS                   = 4073, /**< SD-card file upload task status */
     OB_RAW_DATA_DEPTH_ALG_MODE_LIST_V2                   = 4077, /**< Depth algorithm mode list with version*/
     OB_PROP_DEVICE_LOG_SEVERITY_LEVEL_INT                = 5003, /**< Device log level*/
     OB_STRUCT_DEVICE_ERROR_STATE                         = 5524, /**< Device error state*/

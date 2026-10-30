@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "IHttpFileServiceManager.hpp"
+#include "ISdcardFileServiceManager.hpp"
 #include "IDevice.hpp"
 
 #include <atomic>
@@ -17,7 +17,7 @@
 
 namespace libobsensor {
 
-class HttpFileServiceManager : public IHttpFileServiceManager,
+class HttpFileServiceManager : public ISdcardFileServiceManager,
                                public std::enable_shared_from_this<HttpFileServiceManager> {
 public:
     HttpFileServiceManager(IDevice *owner, std::string deviceIp);

@@ -114,7 +114,7 @@ void WristNetDevice::init() {
             auto netPortInfo = std::dynamic_pointer_cast<const NetSourcePortInfo>(enumInfo_->getSourcePortInfoList().front());
             if(netPortInfo) {
                 const auto deviceIp = netPortInfo->address;
-                registerComponent(OB_DEV_COMPONENT_HTTP_FILE_SERVICE_MANAGER, [this, deviceIp]() {
+                registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, deviceIp]() {
                     return std::make_shared<HttpFileServiceManager>(this, deviceIp);
                 });
             }

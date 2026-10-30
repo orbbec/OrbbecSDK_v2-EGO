@@ -37,6 +37,7 @@
 #include "component/custommetadata/CustomMetadataManager.hpp"
 #include "component/timezone/HostTimeInfoManager.hpp"
 #include "component/audio/UsbAudioPlayer.hpp"
+#include "component/usbfileservice/UsbFileServiceManager.hpp"
 #include "usb/uac/IUsbAudioPlaybackPort.hpp"
 #include "common/DeviceSeriesInfo.hpp"
 
@@ -153,6 +154,16 @@ void EGODevice::init() {
         auto propertyServer = getPropertyServer();
         auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
         propertyServer->registerProperty(OB_PROP_RECORDING_TASK_MARKER_BOOL, "w", "w", vendorAccessor.get());
+    }
+
+    if(getFirmwareVersionInt() >= 10204) {
+        auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR, false);
+        if(vendorAccessor) {
+            auto vendorAccessorPtr = vendorAccessor.get();
+            registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, vendorAccessorPtr]() {
+                return std::make_shared<UsbFileServiceManager>(this, vendorAccessorPtr);
+            });
+        }
     }
 }
 
