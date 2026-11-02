@@ -74,8 +74,8 @@ void NetDataStreamPort::readData() {
             LOG_WARN("read data failed!");
             readSize = -1;
         })
-#if defined(__ANDROID__)
-        // Avoid a tight reconnect loop while Android is switching or restoring the network.
+#if defined(__ANDROID__) || defined(OS_IOS)
+        // Avoid a tight reconnect loop while a mobile platform is switching or restoring the network.
         if(readSize < 0 && isStreaming_) {
             std::this_thread::sleep_for(std::chrono::seconds(1));
         }

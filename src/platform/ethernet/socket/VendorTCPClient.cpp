@@ -342,7 +342,7 @@ int VendorTCPClient::read(uint8_t *data, const uint32_t dataLen, utils::TimeInte
     {
         uint8_t retry = 2;
         while(retry-- && !flushed_) {
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OS_IOS)
             if(socketFd_ == INVALID_SOCKET) {
                 LOG_INFO("TCP socket is invalid, reconnect before reading...");
                 socketReconnect();
@@ -388,7 +388,7 @@ int VendorTCPClient::read(uint8_t *data, const uint32_t dataLen, utils::TimeInte
                     continue;
                 }
                 else if((rst == ENOTCONN || rst == ECONNRESET || rst == ETIMEDOUT
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(OS_IOS)
                          || rst == ECONNABORTED
 #endif
                          )
