@@ -67,7 +67,7 @@ int gettimeofday(struct timeval *tv, struct timezone *tz) {
 uvc_frame_desc_t *uvc_find_frame_desc_stream(uvc_stream_handle_t *strmh, uint16_t format_id, uint16_t frame_id);
 uvc_frame_desc_t *uvc_find_frame_desc(uvc_device_handle_t *devh, uint16_t format_id, uint16_t frame_id);
 void             *_uvc_user_caller(void *arg);
-void              _uvc_populate_frame(uvc_stream_handle_t *strmh);
+uvc_error_t       _uvc_populate_frame(uvc_stream_handle_t *strmh, const uvc_frame_slot_t *slot);
 
 static uvc_streaming_interface_t *_uvc_get_stream_if(uvc_device_handle_t *devh, int interface_idx);
 static uvc_stream_handle_t       *_uvc_get_stream_by_interface(uvc_device_handle_t *devh, int interface_idx);
@@ -575,46 +575,99 @@ uvc_error_t uvc_probe_still_ctrl(uvc_device_handle_t *devh, uvc_still_ctrl_t *st
     return res;
 }
 
+static uvc_error_t _uvc_resolve_frame_capacity(uvc_stream_handle_t *strmh, size_t *capacity) {
+    uvc_frame_desc_t *frame_desc;
+    size_t            resolved;
+
+    if(!strmh || !capacity)
+        return UVC_ERROR_INVALID_PARAM;
+
+    frame_desc = uvc_find_frame_desc(strmh->devh, strmh->cur_ctrl.bFormatIndex, strmh->cur_ctrl.bFrameIndex);
+    if(!frame_desc)
+        return UVC_ERROR_INVALID_MODE;
+
+    resolved = strmh->cur_ctrl.dwMaxVideoFrameSize;
+    if(frame_desc->dwMaxVideoFrameBufferSize > resolved)
+        resolved = frame_desc->dwMaxVideoFrameBufferSize;
+    if(resolved == 0 || resolved > LIBUVC_MAX_FRAME_BUF_SIZE)
+        return UVC_ERROR_INVALID_MODE;
+
+    *capacity = resolved;
+    return UVC_SUCCESS;
+}
+
+static int _uvc_resolve_slot_count(size_t frame_capacity) {
+    size_t slots = LIBUVC_FRAME_POOL_MAX_BYTES / frame_capacity;
+
+    if(slots > LIBUVC_FRAME_POOL_MAX_SLOTS)
+        slots = LIBUVC_FRAME_POOL_MAX_SLOTS;
+    return slots >= LIBUVC_FRAME_POOL_MIN_SLOTS ? (int)slots : 0;
+}
+
+static void _uvc_reset_assembly(uvc_stream_handle_t *strmh) {
+    strmh->got_bytes                = 0;
+    strmh->meta_got_bytes           = 0;
+    strmh->payload_header_got_bytes = 0;
+    strmh->last_scr                 = 0;
+    strmh->pts                      = 0;
+}
+
+static void _uvc_set_assembly_slot(uvc_stream_handle_t *strmh, int slot_idx) {
+    uvc_frame_slot_t *slot = &strmh->fq_slots[slot_idx];
+
+    strmh->fq_outbuf_slot         = slot_idx;
+    strmh->outbuf                 = slot->buf;
+    strmh->meta_outbuf            = slot->meta_buf;
+    strmh->payload_header_outbuf  = slot->payload_header_buf;
+    _uvc_reset_assembly(strmh);
+}
+
 /** @internal
- * @brief Swap the working buffer with the presented buffer and notify consumers
+ * @brief Publish the completed assembly slot and select a free slot for the
+ * next frame.  When the consumer falls behind, discard the oldest ready frame
+ * so streaming remains real-time and bounded.
  */
 void _uvc_swap_buffers(uvc_stream_handle_t *strmh) {
-    uint8_t *tmp_buf;
-
     pthread_mutex_lock(&strmh->cb_mutex);
 
-    (void)clock_gettime(CLOCK_MONOTONIC, &strmh->capture_time_finished);
+    uvc_frame_slot_t *completed = &strmh->fq_slots[strmh->fq_outbuf_slot];
+    (void)clock_gettime(CLOCK_MONOTONIC, &completed->capture_time_finished);
+    completed->bytes                = strmh->got_bytes;
+    completed->meta_bytes           = strmh->meta_got_bytes;
+    completed->payload_header_bytes = strmh->payload_header_got_bytes;
+    completed->seq                  = strmh->seq;
+    completed->pts                  = strmh->pts;
+    completed->last_scr             = strmh->last_scr;
 
-    /* swap the buffers */
-    tmp_buf              = strmh->holdbuf;
-    strmh->hold_bytes    = strmh->got_bytes;
-    strmh->holdbuf       = strmh->outbuf;
-    strmh->outbuf        = tmp_buf;
-    strmh->hold_last_scr = strmh->last_scr;
-    strmh->hold_pts      = strmh->pts;
-    strmh->hold_seq      = strmh->seq;
+    if(strmh->fq_free_count == 0 && strmh->fq_ready_count > 0) {
+        int evicted = strmh->fq_ready[strmh->fq_ready_head];
+        strmh->fq_ready_head = (strmh->fq_ready_head + 1) % strmh->fq_slot_count;
+        strmh->fq_ready_count--;
+        strmh->fq_free[strmh->fq_free_count++] = evicted;
+        strmh->fq_dropped++;
+        strmh->fq_dropped_queue_full++;
+    }
 
-    /* swap metadata buffer */
-    tmp_buf                = strmh->meta_holdbuf;
-    strmh->meta_holdbuf    = strmh->meta_outbuf;
-    strmh->meta_outbuf     = tmp_buf;
-    strmh->meta_hold_bytes = strmh->meta_got_bytes;
-
-    /* swap pyload header buffer */
-    tmp_buf                          = strmh->payload_header_holdbuf;
-    strmh->payload_header_holdbuf    = strmh->payload_header_outbuf;
-    strmh->payload_header_outbuf     = tmp_buf;
-    strmh->payload_header_hold_bytes = strmh->payload_header_got_bytes;
+    if(strmh->fq_free_count > 0) {
+        int next_slot;
+        strmh->fq_ready[strmh->fq_ready_tail] = strmh->fq_outbuf_slot;
+        strmh->fq_ready_tail = (strmh->fq_ready_tail + 1) % strmh->fq_slot_count;
+        strmh->fq_ready_count++;
+        if((uint32_t)strmh->fq_ready_count > strmh->fq_ready_high_watermark)
+            strmh->fq_ready_high_watermark = (uint32_t)strmh->fq_ready_count;
+        next_slot = strmh->fq_free[--strmh->fq_free_count];
+        _uvc_set_assembly_slot(strmh, next_slot);
+    }
+    else {
+        /* This can only occur while the callback owns every other slot. */
+        strmh->fq_dropped++;
+        _uvc_reset_assembly(strmh);
+    }
 
     pthread_cond_broadcast(&strmh->cb_cond);
     pthread_mutex_unlock(&strmh->cb_mutex);
 
     strmh->seq++;
-    strmh->got_bytes                = 0;
-    strmh->meta_got_bytes           = 0;
-    strmh->last_scr                 = 0;
-    strmh->pts                      = 0;
-    strmh->payload_header_got_bytes = 0;
 }
 
 /** @internal
@@ -667,7 +720,7 @@ void _uvc_process_payload(uvc_stream_handle_t *strmh, uint8_t *payload, size_t p
             data_len = payload_len - header_len;
     }
 
-    if(strmh->payload_header_got_bytes == 0) {
+    if(strmh->payload_header_got_bytes == 0 && header_len <= LIBUVC_XFER_PAYLOAD_HEADER_BUF_SIZE) {
         strmh->payload_header_got_bytes = header_len;
         memcpy(strmh->payload_header_outbuf, payload, header_len);
     }
@@ -686,21 +739,26 @@ void _uvc_process_payload(uvc_stream_handle_t *strmh, uint8_t *payload, size_t p
             return;
         }
 
-        if(strmh->fid != (header_info & 1) && strmh->got_bytes != 0) {
-            /* The frame ID bit was flipped, but we have image data sitting
-               around from prior transfers. This means the camera didn't send
-               an EOF for the last transfer of the previous frame. */
-            _uvc_swap_buffers(strmh);
+        if(strmh->fid != (header_info & 1)) {
+            if(strmh->dropping_frame) {
+                strmh->dropping_frame = 0;
+                _uvc_reset_assembly(strmh);
+            }
+            else if(strmh->got_bytes != 0) {
+                /* The frame ID bit was flipped without EOF. Publish the
+                 * completed data as the legacy implementation did. */
+                _uvc_swap_buffers(strmh);
+            }
         }
 
         strmh->fid = header_info & 1;
 
-        if(header_info & (1 << 2)) {
+        if((header_info & (1 << 2)) && variable_offset + 4 <= header_len) {
             strmh->pts = DW_TO_INT(payload + variable_offset);
             variable_offset += 4;
         }
 
-        if(header_info & (1 << 3)) {
+        if((header_info & (1 << 3)) && variable_offset + 6 <= header_len) {
             /** @todo read the SOF token counter */
             strmh->last_scr = DW_TO_INT(payload + variable_offset);
             variable_offset += 6;
@@ -710,24 +768,34 @@ void _uvc_process_payload(uvc_stream_handle_t *strmh, uint8_t *payload, size_t p
             // Metadata is attached to header
             // JDRN-1846 解决linux 开关流metadata内存越界crash问题
             size_t meta_size = strmh->meta_got_bytes + header_len - variable_offset;
-            if(meta_size < LIBUVC_XFER_META_BUF_SIZE) {
+            if(meta_size <= LIBUVC_XFER_META_BUF_SIZE) {
                 memcpy(strmh->meta_outbuf + strmh->meta_got_bytes, payload + variable_offset, header_len - variable_offset);
                 strmh->meta_got_bytes += header_len - variable_offset;
             }
         }
     }
 
-    if(data_len > 0) {
+    if(data_len > 0 && !strmh->dropping_frame) {
         // bugfix：USB不稳定或带宽不足时会丢包，有概率会丢到EOF包，导致strmh->got_bytes过大，memcpy越界
-        if(strmh->got_bytes + data_len < LIBUVC_XFER_BUF_SIZE) {
+        if(strmh->got_bytes <= strmh->frame_buf_capacity && data_len <= strmh->frame_buf_capacity - strmh->got_bytes) {
             memcpy(strmh->outbuf + strmh->got_bytes, payload + header_len, data_len);
             strmh->got_bytes += data_len;
         }
+        else {
+            /* A malformed frame must not wrap into the next pool slot. */
+            strmh->dropping_frame = 1;
+            _uvc_reset_assembly(strmh);
+        }
 
-        if(header_info & (1 << 1) || strmh->got_bytes + data_len >= LIBUVC_XFER_BUF_SIZE) {
+        if(!strmh->dropping_frame && (header_info & (1 << 1))) {
             /* The EOF bit is set, so publish the complete frame */
             _uvc_swap_buffers(strmh);
         }
+    }
+
+    if((header_info & (1 << 1)) && strmh->dropping_frame) {
+        strmh->dropping_frame = 0;
+        _uvc_reset_assembly(strmh);
     }
 }
 
@@ -809,10 +877,26 @@ static void _uvc_log_retry_summary(uvc_stream_handle_t *strmh, const char *reaso
     strmh->diagnostic_cb(UVC_DIAG_IMPORTANT, message, strmh->diagnostic_user);
 }
 
-/* The submission never reached the kernel, so the same transfer can be retried.
- * Every other failure is treated as unrecoverable. */
+/* Android commonly reports NO_MEM when the USB backend has reached its
+ * transfer-resource limit. Repeating the same submit then only burns CPU and
+ * cannot increase the number of in-flight requests, so retire that slot and
+ * retry on the next stream start instead. Other platforms retain the existing
+ * transient-retry behavior. */
 static int _uvc_submit_is_transient(int ret) {
+#ifdef __ANDROID__
+    (void)ret;
+    return 0;
+#else
     return ret == LIBUSB_ERROR_NO_MEM;
+#endif
+}
+
+static int _uvc_submit_should_report_failure(int ret) {
+#ifdef __ANDROID__
+    return ret != LIBUSB_ERROR_NO_MEM;
+#else
+    return !_uvc_submit_is_transient(ret);
+#endif
 }
 
 static int _uvc_submit_stream_transfer(uvc_stream_handle_t *strmh, struct libusb_transfer *transfer) {
@@ -830,7 +914,7 @@ static int _uvc_submit_stream_transfer(uvc_stream_handle_t *strmh, struct libusb
     }
     else {
         strmh->diagnostic_submit_failures++;
-        report_failure = !_uvc_submit_is_transient(ret) || !strmh->retry_log_started;
+        report_failure = _uvc_submit_should_report_failure(ret) || !strmh->retry_log_started;
         if(!strmh->retry_log_started) {
             /* Log the first failure in every build; later detail remains opt-in. */
             failure_level            = UVC_DIAG_IMPORTANT;
@@ -1251,6 +1335,10 @@ uvc_error_t uvc_stream_open_ctrl(uvc_device_handle_t *devh, uvc_stream_handle_t 
     uvc_stream_handle_t       *strmh = NULL;
     uvc_streaming_interface_t *stream_if;
     uvc_error_t                ret;
+    int                        interface_claimed = 0;
+    int                        cb_mutex_initialized = 0;
+    int                        diagnostic_mutex_initialized = 0;
+    int                        cb_cond_initialized = 0;
 
     UVC_ENTER();
 
@@ -1277,26 +1365,51 @@ uvc_error_t uvc_stream_open_ctrl(uvc_device_handle_t *devh, uvc_stream_handle_t 
     ret = uvc_claim_if(strmh->devh, strmh->stream_if->bInterfaceNumber);
     if(ret != UVC_SUCCESS)
         goto fail;
+    interface_claimed = 1;
 
     ret = uvc_stream_ctrl(strmh, ctrl);
     if(ret != UVC_SUCCESS)
         goto fail;
 
-    // Set up the streaming status and data space
+    ret = _uvc_resolve_frame_capacity(strmh, &strmh->frame_buf_capacity);
+    if(ret != UVC_SUCCESS)
+        goto fail;
+    strmh->fq_slot_count = _uvc_resolve_slot_count(strmh->frame_buf_capacity);
+    if(strmh->fq_slot_count == 0) {
+        ret = UVC_ERROR_NO_MEM;
+        goto fail;
+    }
+
+    /* Set up bounded, mode-sized frame slots. */
     strmh->running = 0;
-    /** @todo take only what we need */
-    strmh->outbuf  = malloc(LIBUVC_XFER_BUF_SIZE);
-    strmh->holdbuf = malloc(LIBUVC_XFER_BUF_SIZE);
+    for(int i = 0; i < strmh->fq_slot_count; ++i) {
+        uvc_frame_slot_t *slot = &strmh->fq_slots[i];
+        slot->buf = malloc(strmh->frame_buf_capacity);
+        slot->meta_buf = malloc(LIBUVC_XFER_META_BUF_SIZE);
+        slot->payload_header_buf = malloc(LIBUVC_XFER_PAYLOAD_HEADER_BUF_SIZE);
+        if(!slot->buf || !slot->meta_buf || !slot->payload_header_buf) {
+            ret = UVC_ERROR_NO_MEM;
+            goto fail;
+        }
+        strmh->fq_free[strmh->fq_free_count++] = i;
+    }
+    _uvc_set_assembly_slot(strmh, strmh->fq_free[--strmh->fq_free_count]);
 
-    strmh->meta_outbuf  = malloc(LIBUVC_XFER_META_BUF_SIZE);
-    strmh->meta_holdbuf = malloc(LIBUVC_XFER_META_BUF_SIZE);
-
-    strmh->payload_header_outbuf  = malloc(LIBUVC_XFER_PAYLOAD_HEADER_BUF_SIZE);
-    strmh->payload_header_holdbuf = malloc(LIBUVC_XFER_PAYLOAD_HEADER_BUF_SIZE);
-
-    pthread_mutex_init(&strmh->cb_mutex, NULL);
-    pthread_mutex_init(&strmh->diagnostic_mutex, NULL);
-    pthread_cond_init(&strmh->cb_cond, NULL);
+    if(pthread_mutex_init(&strmh->cb_mutex, NULL) != 0) {
+        ret = UVC_ERROR_OTHER;
+        goto fail;
+    }
+    cb_mutex_initialized = 1;
+    if(pthread_mutex_init(&strmh->diagnostic_mutex, NULL) != 0) {
+        ret = UVC_ERROR_OTHER;
+        goto fail;
+    }
+    diagnostic_mutex_initialized = 1;
+    if(pthread_cond_init(&strmh->cb_cond, NULL) != 0) {
+        ret = UVC_ERROR_OTHER;
+        goto fail;
+    }
+    cb_cond_initialized = 1;
 
     DL_APPEND(devh->streams, strmh);
 
@@ -1306,8 +1419,22 @@ uvc_error_t uvc_stream_open_ctrl(uvc_device_handle_t *devh, uvc_stream_handle_t 
     return UVC_SUCCESS;
 
 fail:
-    if(strmh)
+    if(strmh) {
+        if(cb_cond_initialized)
+            pthread_cond_destroy(&strmh->cb_cond);
+        if(diagnostic_mutex_initialized)
+            pthread_mutex_destroy(&strmh->diagnostic_mutex);
+        if(cb_mutex_initialized)
+            pthread_mutex_destroy(&strmh->cb_mutex);
+        for(int i = 0; i < strmh->fq_slot_count; ++i) {
+            free(strmh->fq_slots[i].buf);
+            free(strmh->fq_slots[i].meta_buf);
+            free(strmh->fq_slots[i].payload_header_buf);
+        }
+        if(interface_claimed)
+            uvc_release_if(strmh->devh, strmh->stream_if->bInterfaceNumber);
         free(strmh);
+    }
     UVC_EXIT(ret);
     return ret;
 }
@@ -1349,6 +1476,21 @@ uvc_error_t uvc_stream_start(uvc_stream_handle_t *strmh, uvc_frame_callback_t *c
     strmh->fid      = 0;
     strmh->pts      = 0;
     strmh->last_scr = 0;
+    strmh->dropping_frame = 0;
+    strmh->fq_ready_head = 0;
+    strmh->fq_ready_tail = 0;
+    strmh->fq_ready_count = 0;
+    strmh->fq_free_count = 0;
+    strmh->fq_dropped = 0;
+    strmh->fq_dropped_queue_full = 0;
+    strmh->fq_ready_high_watermark = 0;
+    for(int i = 0; i < strmh->fq_slot_count; ++i) {
+        strmh->fq_slots[i].bytes = 0;
+        strmh->fq_slots[i].meta_bytes = 0;
+        strmh->fq_slots[i].payload_header_bytes = 0;
+        strmh->fq_free[strmh->fq_free_count++] = i;
+    }
+    _uvc_set_assembly_slot(strmh, strmh->fq_free[--strmh->fq_free_count]);
 
     frame_desc = uvc_find_frame_desc_stream(strmh, ctrl->bFormatIndex, ctrl->bFrameIndex);
     if(!frame_desc) {
@@ -1500,6 +1642,24 @@ uvc_error_t uvc_stream_start(uvc_stream_handle_t *strmh, uvc_frame_callback_t *c
             pthread_mutex_unlock(&strmh->cb_mutex);
         }
 
+        if(submitted < (int)strmh->actual_transfer_buff_num && strmh->diagnostic_cb) {
+            unsigned int parked, active;
+            unsigned int retired;
+            char         message[384];
+            pthread_mutex_lock(&strmh->diagnostic_mutex);
+            parked = strmh->retry_parked_count;
+            active = strmh->diagnostic_active;
+            pthread_mutex_unlock(&strmh->diagnostic_mutex);
+            retired = strmh->actual_transfer_buff_num - active;
+            snprintf(message, sizeof(message),
+                     "UVC transfer setup degraded stream=%p endpoint=0x%02x type=%s target=%u submitted=%d active=%u parked=%u retired=%u "
+                     "transfer_length=%zu last_error=%d (%s)",
+                     (void *)strmh, format_desc->parent->bEndpointAddress, isochronous ? "iso" : "bulk", strmh->actual_transfer_buff_num,
+                     submitted, active, parked, retired, isochronous ? total_transfer_size : (size_t)strmh->cur_ctrl.dwMaxPayloadTransferSize, lastFailure,
+                     libusb_error_name(lastFailure));
+            strmh->diagnostic_cb(UVC_DIAG_IMPORTANT, message, strmh->diagnostic_user);
+        }
+
         if(submitted == 0) {
             /* Nothing in flight can drive a retry: roll back and report the failure. */
             int slot;
@@ -1554,38 +1714,65 @@ uvc_error_t uvc_stream_start_iso(uvc_stream_handle_t *strmh, uvc_frame_callback_
 void *_uvc_user_caller(void *arg) {
     uvc_stream_handle_t *strmh = (uvc_stream_handle_t *)arg;
 
-    uint32_t last_seq = 0;
-
     do {
         pthread_mutex_lock(&strmh->cb_mutex);
 
-        while(strmh->running && last_seq == strmh->hold_seq) {
+        while(strmh->running && strmh->fq_ready_count == 0) {
             pthread_cond_wait(&strmh->cb_cond, &strmh->cb_mutex);
         }
 
-        if(!strmh->running) {
+        if(!strmh->running && strmh->fq_ready_count == 0) {
             pthread_mutex_unlock(&strmh->cb_mutex);
             break;
         }
 
-        last_seq = strmh->hold_seq;
-        _uvc_populate_frame(strmh);
+        int slot_idx = strmh->fq_ready[strmh->fq_ready_head];
+        uvc_frame_slot_t *slot = &strmh->fq_slots[slot_idx];
+        uvc_frame_t callback_frame;
+        uvc_frame_desc_t *frame_desc;
+
+        strmh->fq_ready_head = (strmh->fq_ready_head + 1) % strmh->fq_slot_count;
+        strmh->fq_ready_count--;
+        memset(&callback_frame, 0, sizeof(callback_frame));
+        frame_desc = uvc_find_frame_desc(strmh->devh, strmh->cur_ctrl.bFormatIndex, strmh->cur_ctrl.bFrameIndex);
+        if(frame_desc) {
+            callback_frame.library_owns_data = 0;
+            callback_frame.frame_format = strmh->frame_format;
+            callback_frame.width = frame_desc->wWidth;
+            callback_frame.height = frame_desc->wHeight;
+            callback_frame.step = (strmh->frame_format == UVC_FRAME_FORMAT_BGR) ? callback_frame.width * 3
+                                : (strmh->frame_format == UVC_FRAME_FORMAT_YUYV) ? callback_frame.width * 2
+                                : (strmh->frame_format == UVC_FRAME_FORMAT_NV12) ? callback_frame.width : 0;
+            /* The slot remains valid only until this callback returns. */
+            callback_frame.data = slot->buf;
+            callback_frame.data_bytes = slot->bytes;
+            callback_frame.metadata = slot->meta_buf;
+            callback_frame.metadata_bytes = slot->meta_bytes;
+            callback_frame.payload_header = slot->payload_header_buf;
+            callback_frame.payload_header_bytes = slot->payload_header_bytes;
+            callback_frame.sequence = slot->seq;
+            callback_frame.pts = slot->pts;
+            callback_frame.capture_time_finished = slot->capture_time_finished;
+        }
 
         pthread_mutex_unlock(&strmh->cb_mutex);
-        // add pts
-        strmh->frame.pts = strmh->hold_pts;
+        if(frame_desc)
+            strmh->user_cb(&callback_frame, strmh->user_ptr);
 
-        strmh->user_cb(&strmh->frame, strmh->user_ptr);
+        pthread_mutex_lock(&strmh->cb_mutex);
+        strmh->fq_free[strmh->fq_free_count++] = slot_idx;
+        pthread_cond_broadcast(&strmh->cb_cond);
+        pthread_mutex_unlock(&strmh->cb_mutex);
     } while(1);
 
-    return NULL;  // return value ignored
+    return NULL;
 }
 
 /** @internal
  * @brief Populate the fields of a frame to be handed to user code
  * must be called with stream cb lock held!
  */
-void _uvc_populate_frame(uvc_stream_handle_t *strmh) {
+uvc_error_t _uvc_populate_frame(uvc_stream_handle_t *strmh, const uvc_frame_slot_t *slot) {
     uvc_frame_t      *frame = &strmh->frame;
     uvc_frame_desc_t *frame_desc;
 
@@ -1595,6 +1782,8 @@ void _uvc_populate_frame(uvc_stream_handle_t *strmh) {
      */
 
     frame_desc = uvc_find_frame_desc(strmh->devh, strmh->cur_ctrl.bFormatIndex, strmh->cur_ctrl.bFrameIndex);
+    if(!frame_desc)
+        return UVC_ERROR_INVALID_MODE;
 
     frame->frame_format = strmh->frame_format;
 
@@ -1622,34 +1811,50 @@ void _uvc_populate_frame(uvc_stream_handle_t *strmh) {
         break;
     }
 
-    frame->sequence              = strmh->hold_seq;
-    frame->capture_time_finished = strmh->capture_time_finished;
+    frame->sequence              = slot->seq;
+    frame->pts                   = slot->pts;
+    frame->capture_time_finished = slot->capture_time_finished;
 
     /* copy the image data from the hold buffer to the frame (unnecessary extra buf?) */
-    if(frame->data_bytes < strmh->hold_bytes) {
-        frame->data = realloc(frame->data, strmh->hold_bytes);
+    if(strmh->polling_data_capacity < slot->bytes) {
+        void *new_data = realloc(frame->data, slot->bytes);
+        if(!new_data)
+            return UVC_ERROR_NO_MEM;
+        frame->data = new_data;
+        strmh->polling_data_capacity = slot->bytes;
     }
-    frame->data_bytes = strmh->hold_bytes;
-    memcpy(frame->data, strmh->holdbuf, frame->data_bytes);
+    frame->data_bytes = slot->bytes;
+    memcpy(frame->data, slot->buf, frame->data_bytes);
 
-    if(strmh->meta_hold_bytes > 0) {
-        if(frame->metadata_bytes < strmh->meta_hold_bytes) {
-            frame->metadata = realloc(frame->metadata, strmh->meta_hold_bytes);
+    if(slot->meta_bytes > 0) {
+        if(strmh->polling_meta_capacity < slot->meta_bytes) {
+            void *new_metadata = realloc(frame->metadata, slot->meta_bytes);
+            if(!new_metadata)
+                return UVC_ERROR_NO_MEM;
+            frame->metadata = new_metadata;
+            strmh->polling_meta_capacity = slot->meta_bytes;
         }
-        frame->metadata_bytes = strmh->meta_hold_bytes;
-        memcpy(frame->metadata, strmh->meta_holdbuf, frame->metadata_bytes);
+        frame->metadata_bytes = slot->meta_bytes;
+        memcpy(frame->metadata, slot->meta_buf, frame->metadata_bytes);
     }
+    else
+        frame->metadata_bytes = 0;
 
-    if(strmh->payload_header_hold_bytes > 0) {
-        if(frame->payload_header_bytes < strmh->payload_header_hold_bytes) {
-            frame->payload_header = realloc(frame->payload_header, strmh->payload_header_hold_bytes);
+    if(slot->payload_header_bytes > 0) {
+        if(strmh->polling_payload_header_capacity < slot->payload_header_bytes) {
+            void *new_header = realloc(frame->payload_header, slot->payload_header_bytes);
+            if(!new_header)
+                return UVC_ERROR_NO_MEM;
+            frame->payload_header = new_header;
+            strmh->polling_payload_header_capacity = slot->payload_header_bytes;
         }
-        frame->payload_header_bytes = strmh->payload_header_hold_bytes;
-        memcpy(frame->payload_header, strmh->payload_header_holdbuf, frame->payload_header_bytes);
+        frame->payload_header_bytes = slot->payload_header_bytes;
+        memcpy(frame->payload_header, slot->payload_header_buf, frame->payload_header_bytes);
     }
-    // else {
-    //     printf("strmh->payload_header_hold_bytes is invalid,size:%ld\n", strmh->payload_header_hold_bytes);
-    // }
+    else
+        frame->payload_header_bytes = 0;
+
+    return UVC_SUCCESS;
 }
 
 /** Poll for a frame
@@ -1673,14 +1878,10 @@ uvc_error_t uvc_stream_get_frame(uvc_stream_handle_t *strmh, uvc_frame_t **frame
 
     pthread_mutex_lock(&strmh->cb_mutex);
 
-    if(strmh->last_polled_seq < strmh->hold_seq) {
-        _uvc_populate_frame(strmh);
-        *frame                 = &strmh->frame;
-        strmh->last_polled_seq = strmh->hold_seq;
-    }
-    else if(timeout_us != -1) {
+    if(strmh->fq_ready_count == 0 && timeout_us != -1) {
         if(timeout_us == 0) {
-            pthread_cond_wait(&strmh->cb_cond, &strmh->cb_mutex);
+            while(strmh->running && strmh->fq_ready_count == 0)
+                pthread_cond_wait(&strmh->cb_cond, &strmh->cb_mutex);
         }
         else {
             add_secs   = timeout_us / 1000000;
@@ -1706,31 +1907,41 @@ uvc_error_t uvc_stream_get_frame(uvc_stream_handle_t *strmh, uvc_frame_t **frame
             ts.tv_sec += ts.tv_nsec / 1000000000;
             ts.tv_nsec = ts.tv_nsec % 1000000000;
 
-            int err = pthread_cond_timedwait(&strmh->cb_cond, &strmh->cb_mutex, &ts);
-
-            // TODO: How should we handle EINVAL?
-            switch(err) {
-            case EINVAL:
-                *frame = NULL;
-                return UVC_ERROR_OTHER;
-            case ETIMEDOUT:
-                *frame = NULL;
-                return UVC_ERROR_TIMEOUT;
+            while(strmh->running && strmh->fq_ready_count == 0) {
+                int err = pthread_cond_timedwait(&strmh->cb_cond, &strmh->cb_mutex, &ts);
+                switch(err) {
+                case EINVAL:
+                    *frame = NULL;
+                    pthread_mutex_unlock(&strmh->cb_mutex);
+                    return UVC_ERROR_OTHER;
+                case ETIMEDOUT:
+                    *frame = NULL;
+                    pthread_mutex_unlock(&strmh->cb_mutex);
+                    return UVC_ERROR_TIMEOUT;
+                }
             }
         }
+    }
 
-        if(strmh->last_polled_seq < strmh->hold_seq) {
-            _uvc_populate_frame(strmh);
-            *frame                 = &strmh->frame;
-            strmh->last_polled_seq = strmh->hold_seq;
-        }
-        else {
-            *frame = NULL;
-        }
-    }
-    else {
+    if(strmh->fq_ready_count == 0) {
         *frame = NULL;
+        pthread_mutex_unlock(&strmh->cb_mutex);
+        return UVC_SUCCESS;
     }
+
+    int slot_idx = strmh->fq_ready[strmh->fq_ready_head];
+    uvc_frame_slot_t *slot = &strmh->fq_slots[slot_idx];
+    uvc_error_t ret;
+    strmh->fq_ready_head = (strmh->fq_ready_head + 1) % strmh->fq_slot_count;
+    strmh->fq_ready_count--;
+    ret = _uvc_populate_frame(strmh, slot);
+    strmh->fq_free[strmh->fq_free_count++] = slot_idx;
+    if(ret != UVC_SUCCESS) {
+        *frame = NULL;
+        pthread_mutex_unlock(&strmh->cb_mutex);
+        return ret;
+    }
+    *frame = &strmh->frame;
 
     pthread_mutex_unlock(&strmh->cb_mutex);
 
@@ -1750,6 +1961,30 @@ void uvc_stop_streaming(uvc_device_handle_t *devh) {
     DL_FOREACH_SAFE(devh->streams, strmh, strmh_tmp) {
         uvc_stream_close(strmh);
     }
+}
+
+static void _uvc_log_frame_pool_summary(uvc_stream_handle_t *strmh) {
+    char     message[320];
+    uint32_t dropped, queue_full_dropped, ready_high;
+    int      slot_count;
+    size_t   frame_capacity;
+
+    if(!strmh->diagnostic_cb)
+        return;
+
+    pthread_mutex_lock(&strmh->cb_mutex);
+    dropped = strmh->fq_dropped;
+    queue_full_dropped = strmh->fq_dropped_queue_full;
+    ready_high = strmh->fq_ready_high_watermark;
+    slot_count = strmh->fq_slot_count;
+    frame_capacity = strmh->frame_buf_capacity;
+    pthread_mutex_unlock(&strmh->cb_mutex);
+
+    snprintf(message, sizeof(message),
+             "UVC frame pool summary stream=%p endpoint=0x%02x frame_capacity=%zu slots=%d dropped=%u queue_full_dropped=%u "
+             "ready_high_watermark=%u",
+             (void *)strmh, strmh->stream_if->bEndpointAddress, frame_capacity, slot_count, dropped, queue_full_dropped, ready_high);
+    strmh->diagnostic_cb(UVC_DIAG_IMPORTANT, message, strmh->diagnostic_user);
 }
 
 /** @brief Stop stream.
@@ -1819,6 +2054,8 @@ uvc_error_t uvc_stream_stop(uvc_stream_handle_t *strmh) {
         pthread_join(strmh->cb_thread, NULL);
     }
 
+    _uvc_log_frame_pool_summary(strmh);
+
     return UVC_SUCCESS;
 }
 
@@ -1843,14 +2080,11 @@ void uvc_stream_close(uvc_stream_handle_t *strmh) {
 
     if (strmh->frame.payload_header)
         free(strmh->frame.payload_header);
-    free(strmh->outbuf);
-    free(strmh->holdbuf);
-
-    free(strmh->meta_outbuf);
-    free(strmh->meta_holdbuf);
-
-    free(strmh->payload_header_outbuf);
-    free(strmh->payload_header_holdbuf);
+    for(int i = 0; i < strmh->fq_slot_count; ++i) {
+        free(strmh->fq_slots[i].buf);
+        free(strmh->fq_slots[i].meta_buf);
+        free(strmh->fq_slots[i].payload_header_buf);
+    }
 
     pthread_cond_destroy(&strmh->cb_cond);
     pthread_mutex_destroy(&strmh->cb_mutex);

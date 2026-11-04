@@ -202,9 +202,31 @@ typedef struct uvc_device_info {
  * any build without spamming, yet frequent enough to follow a recovery. */
 #define LIBUVC_RETRY_SUMMARY_INTERVAL_MS 10000
 
-#define LIBUVC_XFER_BUF_SIZE (16 * 1024 * 1024)
 #define LIBUVC_XFER_META_BUF_SIZE (4 * 1024)
 #define LIBUVC_XFER_PAYLOAD_HEADER_BUF_SIZE (256)
+
+/*
+ * Frame delivery uses a bounded pool rather than the historical pair of
+ * fixed 16 MiB buffers.  The active slot count is selected from the
+ * negotiated frame capacity, but must never exceed this per-stream budget.
+ */
+#define LIBUVC_FRAME_POOL_MAX_SLOTS 8
+#define LIBUVC_FRAME_POOL_MIN_SLOTS 2
+#define LIBUVC_FRAME_POOL_MAX_BYTES (64u * 1024u * 1024u)
+#define LIBUVC_MAX_FRAME_BUF_SIZE (LIBUVC_FRAME_POOL_MAX_BYTES / LIBUVC_FRAME_POOL_MIN_SLOTS)
+
+typedef struct {
+    uint8_t         *buf;
+    uint8_t         *meta_buf;
+    uint8_t         *payload_header_buf;
+    size_t           bytes;
+    size_t           meta_bytes;
+    size_t           payload_header_bytes;
+    uint32_t         seq;
+    uint32_t         pts;
+    uint32_t         last_scr;
+    struct timespec  capture_time_finished;
+} uvc_frame_slot_t;
 
 struct uvc_stream_handle {
     struct uvc_device_handle       *devh;
@@ -239,18 +261,17 @@ struct uvc_stream_handle {
     /** Current control block */
     struct uvc_stream_ctrl cur_ctrl;
 
-    /* listeners may only access hold*, and only when holding a
-     * lock on cb_mutex (probably signaled with cb_cond) */
+    /* The producer assembles into fq_outbuf_slot. Completed slots are queued
+     * in FIFO order and remain callback-owned until user_cb returns. */
     uint8_t                 fid;
-    uint32_t                seq, hold_seq;
-    uint32_t                pts, hold_pts;
-    uint32_t                last_scr, hold_last_scr;
-    size_t                  got_bytes, hold_bytes;
-    uint8_t                *outbuf, *holdbuf;
+    uint32_t                seq;
+    uint32_t                pts;
+    uint32_t                last_scr;
+    size_t                  got_bytes;
+    uint8_t                *outbuf;
     pthread_mutex_t         cb_mutex;
     pthread_cond_t          cb_cond;
     pthread_t               cb_thread;
-    uint32_t                last_polled_seq;
     uvc_frame_callback_t   *user_cb;
     void                   *user_ptr;
     uint32_t                actual_transfer_buff_num;
@@ -260,13 +281,29 @@ struct uvc_stream_handle {
     enum uvc_frame_format   frame_format;
     struct timespec         capture_time_finished;
 
-    /* raw metadata buffer if available */
-    uint8_t *meta_outbuf, *meta_holdbuf;
-    size_t   meta_got_bytes, meta_hold_bytes;
+    /* Raw metadata and payload headers for the assembly slot. */
+    uint8_t *meta_outbuf;
+    size_t   meta_got_bytes;
 
     /* payload header */
-    uint8_t *payload_header_outbuf, *payload_header_holdbuf;
-    size_t   payload_header_got_bytes, payload_header_hold_bytes;
+    uint8_t *payload_header_outbuf;
+    size_t   payload_header_got_bytes;
+
+    uvc_frame_slot_t fq_slots[LIBUVC_FRAME_POOL_MAX_SLOTS];
+    int              fq_ready[LIBUVC_FRAME_POOL_MAX_SLOTS];
+    int              fq_free[LIBUVC_FRAME_POOL_MAX_SLOTS];
+    int              fq_slot_count;
+    int              fq_ready_head, fq_ready_tail, fq_ready_count;
+    int              fq_free_count;
+    int              fq_outbuf_slot;
+    uint32_t         fq_dropped;
+    uint32_t         fq_dropped_queue_full;
+    uint32_t         fq_ready_high_watermark;
+    uint8_t          dropping_frame;
+    size_t           frame_buf_capacity;
+    size_t           polling_data_capacity;
+    size_t           polling_meta_capacity;
+    size_t           polling_payload_header_capacity;
 };
 
 /** Handle on an open UVC device
