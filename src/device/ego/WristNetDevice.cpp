@@ -58,6 +58,7 @@ constexpr uint32_t wristVendorCommTimeoutMs    = 5000;
 const std::vector<OBMultiDeviceSyncMode> wristSupportedSyncModes = {
     OB_MULTI_DEVICE_SYNC_MODE_PRIMARY,
     OB_MULTI_DEVICE_SYNC_MODE_SECONDARY,
+    OB_MULTI_DEVICE_SYNC_MODE_SECONDARY_SYNCED,
 };
 
 OBFormat normalizeH265AliasFormat(OBFormat format) {

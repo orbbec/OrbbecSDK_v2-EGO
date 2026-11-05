@@ -71,6 +71,7 @@ static const uint8_t EGO_USB_INTERFACE_COLOR_RIGHT = 2;
 static const std::vector<OBMultiDeviceSyncMode> egoSupportedSyncModes = {
     OB_MULTI_DEVICE_SYNC_MODE_PRIMARY,
     OB_MULTI_DEVICE_SYNC_MODE_SECONDARY,
+    OB_MULTI_DEVICE_SYNC_MODE_SECONDARY_SYNCED,
 };
 
 EGODevice::EGODevice(const std::shared_ptr<const IDeviceEnumInfo> &info) : DeviceBase(info) {

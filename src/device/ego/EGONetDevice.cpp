@@ -63,6 +63,7 @@ constexpr uint32_t egoVendorCommTimeoutMs    = 5000;
 const std::vector<OBMultiDeviceSyncMode> egoSupportedSyncModes = {
     OB_MULTI_DEVICE_SYNC_MODE_PRIMARY,
     OB_MULTI_DEVICE_SYNC_MODE_SECONDARY,
+    OB_MULTI_DEVICE_SYNC_MODE_SECONDARY_SYNCED,
 };
 
 OBFormat normalizeH265AliasFormat(OBFormat format) {

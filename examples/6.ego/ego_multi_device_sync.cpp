@@ -21,6 +21,8 @@ const char *syncModeToString(OBMultiDeviceSyncMode syncMode) {
         return "PRIMARY";
     case OB_MULTI_DEVICE_SYNC_MODE_SECONDARY:
         return "SECONDARY";
+    case OB_MULTI_DEVICE_SYNC_MODE_SECONDARY_SYNCED:
+        return "SECONDARY_SYNCED";
     default:
         return "UNKNOWN";
     }
@@ -53,6 +55,8 @@ void printSupportedSyncModes(const std::shared_ptr<ob::Device> &device) {
         std::cout << "Supported sync mode bitmap: 0x" << std::hex << supportedModes << std::dec << std::endl;
         std::cout << "  PRIMARY: " << ((supportedModes & OB_MULTI_DEVICE_SYNC_MODE_PRIMARY) ? "supported" : "not supported") << std::endl;
         std::cout << "  SECONDARY: " << ((supportedModes & OB_MULTI_DEVICE_SYNC_MODE_SECONDARY) ? "supported" : "not supported") << std::endl;
+        std::cout << "  SECONDARY_SYNCED: " << ((supportedModes & OB_MULTI_DEVICE_SYNC_MODE_SECONDARY_SYNCED) ? "supported" : "not supported")
+                  << std::endl;
     }
     catch(const ob::Error &error) {
         printError(error);
@@ -77,7 +81,8 @@ EGO / Wrist multi-device sync test
   1  Read current sync mode
   2  Set PRIMARY mode
   3  Set SECONDARY mode
-  4  Read supported sync modes
+  4  Set SECONDARY_SYNCED mode
+  5  Read supported sync modes
   ESC/Q  Exit
 )"
               << std::endl;
@@ -147,6 +152,9 @@ int main() try {
             setSyncMode(device, OB_MULTI_DEVICE_SYNC_MODE_SECONDARY);
             break;
         case '4':
+            setSyncMode(device, OB_MULTI_DEVICE_SYNC_MODE_SECONDARY_SYNCED);
+            break;
+        case '5':
             printSupportedSyncModes(device);
             break;
         default:

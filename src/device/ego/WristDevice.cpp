@@ -64,6 +64,7 @@ static const uint8_t WRIST_USB_INTERFACE_COLOR = 0;
 static const std::vector<OBMultiDeviceSyncMode> wristSupportedSyncModes = {
     OB_MULTI_DEVICE_SYNC_MODE_PRIMARY,
     OB_MULTI_DEVICE_SYNC_MODE_SECONDARY,
+    OB_MULTI_DEVICE_SYNC_MODE_SECONDARY_SYNCED,
 };
 
 WristDevice::WristDevice(const std::shared_ptr<const IDeviceEnumInfo> &info) : DeviceBase(info) {
