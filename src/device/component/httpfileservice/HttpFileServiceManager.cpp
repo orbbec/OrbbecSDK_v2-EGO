@@ -13,12 +13,14 @@
 #include <atomic>
 #include <chrono>
 #include <cctype>
+#include <cstddef>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <cstdlib>
 #include <exception>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <sstream>
 #include <thread>
@@ -162,9 +164,10 @@ size_t chunkHeaderCallback(char *buffer, size_t size, size_t nitems, void *userd
 struct FileServiceError : public std::exception {
     ob_sdcard_download_state state;
     long                     httpStatus;
+    int                      curlCode;
     std::string              msg;
-    FileServiceError(ob_sdcard_download_state s, std::string m, long status = 0)
-        : state(s), httpStatus(status), msg(std::move(m)) {}
+    FileServiceError(ob_sdcard_download_state s, std::string m, long status = 0, int curl = 0)
+        : state(s), httpStatus(status), curlCode(curl), msg(std::move(m)) {}
     const char *what() const noexcept override { return msg.c_str(); }
 };
 
@@ -185,13 +188,13 @@ static ob_sdcard_download_state stateFromCurrentException(
 [[noreturn]] void throwCurlError(CURLcode res, const std::string &url) {
     if(res == CURLE_ABORTED_BY_CALLBACK)
         throw FileServiceError(OB_SDCARD_DOWNLOAD_CANCELLED,
-                               "HTTP file service: operation cancelled");
+                               "HTTP file service: operation cancelled", 0, static_cast<int>(res));
     if(res == CURLE_OPERATION_TIMEDOUT)
         throw FileServiceError(OB_SDCARD_DOWNLOAD_FAILED_TIMEOUT,
-                               "HTTP file service: timed out for " + redactUrlForLog(url));
+                               "HTTP file service: timed out for " + redactUrlForLog(url), 0, static_cast<int>(res));
     throw FileServiceError(OB_SDCARD_DOWNLOAD_FAILED_NETWORK,
                            "HTTP file service: request failed for " + redactUrlForLog(url) +
-                           ": " + curl_easy_strerror(res));
+                           ": " + curl_easy_strerror(res), 0, static_cast<int>(res));
 }
 
 void checkHttpCode(long httpCode, const std::string &responseBody, const std::string &url) {
@@ -227,7 +230,22 @@ constexpr long kLowSpeedTimeSec      = 30;    // fail quickly when transfer make
 constexpr int  kFileServicePort      = 8080;
 constexpr int  kUploadPollIntervalMs = 500;
 constexpr int  kMaxDownloadRetries   = 1;     // retry a failed chunk once
-constexpr size_t kMaxConcurrentChunkDownloads = 3;
+constexpr size_t kDefaultConcurrentChunkDownloads = 8;
+constexpr size_t kMaximumConcurrentChunkDownloads = 8;
+
+size_t getConcurrentChunkDownloads() {
+    const char *value = std::getenv("OB_EGO_DOWNLOAD_CONCURRENCY");
+    if(!value || !*value) return kDefaultConcurrentChunkDownloads;
+
+    char *end = nullptr;
+    const long parsed = std::strtol(value, &end, 10);
+    if(end == value || *end != '\0' || parsed < 1 || parsed > static_cast<long>(kMaximumConcurrentChunkDownloads)) {
+        LOG_WARN("HttpFileServiceManager: invalid OB_EGO_DOWNLOAD_CONCURRENCY='{}', using default {} (valid range: 1-{})",
+                 value, kDefaultConcurrentChunkDownloads, kMaximumConcurrentChunkDownloads);
+        return kDefaultConcurrentChunkDownloads;
+    }
+    return static_cast<size_t>(parsed);
+}
 
 // Minimal MD5 implementation used only to verify the firmware's per-chunk
 // checksum. Keeping it here avoids adding a public SDK dependency.
@@ -490,11 +508,17 @@ void HttpFileServiceManager::saveChunkProgress(const std::string &progressPath, 
 
 void HttpFileServiceManager::downloadSingleFileToLocal(const std::string &devicePath, const std::string &localPath,
                                                         SdcardDownloadProgressCallback cb, const std::atomic<bool> &cancelFlag) const {
+    const auto operationStarted = std::chrono::steady_clock::now();
+    const auto manifestStarted  = operationStarted;
+    const size_t maxConcurrentChunkDownloads = getConcurrentChunkDownloads();
     const ChunkManifest manifest = fetchChunkManifest(devicePath, cancelFlag);
+    const auto manifestElapsedMs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                        std::chrono::steady_clock::now() - manifestStarted)
+                                                        .count());
     const std::string name = devicePath.substr(devicePath.find_last_of('/') + 1); const std::string progressPath = localPath + ".obchunks";
     if(manifest.chunkSizes.empty()) {
         LOG_INFO("HttpFileServiceManager: chunk download file='{}', totalChunks=0, pendingChunks=0, maxConcurrentChunks={}",
-                 devicePath, kMaxConcurrentChunkDownloads);
+                 devicePath, maxConcurrentChunkDownloads);
         std::ofstream empty(localPath, std::ios::binary | std::ios::trunc);
         if(!empty) THROW_IO_EXCEPTION("HTTP file service: cannot create local file: " + localPath);
         std::remove(progressPath.c_str());
@@ -518,117 +542,217 @@ void HttpFileServiceManager::downloadSingleFileToLocal(const std::string &device
         if(!pre.good()) THROW_IO_EXCEPTION("HTTP file service: cannot preallocate local file: " + localPath);
     }
     uint64_t completed = 0; for(size_t i = 0; i < verified.size(); ++i) if(verified[i]) completed += manifest.chunkSizes[i];
-    if(cb) cb(OB_SDCARD_DOWNLOAD_TRANSFERRING, name, manifest.fileSize ? static_cast<int>((completed * 100) / manifest.fileSize) : 0, "");
+    const uint64_t initiallyCompleted = completed;
+    uint64_t progressCallbackElapsedMs = 0;
+    if(cb) {
+        const auto callbackStarted = std::chrono::steady_clock::now();
+        cb(OB_SDCARD_DOWNLOAD_TRANSFERRING, name,
+           manifest.fileSize ? static_cast<int>((completed * 100) / manifest.fileSize) : 0, "");
+        progressCallbackElapsedMs += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                          std::chrono::steady_clock::now() - callbackStarted)
+                                                          .count());
+    }
     std::vector<uint32_t> pendingIndexes;
     pendingIndexes.reserve(manifest.chunkSizes.size());
     for(uint32_t i = 0; i < manifest.chunkSizes.size(); ++i) {
         if(!verified[i]) pendingIndexes.push_back(i);
     }
     LOG_INFO("HttpFileServiceManager: chunk download file='{}', totalChunks={}, pendingChunks={}, maxConcurrentChunks={}",
-             devicePath, manifest.chunkSizes.size(), pendingIndexes.size(), kMaxConcurrentChunkDownloads);
+             devicePath, manifest.chunkSizes.size(), pendingIndexes.size(), maxConcurrentChunkDownloads);
 
-    for(size_t next = 0; next < pendingIndexes.size();) {
-        const size_t batchSize = (std::min)(kMaxConcurrentChunkDownloads, pendingIndexes.size() - next);
-        std::array<DownloadedChunk, kMaxConcurrentChunkDownloads> chunks;
-        std::array<std::exception_ptr, kMaxConcurrentChunkDownloads> errors;
-        std::array<uint32_t, kMaxConcurrentChunkDownloads> indexes{};
-        std::vector<std::thread> workers;
-        workers.reserve(batchSize);
+    std::atomic<uint64_t> successfulFetchElapsedMs{ 0 };
+    std::atomic<uint64_t> failedAttemptElapsedMs{ 0 };
+    std::atomic<uint64_t> chunkMd5ElapsedMs{ 0 };
+    std::atomic<uint32_t> failedAttemptCount{ 0 };
+    std::atomic<uint32_t> retryCount{ 0 };
+    uint64_t              schedulerElapsedMs = 0;
+    uint64_t              localWriteElapsedMs = 0;
+    uint64_t              progressSaveElapsedMs = 0;
+    const auto fetchVerifiedChunk = [this, &manifest, &devicePath, &cancelFlag,
+                                     &successfulFetchElapsedMs, &failedAttemptElapsedMs, &chunkMd5ElapsedMs,
+                                     &failedAttemptCount, &retryCount](uint32_t index) -> DownloadedChunk {
+        for(int attempt = 0; attempt <= kMaxDownloadRetries; ++attempt) {
+            if(cancelFlag.load(std::memory_order_relaxed))
+                throw FileServiceError(OB_SDCARD_DOWNLOAD_CANCELLED, "HTTP file service: operation cancelled");
 
-        try {
-            for(size_t slot = 0; slot < batchSize; ++slot) {
-                indexes[slot] = pendingIndexes[next + slot];
-                workers.emplace_back([this, &manifest, &devicePath, &cancelFlag, &chunks, &errors, &indexes, slot]() {
-                try {
-                    const uint32_t index = indexes[slot];
-                    for(int attempt = 0; attempt <= kMaxDownloadRetries; ++attempt) {
-                        if(cancelFlag.load(std::memory_order_relaxed))
-                            throw FileServiceError(OB_SDCARD_DOWNLOAD_CANCELLED, "HTTP file service: operation cancelled");
-                        try {
-                            DownloadedChunk chunk = fetchChunk(devicePath, index, cancelFlag);
-                            Md5 md5;
-                            md5.update(reinterpret_cast<const unsigned char *>(chunk.data.data()), chunk.data.size());
-                            const bool accepted = chunk.index == index &&
-                                                  chunk.chunkCount == manifest.chunkSizes.size() &&
-                                                  chunk.fileSize == manifest.fileSize &&
-                                                  chunk.size == manifest.chunkSizes[index] &&
-                                                  chunk.data.size() == manifest.chunkSizes[index] &&
-                                                  !chunk.md5Base64.empty() &&
-                                                  base64Encode(md5.finish()) == chunk.md5Base64;
-                            if(accepted) {
-                                chunks[slot] = std::move(chunk);
-                                return;
-                            }
-                            LOG_WARN("HttpFileServiceManager: invalid chunk {} for '{}', retry {}/{}",
-                                     index, devicePath, attempt + 1, kMaxDownloadRetries + 1);
-                        }
-                        catch(const FileServiceError &e) {
-                            if((e.state != OB_SDCARD_DOWNLOAD_FAILED_TIMEOUT &&
-                                e.state != OB_SDCARD_DOWNLOAD_FAILED_NETWORK) ||
-                               attempt == kMaxDownloadRetries)
-                                throw;
-                        }
-                    }
-                    throw FileServiceError(OB_SDCARD_DOWNLOAD_FAILED,
-                                           "HTTP file service: chunk checksum validation failed");
-                }
-                catch(...) {
-                    errors[slot] = std::current_exception();
-                }
-                });
-            }
-        }
-        catch(...) {
-            for(auto &worker : workers) {
-                if(worker.joinable()) worker.join();
-            }
-            throw;
-        }
-        for(auto &worker : workers) worker.join();
-
-        for(size_t slot = 0; slot < batchSize; ++slot) {
-            if(!errors[slot]) continue;
+            const auto attemptStarted = std::chrono::steady_clock::now();
             try {
-                std::rethrow_exception(errors[slot]);
+                DownloadedChunk chunk = fetchChunk(devicePath, index, cancelFlag);
+                const auto fetchElapsedMs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                                std::chrono::steady_clock::now() - attemptStarted)
+                                                                .count());
+
+                const auto md5Started = std::chrono::steady_clock::now();
+                Md5 md5;
+                md5.update(reinterpret_cast<const unsigned char *>(chunk.data.data()), chunk.data.size());
+                const bool accepted = chunk.index == index &&
+                                      chunk.chunkCount == manifest.chunkSizes.size() &&
+                                      chunk.fileSize == manifest.fileSize &&
+                                      chunk.size == manifest.chunkSizes[index] &&
+                                      chunk.data.size() == manifest.chunkSizes[index] &&
+                                      !chunk.md5Base64.empty() &&
+                                      base64Encode(md5.finish()) == chunk.md5Base64;
+                chunkMd5ElapsedMs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                 std::chrono::steady_clock::now() - md5Started)
+                                                 .count()),
+                                              std::memory_order_relaxed);
+                if(accepted) {
+                    successfulFetchElapsedMs.fetch_add(fetchElapsedMs, std::memory_order_relaxed);
+                    return chunk;
+                }
+
+                const auto failedMs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                           std::chrono::steady_clock::now() - attemptStarted)
+                                                           .count());
+                failedAttemptElapsedMs.fetch_add(failedMs, std::memory_order_relaxed);
+                failedAttemptCount.fetch_add(1, std::memory_order_relaxed);
+                const bool willRetry = attempt < kMaxDownloadRetries;
+                if(willRetry) retryCount.fetch_add(1, std::memory_order_relaxed);
+                LOG_WARN("HttpFileServiceManager: invalid chunk, file='{}', chunk={}, attempt={}/{}, elapsedMs={}, willRetry={}",
+                         devicePath, index, attempt + 1, kMaxDownloadRetries + 1, failedMs, willRetry);
             }
             catch(const FileServiceError &e) {
-                if(e.httpStatus == 416) {
-                    // The file changed after its manifest was read. Discard the
-                    // verified bitmap and restart from a fresh manifest.
-                    std::remove(progressPath.c_str());
-                    return downloadSingleFileToLocal(devicePath, localPath, cb, cancelFlag);
+                const auto failedMs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                           std::chrono::steady_clock::now() - attemptStarted)
+                                                           .count());
+                failedAttemptElapsedMs.fetch_add(failedMs, std::memory_order_relaxed);
+                failedAttemptCount.fetch_add(1, std::memory_order_relaxed);
+                const bool retryable = e.state == OB_SDCARD_DOWNLOAD_FAILED_TIMEOUT ||
+                                       e.state == OB_SDCARD_DOWNLOAD_FAILED_NETWORK;
+                const bool willRetry = retryable && attempt < kMaxDownloadRetries;
+                if(e.state != OB_SDCARD_DOWNLOAD_CANCELLED) {
+                    LOG_WARN("HttpFileServiceManager: chunk attempt failed, file='{}', chunk={}, attempt={}/{}, elapsedMs={}, state={}, curlCode={}, httpStatus={}, willRetry={}, reason={}",
+                             devicePath, index, attempt + 1, kMaxDownloadRetries + 1, failedMs,
+                             static_cast<int>(e.state), e.curlCode, e.httpStatus, willRetry, e.what());
                 }
+                if(!willRetry) throw;
+                retryCount.fetch_add(1, std::memory_order_relaxed);
+            }
+            catch(...) {
+                const auto failedMs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                           std::chrono::steady_clock::now() - attemptStarted)
+                                                           .count());
+                failedAttemptElapsedMs.fetch_add(failedMs, std::memory_order_relaxed);
+                failedAttemptCount.fetch_add(1, std::memory_order_relaxed);
                 throw;
             }
         }
-        if(cancelFlag.load(std::memory_order_relaxed))
-            throw FileServiceError(OB_SDCARD_DOWNLOAD_CANCELLED, "HTTP file service: operation cancelled");
+        throw FileServiceError(OB_SDCARD_DOWNLOAD_FAILED,
+                               "HTTP file service: chunk checksum validation failed");
+    };
 
-        // Network reads are concurrent; writes and sidecar updates stay serial
-        // so a persisted verified index always corresponds to durable file data.
-        for(size_t slot = 0; slot < batchSize; ++slot) {
-            if(cancelFlag.load(std::memory_order_relaxed))
-                throw FileServiceError(OB_SDCARD_DOWNLOAD_CANCELLED, "HTTP file service: operation cancelled");
-            const uint32_t index = indexes[slot];
-            const DownloadedChunk &chunk = chunks[slot];
-            std::fstream output(localPath, std::ios::binary | std::ios::in | std::ios::out);
-            if(!output) THROW_IO_EXCEPTION("HTTP file service: cannot write local file: " + localPath);
-            output.seekp(static_cast<std::streamoff>(static_cast<uint64_t>(index) * manifest.chunkSize));
-            output.write(chunk.data.data(), static_cast<std::streamsize>(chunk.data.size()));
-            if(!output.good()) THROW_IO_EXCEPTION("HTTP file service: failed writing chunk to local file");
-            output.close();
+    struct ActiveChunkDownload {
+        uint32_t                     index;
+        std::future<DownloadedChunk> result;
+    };
 
-            verified[index] = true;
-            completed += chunk.data.size();
-            saveChunkProgress(progressPath, manifest, verified);
-            if(cb) cb(OB_SDCARD_DOWNLOAD_TRANSFERRING, name,
-                      static_cast<int>((completed * 100) / manifest.fileSize), "");
+    std::vector<ActiveChunkDownload> activeDownloads;
+    activeDownloads.reserve(maxConcurrentChunkDownloads);
+    size_t nextPending = 0;
+    const auto launchNext = [&]() {
+        const uint32_t index = pendingIndexes[nextPending++];
+        ActiveChunkDownload active{ index, std::async(std::launch::async, fetchVerifiedChunk, index) };
+        activeDownloads.emplace_back(std::move(active));
+    };
+    while(nextPending < pendingIndexes.size() && activeDownloads.size() < maxConcurrentChunkDownloads) launchNext();
+
+    std::vector<uint64_t> pendingProgressValues;
+    pendingProgressValues.reserve(maxConcurrentChunkDownloads);
+    const auto persistProgress = [&]() {
+        if(pendingProgressValues.empty()) return;
+        const auto progressSaveStarted = std::chrono::steady_clock::now();
+        saveChunkProgress(progressPath, manifest, verified);
+        progressSaveElapsedMs += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                      std::chrono::steady_clock::now() - progressSaveStarted)
+                                                      .count());
+        if(cb) {
+            for(const auto reportedCompleted : pendingProgressValues) {
+                const auto callbackStarted = std::chrono::steady_clock::now();
+                cb(OB_SDCARD_DOWNLOAD_TRANSFERRING, name,
+                   static_cast<int>((reportedCompleted * 100) / manifest.fileSize), "");
+                progressCallbackElapsedMs += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                                  std::chrono::steady_clock::now() - callbackStarted)
+                                                                  .count());
+            }
         }
-        next += batchSize;
+        pendingProgressValues.clear();
+    };
+
+    const auto schedulerStarted = std::chrono::steady_clock::now();
+    try {
+        while(!activeDownloads.empty()) {
+            bool completedOne = false;
+            for(size_t slot = 0; slot < activeDownloads.size();) {
+                if(activeDownloads[slot].result.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+                    ++slot;
+                    continue;
+                }
+
+                completedOne = true;
+                const uint32_t index = activeDownloads[slot].index;
+                DownloadedChunk chunk = activeDownloads[slot].result.get();
+                activeDownloads.erase(activeDownloads.begin() + static_cast<std::ptrdiff_t>(slot));
+                if(nextPending < pendingIndexes.size()) launchNext();
+
+                if(cancelFlag.load(std::memory_order_relaxed))
+                    throw FileServiceError(OB_SDCARD_DOWNLOAD_CANCELLED, "HTTP file service: operation cancelled");
+
+                const auto writeStarted = std::chrono::steady_clock::now();
+                std::fstream output(localPath, std::ios::binary | std::ios::in | std::ios::out);
+                if(!output) THROW_IO_EXCEPTION("HTTP file service: cannot write local file: " + localPath);
+                output.seekp(static_cast<std::streamoff>(static_cast<uint64_t>(index) * manifest.chunkSize));
+                output.write(chunk.data.data(), static_cast<std::streamsize>(chunk.data.size()));
+                if(!output.good()) THROW_IO_EXCEPTION("HTTP file service: failed writing chunk to local file");
+                output.close();
+                localWriteElapsedMs += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                           std::chrono::steady_clock::now() - writeStarted)
+                                                           .count());
+
+                verified[index] = true;
+                completed += chunk.data.size();
+                pendingProgressValues.push_back(completed);
+                if(pendingProgressValues.size() >= maxConcurrentChunkDownloads) persistProgress();
+            }
+            if(!completedOne) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        persistProgress();
     }
+    catch(...) {
+        // std::future destruction waits for already-running requests, preventing
+        // them from accessing this function's captured state after it unwinds.
+        activeDownloads.clear();
+        try {
+            throw;
+        }
+        catch(const FileServiceError &e) {
+            if(e.httpStatus == 416) {
+                // The file changed after its manifest was read. Discard the
+                // verified bitmap and restart from a fresh manifest.
+                std::remove(progressPath.c_str());
+                return downloadSingleFileToLocal(devicePath, localPath, cb, cancelFlag);
+            }
+            throw;
+        }
+    }
+    schedulerElapsedMs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                  std::chrono::steady_clock::now() - schedulerStarted)
+                                                  .count());
     if(completed != manifest.fileSize) throw FileServiceError(OB_SDCARD_DOWNLOAD_FAILED, "HTTP file service: completed size does not match manifest");
     std::ifstream result(localPath, std::ios::binary | std::ios::ate); if(!result || static_cast<uint64_t>(result.tellg()) != manifest.fileSize) THROW_IO_EXCEPTION("HTTP file service: local file size does not match manifest");
-    std::remove(progressPath.c_str()); if(cb) cb(OB_SDCARD_DOWNLOAD_DONE, name, 100, "");
+    std::remove(progressPath.c_str());
+    const auto totalElapsedMs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                    std::chrono::steady_clock::now() - operationStarted)
+                                                    .count());
+    const uint64_t downloadedBytes = completed - initiallyCompleted;
+    const double effectiveMiBps = totalElapsedMs == 0 ? 0.0 : (static_cast<double>(downloadedBytes) * 1000.0)
+                                                                   / (static_cast<double>(totalElapsedMs) * 1024.0 * 1024.0);
+    LOG_INFO("HttpFileServiceManager: local download timing file='{}', totalBytes={}, downloadedBytes={}, totalChunks={}, downloadedChunks={}, workers={}, wallMs={}, effectiveMiBps={:.2f}, "
+             "manifestMs={}, schedulerWallMs={}, successfulFetchMs={}, failedAttemptMs={}, failedAttempts={}, retries={}, accumulatedMd5Ms={}, localWriteMs={}, progressSaveMs={}, progressCallbackMs={}",
+             devicePath, manifest.fileSize, downloadedBytes, manifest.chunkSizes.size(), pendingIndexes.size(), maxConcurrentChunkDownloads, totalElapsedMs, effectiveMiBps, manifestElapsedMs,
+             schedulerElapsedMs, successfulFetchElapsedMs.load(std::memory_order_relaxed), failedAttemptElapsedMs.load(std::memory_order_relaxed),
+             failedAttemptCount.load(std::memory_order_relaxed), retryCount.load(std::memory_order_relaxed), chunkMd5ElapsedMs.load(std::memory_order_relaxed),
+             localWriteElapsedMs, progressSaveElapsedMs, progressCallbackElapsedMs);
+    if(cb) cb(OB_SDCARD_DOWNLOAD_DONE, name, 100, "");
 }
 
 // ── downloadToLocal ────────────────────────────────────────────────────────
