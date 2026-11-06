@@ -26,12 +26,6 @@ void EGOStreamStrategy::validateStream(const std::vector<std::shared_ptr<const S
     profilesToValidate.reserve(profiles.size());
 
     for(const auto &profile: profiles) {
-        // EgoDepth depth streaming is not restricted by the active SD recording profile.
-        // When depth is the only requested stream, do not query recording state or profiles.
-        if(profile && profile->getType() == OB_STREAM_DEPTH) {
-            continue;
-        }
-
         profilesToValidate.push_back(profile);
     }
 
@@ -142,6 +136,22 @@ void EGOStreamStrategy::validateRecordingProfile(const std::shared_ptr<const Str
                 LOG_DEBUG("SD recording video profile: {}x{}@{}fps, formatFourcc=0x{:08X}", item.profile.video.width, item.profile.video.height,
                           item.profile.video.fps, item.profile.video.formatFourcc);
             }
+        }
+
+        // EgoDepth's Depth stream shares the depth endpoint with the firmware recorder.
+        // Only resolution must match the active recording profile; frame rate and
+        // pixel format are intentionally not constrained for this stream.
+        if(profile->getType() == OB_STREAM_DEPTH) {
+            const auto matched = std::any_of(recordingProfiles.begin(), recordingProfiles.end(), [&](const OBInternalStreamProfile &item) {
+                return sameSensor(item) && item.profile.video.width == width && item.profile.video.height == height;
+            });
+            if(matched) {
+                return;
+            }
+
+            THROW_UNSUPPORTED_OPERATION_EXCEPTION(
+                utils::string::to_string() << "Device is recording to SD card. The Depth stream resolution must match the SD recording profile. requested="
+                                           << width << "x" << height);
         }
 
         // H265 (0x48323635) and HEVC (0x48455643) are the same codec with different FourCC spellings.
