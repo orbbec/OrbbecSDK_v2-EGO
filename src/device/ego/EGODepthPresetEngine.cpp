@@ -56,6 +56,15 @@ void EGODepthPresetEngine::init() {
     }
 
     auto firmwareVersionInt = owner_->getFirmwareVersionInt();
+    auto propServer         = owner_->getPropertyServer();
+    const auto supportsReadWrite = [&](uint32_t propertyId) {
+        return propServer && propServer->isPropertySupported(propertyId, PROP_OP_READ_WRITE, PROP_ACCESS_INTERNAL);
+    };
+    const bool softwareNoiseRemovalSupported = supportsReadWrite(OB_PROP_DEPTH_NOISE_REMOVAL_FILTER_BOOL)
+                                               && supportsReadWrite(OB_PROP_DEPTH_NOISE_REMOVAL_FILTER_MAX_DIFF_INT)
+                                               && supportsReadWrite(OB_PROP_DEPTH_NOISE_REMOVAL_FILTER_MAX_SPECKLE_SIZE_INT);
+    const bool hardwareNoiseRemovalSupported = supportsReadWrite(OB_PROP_HW_NOISE_REMOVE_FILTER_ENABLE_BOOL)
+                                               && supportsReadWrite(OB_PROP_HW_NOISE_REMOVE_FILTER_THRESHOLD_FLOAT);
 
     // comment
     configEngine_.addLeaf("comment", std::make_shared<CommentHandler>("null means the device doesn't support this property and will ignore it"));
@@ -162,26 +171,31 @@ void EGODepthPresetEngine::init() {
                             engine.declareLeaf(kDisparitySearchOffsetKey, true);     // int
                         },
                         std::make_shared<DisparitySearchHandler>(owner_));
-                    // Depth noise removal filter (atomic group: optional as a whole, but both hardware and software required when present)
-                    engine.declareObject("noise_removal_filter", [&](jsonmodel::ConfigEngine &engine) {
-                        // hardware noise remove filter
-                        engine.addObject(
-                            "hardware",
-                            [&](jsonmodel::ConfigEngine &engine) {
-                                engine.declareLeaf(kEnableKey, true);                       // bool
-                                engine.declareLeaf(kNoiseRemovalFilterThresholdKey, true);  // float
-                            },
-                            std::make_shared<HardwareNoiseRemovalFilterHandler>(owner_));
-                        // software noise remove filter
-                        engine.addObject(
-                            "software",
-                            [&](jsonmodel::ConfigEngine &engine) {
-                                engine.declareLeaf(kEnableKey, true);                           // bool
-                                engine.declareLeaf(kNoiseRemovalFilterMinDifferenceKey, true);  // int
-                                engine.declareLeaf(kNoiseRemovalFilterMaxSizeKey, true);        // int
-                            },
-                            std::make_shared<SoftwareNoiseRemovalFilterHandler>(owner_));
-                    });
+                    // Noise-removal settings are optional device capabilities. Register only complete
+                    // read/write groups so preset export/import never touches unsupported properties.
+                    if(hardwareNoiseRemovalSupported || softwareNoiseRemovalSupported) {
+                        engine.declareObject("noise_removal_filter", [&](jsonmodel::ConfigEngine &engine) {
+                            if(hardwareNoiseRemovalSupported) {
+                                engine.addObject(
+                                    "hardware",
+                                    [&](jsonmodel::ConfigEngine &engine) {
+                                        engine.declareLeaf(kEnableKey, true);                       // bool
+                                        engine.declareLeaf(kNoiseRemovalFilterThresholdKey, true);  // float
+                                    },
+                                    std::make_shared<HardwareNoiseRemovalFilterHandler>(owner_));
+                            }
+                            if(softwareNoiseRemovalSupported) {
+                                engine.addObject(
+                                    "software",
+                                    [&](jsonmodel::ConfigEngine &engine) {
+                                        engine.declareLeaf(kEnableKey, true);                           // bool
+                                        engine.declareLeaf(kNoiseRemovalFilterMinDifferenceKey, true);  // int
+                                        engine.declareLeaf(kNoiseRemovalFilterMaxSizeKey, true);        // int
+                                    },
+                                    std::make_shared<SoftwareNoiseRemovalFilterHandler>(owner_));
+                            }
+                        });
+                    }
                     // Post processing filter
                     engine.addLeaf("post_processing_filter", std::make_shared<PostProcessingFilterHandler>(owner_, OB_SENSOR_DEPTH));
                     // image orientation

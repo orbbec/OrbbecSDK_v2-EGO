@@ -52,6 +52,7 @@ private:
 private:
     std::vector<PresetItem> availablePresets_;
     std::string             currentPresetName_;
+    std::string             currentDepthWorkModeName_;
     std::vector<uint8_t>    tmpJsonData_;
     std::atomic<bool>       isExternalDataLoading_{ false };
 

@@ -31,7 +31,8 @@ EGODepthPresetManager::EGODepthPresetManager(IDevice *owner) : DeviceComponentBa
     // during a depth-work-mode switch; selecting the first available preset here
     // would immediately overwrite Factory Calib with Default after device reset.
     const auto &currentWorkMode = depthWorkModeManager->getCurrentDepthWorkMode();
-    currentPresetName_          = currentWorkMode.mode.name;
+    currentDepthWorkModeName_   = currentWorkMode.mode.name;
+    currentPresetName_          = currentDepthWorkModeName_;
 
     if(!owner->isPlaybackDevice()) {
         auto                  propServer = owner->getPropertyServer();
@@ -126,12 +127,17 @@ void EGODepthPresetManager::loadPreset(const std::string &presetName, const std:
         auto depthWorkModeManager = owner->getComponentT<IDepthWorkModeManager>(OB_DEV_COMPONENT_DEPTH_WORK_MODE_MANAGER);
 
         depthWorkModeManager->switchDepthWorkMode(presetName, version);
-        currentPresetName_ = presetName;
+        currentDepthWorkModeName_ = presetName;
+        currentPresetName_        = presetName;
     }
 }
 
 const std::string &EGODepthPresetManager::getCurrentPresetName() const {
-    return currentPresetName_;
+    // The displayed preset for EgoDepth must always reflect the active depth
+    // work mode.  Property writes (for example laser control/level) are
+    // tracked in currentPresetName_ for custom-preset bookkeeping, but they
+    // must not change the work-mode name shown to callers.
+    return currentDepthWorkModeName_;
 }
 
 const std::string &EGODepthPresetManager::getCurrentDepthWorkModeVersion() const {
@@ -267,6 +273,7 @@ void EGODepthPresetManager::fetchPreset() {
         currentPresetName_ = availablePresets_[0].name;
         // switch to the exact first item, a name-only switch would select the latest version among same-name modes
         depthWorkModeManager->switchDepthWorkMode(currentPresetName_, availablePresets_[0].version);
+        currentDepthWorkModeName_ = currentPresetName_;
     }
     TRY_EXECUTE({ storeCurrentParamsAsCustomPreset(kCustomPresetName); });
 }
