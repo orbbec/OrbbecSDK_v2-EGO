@@ -157,7 +157,7 @@ void EGODevice::init() {
         propertyServer->registerProperty(OB_PROP_RECORDING_TASK_MARKER_BOOL, "w", "w", vendorAccessor.get());
     }
 
-    if(getFirmwareVersionInt() >= 10205) {
+    if(getFirmwareVersionInt() >= 10206) {
         auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR, false);
         if(vendorAccessor) {
             auto vendorAccessorPtr = vendorAccessor.get();
