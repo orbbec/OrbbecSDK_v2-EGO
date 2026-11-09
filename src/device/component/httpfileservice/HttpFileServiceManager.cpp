@@ -854,8 +854,10 @@ HttpFileServiceManager::pollUploadStatus(const std::string &taskId,
         s.errorCode = err.get("code", 0).asInt();
         s.errorMsg  = err.get("msg",  "").asString();
     }
-    LOG_DEBUG("HttpFileServiceManager: upload status, taskId={}, status={}, percent={}, errorCode={}, errorMsg={}",
-              taskId, s.statusStr, s.percent, s.errorCode, truncateForLog(s.errorMsg));
+    LOG_DEBUG("HttpFileServiceManager: upload status, taskId={}, file={}, status={}, progress={}/{} bytes ({}%), files={}/{}, failedFiles={}, errorCode={}, errorMsg={}",
+              taskId, truncateForLog(s.fileName, 256), s.statusStr, s.sentBytes, s.totalBytes,
+              s.percent, s.doneFiles, s.totalFiles, s.failFiles, s.errorCode,
+              truncateForLog(s.errorMsg));
     return s;
 }
 
@@ -882,12 +884,14 @@ void HttpFileServiceManager::cancelUploadTask(const std::string &taskId) const n
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
         logUploadHttpResult("POST", postUrl, curlResult, httpCode, responseBody);
         curl_easy_cleanup(curl);
-        if(curlResult == CURLE_OK) {
-            LOG_DEBUG("HttpFileServiceManager: cancellation request sent for upload task {}", taskId);
+        if(curlResult == CURLE_OK && httpCode >= 200 && httpCode < 300) {
+            LOG_INFO("HttpFileServiceManager: upload cancellation request completed, taskId={}, httpStatus={}, response={}",
+                     taskId, httpCode, summarizeUploadResponseForLog(responseBody));
         }
         else {
-            LOG_DEBUG("HttpFileServiceManager: cancellation request failed for upload task {}: {}",
-                      taskId, curl_easy_strerror(curlResult));
+            LOG_WARN("HttpFileServiceManager: upload cancellation failed, taskId={}, curlCode={} ({}), httpStatus={}, response={}",
+                     taskId, static_cast<int>(curlResult), curl_easy_strerror(curlResult), httpCode,
+                     summarizeUploadResponseForLog(responseBody));
         }
     }
     catch(const std::exception &e) {
@@ -961,11 +965,16 @@ void HttpFileServiceManager::downloadToUrl(const std::string &devicePath,
                       devicePath, static_cast<int>(st));
             throw;
         }
-        LOG_DEBUG("HttpFileServiceManager: upload started, file={}, taskId={}", devicePath, taskId);
+        LOG_INFO("HttpFileServiceManager: upload started, file={}, taskId={}, destination={}",
+                 devicePath, taskId, redactUrlForLog(remoteUrl));
 
         try {
             constexpr int kMaxPollRetries = 5;  // retry poll HTTP timeouts before giving up
             int pollFailures = 0;
+            uint64_t lastSentBytes = 0;
+            bool hasUploadProgress = false;
+            auto noProgressSince = std::chrono::steady_clock::now();
+            int64_t lastStallLogSeconds = 0;
             while(true) {
                 if(cancelFlag->load(std::memory_order_relaxed)) {
                     self->cancelUploadTask(taskId);
@@ -992,6 +1001,24 @@ void HttpFileServiceManager::downloadToUrl(const std::string &devicePath,
                     throw;
                 }
 
+                const auto now = std::chrono::steady_clock::now();
+                if(!hasUploadProgress || status.sentBytes != lastSentBytes) {
+                    lastSentBytes = status.sentBytes;
+                    hasUploadProgress = true;
+                    noProgressSince = now;
+                    lastStallLogSeconds = 0;
+                }
+                else {
+                    const int64_t stalledSeconds =
+                        std::chrono::duration_cast<std::chrono::seconds>(now - noProgressSince).count();
+                    if(stalledSeconds >= 10 && stalledSeconds >= lastStallLogSeconds + 10) {
+                        LOG_WARN("HttpFileServiceManager: upload has no byte progress, taskId={}, file={}, sentBytes={}, totalBytes={}, percent={}, stalledSeconds={}",
+                                 taskId, devicePath, status.sentBytes, status.totalBytes,
+                                 status.percent, stalledSeconds);
+                        lastStallLogSeconds = stalledSeconds;
+                    }
+                }
+
                 if(cb) {
                     cb(OB_SDCARD_DOWNLOAD_TRANSFERRING,
                        status.fileName.empty() ? name : status.fileName,
@@ -1002,8 +1029,8 @@ void HttpFileServiceManager::downloadToUrl(const std::string &devicePath,
                     releaseSlot();
                     if(cb) cb(OB_SDCARD_DOWNLOAD_DONE, name, 100, status.md5);
                     self->unregisterOp(cancelFlag);
-                    LOG_DEBUG("HttpFileServiceManager: upload completed, file={}, taskId={}",
-                             devicePath, taskId);
+                    LOG_INFO("HttpFileServiceManager: upload completed, file={}, taskId={}, totalBytes={}, md5={}",
+                             devicePath, taskId, status.totalBytes, truncateForLog(status.md5, 128));
                     return;
                 }
                 if(status.statusStr == "cancelled")
