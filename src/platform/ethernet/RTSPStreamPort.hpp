@@ -24,6 +24,7 @@ public:
     virtual void                                  stopStream(std::shared_ptr<const StreamProfile> profile) override;
     virtual void                                  stopAllStream() override;
     virtual std::shared_ptr<const SourcePortInfo> getSourcePortInfo() const override;
+    void                                          setH26xAccessUnitAssemblyEnabled(bool enabled);
 
 private:
     void stopStream();
@@ -32,6 +33,7 @@ private:
 
 private:
     std::shared_ptr<const RTSPStreamPortInfo> portInfo_;
+    RTPReceiveBufferConfig                    rtpReceiveBufferConfig_;
     TaskScheduler                            *taskScheduler_;
     UsageEnvironment                         *live555Env_;
     std::thread                               eventLoopThread_;

@@ -96,7 +96,7 @@ public:
         return reinterpret_cast<T *>(buffer_ + staticHeaderSize_);
     }
 
-    uint8_t *getRecvdDataBuffer(uint16_t offset = 0) const {
+    uint8_t *getRecvdDataBuffer(uint32_t offset = 0) const {
         return buffer_ + staticHeaderSize_ + offset;
     }
 
@@ -163,6 +163,11 @@ private:
     void            mjpgUpdateMetadata(std::shared_ptr<Frame> frame);
     bool            isCompressedVideo() const;
     bool            isKeyFrame(const ObRTPBuffer &buffer) const;
+    bool            shouldAssembleH26xAccessUnit() const;
+    bool            isParameterSet(const uint8_t *data, size_t dataSize) const;
+    bool            appendCurrentNalToAccessUnit(unsigned frameSize, struct timeval presentationTime);
+    void            recycleCurrentBuffer();
+    void            recycleAccessUnitBuffer();
 
 private:
     MediaSubsession                     &subsession_;
@@ -179,6 +184,8 @@ private:
     std::mutex                               outputRTPBufferQueueMutex_;
     utils::SteadyCondVar                     frameAvailableCv_;
     std::shared_ptr<ObRTPBuffer>             currentBuffer_;
+    std::shared_ptr<ObRTPBuffer>             accessUnitBuffer_;
+    bool                                      accessUnitKeyFrame_ = false;
 
     // PCM arrives per RTP packet, often in TCP bursts. Use a modest bounded
     // packet queue instead of four buffers sized for 4K video (~95 MiB).

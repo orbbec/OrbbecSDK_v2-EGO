@@ -334,7 +334,7 @@ void EGODevice::initSensorList() {
             OB_DEV_COMPONENT_LEFT_COLOR_SENSOR,
             [this, leftColorPortInfo]() {
                 auto port   = getSourcePort(leftColorPortInfo);
-                auto sensor = std::make_shared<EGOVideoSensor>(this, OB_SENSOR_COLOR_LEFT, port, OB_PROP_STOP_COLOR_STREAM_BOOL);
+                auto sensor = std::make_shared<EGOVideoSensor>(this, OB_SENSOR_COLOR_LEFT, port, OB_PROP_STOP_COLOR_STREAM_BOOL, true);
 
                 sensor->enableTimestampAnomalyDetection(false);
 
@@ -404,7 +404,7 @@ void EGODevice::initSensorList() {
             OB_DEV_COMPONENT_RIGHT_COLOR_SENSOR,
             [this, rightColorPortInfo]() {
                 auto port   = getSourcePort(rightColorPortInfo);
-                auto sensor = std::make_shared<EGOVideoSensor>(this, OB_SENSOR_COLOR_RIGHT, port, OB_PROP_STOP_COLOR_STREAM_BOOL);
+                auto sensor = std::make_shared<EGOVideoSensor>(this, OB_SENSOR_COLOR_RIGHT, port, OB_PROP_STOP_COLOR_STREAM_BOOL, true);
 
                 sensor->enableTimestampAnomalyDetection(false);
 

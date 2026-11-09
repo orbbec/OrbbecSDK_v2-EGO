@@ -3,6 +3,8 @@
 
 #include "EGOVideoSensor.hpp"
 
+#include "EGOSeiMetadataParser.hpp"
+
 #include "usb/uvc/UvcDevicePort.hpp"
 #include "property/VendorPropertyAccessor.hpp"
 #include "component/property/InternalProperty.hpp"
@@ -10,14 +12,29 @@
 
 namespace libobsensor {
 
-EGOVideoSensor::EGOVideoSensor(IDevice *owner, OBSensorType sensorType, const std::shared_ptr<ISourcePort> &backend, uint32_t stopStreamPropertyId)
-    : VideoSensor(owner, sensorType, backend), stopStreamPropertyId_(stopStreamPropertyId) {
+EGOVideoSensor::EGOVideoSensor(IDevice *owner, OBSensorType sensorType, const std::shared_ptr<ISourcePort> &backend, uint32_t stopStreamPropertyId,
+                               bool enableSeiMetadata)
+    : VideoSensor(owner, sensorType, backend), stopStreamPropertyId_(stopStreamPropertyId), enableSeiMetadata_(enableSeiMetadata) {
     // The base VideoSensor constructor already called trySendStopStreamVendorCmd() to clear any stream
     // left over from a previous crash, but a virtual call during base construction does NOT reach a
     // derived override (the vtable still points to the base), so only the base (no-op for EGO) version
     // ran. Repeat it now that the object is fully constructed, so the configured stop command goes
     // out on this sensor's own interface XU.
     TRY_EXECUTE({ trySendStopStreamVendorCmd(); });
+}
+
+void EGOVideoSensor::outputFrame(std::shared_ptr<Frame> frame) {
+    if(enableSeiMetadata_ && !seiMetadataSupportChecked_) {
+        seiMetadataSupported_ = getOwner()->getFirmwareVersionInt() >= 10206;
+        seiMetadataSupportChecked_ = true;
+    }
+    if(seiMetadataSupported_) {
+        EGOSeiMetadata metadata;
+        if(EGOSeiMetadataParser::parse(frame->getData(), frame->getDataSize(), frame->getFormat(), &metadata)) {
+            applyEGOSeiMetadata(*frame, metadata);
+        }
+    }
+    VideoSensor::outputFrame(std::move(frame));
 }
 
 EGOVideoSensor::~EGOVideoSensor() noexcept {

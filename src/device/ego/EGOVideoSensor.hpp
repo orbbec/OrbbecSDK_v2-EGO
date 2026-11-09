@@ -2,6 +2,9 @@
 // Licensed under the MIT License.
 
 #pragma once
+
+#include <cstdint>
+
 #include "sensor/video/VideoSensor.hpp"
 
 namespace libobsensor {
@@ -12,14 +15,19 @@ namespace libobsensor {
 // sensor's own backend port instead.
 class EGOVideoSensor : public VideoSensor {
 public:
-    EGOVideoSensor(IDevice *owner, OBSensorType sensorType, const std::shared_ptr<ISourcePort> &backend, uint32_t stopStreamPropertyId);
+    EGOVideoSensor(IDevice *owner, OBSensorType sensorType, const std::shared_ptr<ISourcePort> &backend, uint32_t stopStreamPropertyId,
+                   bool enableSeiMetadata = false);
     ~EGOVideoSensor() noexcept override;
 
 protected:
     void trySendStopStreamVendorCmd() override;
+    void outputFrame(std::shared_ptr<Frame> frame) override;
 
 private:
     uint32_t stopStreamPropertyId_;
+    bool     enableSeiMetadata_;
+    bool     seiMetadataSupportChecked_ = false;
+    bool     seiMetadataSupported_ = false;
 };
 
 }  // namespace libobsensor

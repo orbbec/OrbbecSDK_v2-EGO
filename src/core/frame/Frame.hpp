@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <vector>
 #include <typeinfo>
@@ -80,6 +81,10 @@ public:
     void    registerMetadataParsers(std::shared_ptr<IFrameMetadataParserContainer> parsers);
     bool    hasMetadata(OBFrameMetadataType type) const;
     int64_t getMetadataValue(OBFrameMetadataType type) const;
+    // For metadata derived from the frame payload during capture. Values must be
+    // populated before the frame is published to application callbacks.
+    void setDerivedMetadataValue(OBFrameMetadataType type, int64_t value);
+    bool hasDerivedMetadataValue(OBFrameMetadataType type) const;
     // Populate only during capture, before publishing the frame. Reads never populate the cache.
     void cacheTimestampMetadata(OBFrameMetadataType type);
 
@@ -142,6 +147,8 @@ private:
     int64_t      sensorTimestampMetadata_      = 0;
     mutable bool timestampMetadataValid_       = false;
     mutable bool sensorTimestampMetadataValid_ = false;
+
+    std::map<OBFrameMetadataType, int64_t> derivedMetadataValues_;
 
     uint8_t const         *frameData_;
     const size_t           dataBufSize_;

@@ -228,6 +228,9 @@ void Frame::registerMetadataParsers(std::shared_ptr<IFrameMetadataParserContaine
 }
 
 bool Frame::hasMetadata(OBFrameMetadataType type) const {
+    if(hasDerivedMetadataValue(type)) {
+        return true;
+    }
     if(!metadataPhasers_) {
         return false;
     }
@@ -239,6 +242,10 @@ bool Frame::hasMetadata(OBFrameMetadataType type) const {
 }
 
 int64_t Frame::getMetadataValue(OBFrameMetadataType type) const {
+    const auto derivedMetadataIter = derivedMetadataValues_.find(type);
+    if(derivedMetadataIter != derivedMetadataValues_.end()) {
+        return derivedMetadataIter->second;
+    }
     if(!metadataPhasers_) {
         THROW_UNSUPPORTED_OPERATION_EXCEPTION(utils::string::to_string()
                                               << "Metadata phasers are not registered! Unsupported to get metadata for type: " << type);
@@ -254,6 +261,14 @@ int64_t Frame::getMetadataValue(OBFrameMetadataType type) const {
         THROW_UNSUPPORTED_OPERATION_EXCEPTION(utils::string::to_string() << "Current metadata does not contain metadata for type: " << type);
     }
     return parser->getValue(*this);
+}
+
+void Frame::setDerivedMetadataValue(OBFrameMetadataType type, int64_t value) {
+    derivedMetadataValues_[type] = value;
+}
+
+bool Frame::hasDerivedMetadataValue(OBFrameMetadataType type) const {
+    return derivedMetadataValues_.find(type) != derivedMetadataValues_.end();
 }
 
 void Frame::cacheTimestampMetadata(OBFrameMetadataType type) {
@@ -318,6 +333,7 @@ void Frame::copyInfoFromOther(const std::shared_ptr<const Frame> otherFrame) {
     sensorTimestampMetadata_      = otherFrame->sensorTimestampMetadata_;
     timestampMetadataValid_       = otherFrame->timestampMetadataValid_;
     sensorTimestampMetadataValid_ = otherFrame->sensorTimestampMetadataValid_;
+    derivedMetadataValues_        = otherFrame->derivedMetadataValues_;
     frameToken_                   = otherFrame->frameToken_;
     deviceInfo_                   = otherFrame->deviceInfo_;
 }

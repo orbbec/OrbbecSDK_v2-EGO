@@ -20,6 +20,10 @@ struct RTPReceiveBufferConfig {
     uint64_t       perSinkMemoryBudgetBytes = 256ULL * 1024ULL * 1024ULL;
     uint32_t       maxReadyQueueDelayMs     = 80;
     bool           waitForKeyFrameAfterDrop = true;
+    // When enabled, H.264/H.265 NAL units are accumulated and delivered
+    // once per RTP access unit (RTP marker bit). Disabled by default to
+    // preserve the existing per-callback delivery behavior.
+    bool           assembleH26xAccessUnits  = false;
 };
 
 }  // namespace libobsensor

@@ -4,6 +4,7 @@
 #include "ObRTPSink.hpp"
 
 #include "H264VideoRTPSource.hh"
+#include "RTPSource.hh"
 
 #include "logger/Logger.hpp"
 #include "utils/Utils.hpp"
@@ -15,6 +16,7 @@
 #include <string>
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <limits>
 
 namespace libobsensor {
@@ -291,6 +293,56 @@ void ObRTPSink::afterGettingFrame(unsigned frameSize, unsigned numTruncatedBytes
         }
         utils::unusedVar(numTruncatedBytes);
         if(rtpReceiveBufferConfig_.mode == RTPReceiveMode::ProfileDropOldest && frameSize == 0) {
+            if(shouldAssembleH26xAccessUnit()) {
+                recycleCurrentBuffer();
+            }
+            break;
+        }
+        if(shouldAssembleH26xAccessUnit()) {
+            if(frameSize == 0) {
+                recycleCurrentBuffer();
+                break;
+            }
+            currentBuffer_->setRecvdDataSize(frameSize);
+            if(isParameterSet(currentBuffer_->getRecvdDataBuffer(), frameSize)) {
+                recycleCurrentBuffer();
+                break;
+            }
+            if(!appendCurrentNalToAccessUnit(frameSize, presentationTime)) {
+                recycleCurrentBuffer();
+                if(rtpReceiveBufferConfig_.waitForKeyFrameAfterDrop) {
+                    awaitingKeyFrame_.store(true, std::memory_order_relaxed);
+                }
+                break;
+            }
+
+            const auto rtpSource = subsession_.rtpSource();
+            const bool accessUnitComplete = rtpSource != nullptr && rtpSource->curPacketMarkerBit();
+            recycleCurrentBuffer();
+            if(!accessUnitComplete) {
+                break;
+            }
+
+            if(rtpReceiveBufferConfig_.mode == RTPReceiveMode::ProfileDropOldest && awaitingKeyFrame_.load(std::memory_order_relaxed)) {
+                if(!accessUnitKeyFrame_) {
+                    recycleAccessUnitBuffer();
+                    break;
+                }
+                awaitingKeyFrame_.store(false, std::memory_order_relaxed);
+            }
+
+            accessUnitBuffer_->setKeyFrame(accessUnitKeyFrame_);
+            accessUnitBuffer_->setEnqueueSteadyTimeUs(utils::getSteadyTimeUs());
+            {
+                std::unique_lock<std::mutex> lk(outputRTPBufferQueueMutex_);
+                outputRTPBufferQueue_.push(accessUnitBuffer_);
+                receivedFrames_.fetch_add(1, std::memory_order_relaxed);
+                updateMaximum(outputQueuePeak_, static_cast<uint64_t>(outputRTPBufferQueue_.size()));
+                accessUnitBuffer_.reset();
+                accessUnitKeyFrame_ = false;
+            }
+            frameAvailableCv_.notify_all();
+            frameCount_++;
             break;
         }
         if(strcmp(subsession_.codecName(), "H264") == 0) {
@@ -396,6 +448,91 @@ bool ObRTPSink::isKeyFrame(const ObRTPBuffer &buffer) const {
     }
     const uint8_t nalType = static_cast<uint8_t>((data[0] >> 1) & 0x3f);
     return nalType >= 16 && nalType <= 23;
+}
+
+bool ObRTPSink::shouldAssembleH26xAccessUnit() const {
+    if(!rtpReceiveBufferConfig_.assembleH26xAccessUnits) {
+        return false;
+    }
+    return std::strcmp(subsession_.codecName(), "H264") == 0 || std::strcmp(subsession_.codecName(), "H265") == 0;
+}
+
+bool ObRTPSink::isParameterSet(const uint8_t *data, size_t dataSize) const {
+    if(dataSize == 0) {
+        return false;
+    }
+    if(std::strcmp(subsession_.codecName(), "H264") == 0) {
+        const auto nalType = static_cast<uint8_t>(data[0] & 0x1f);
+        return nalType == H264_NAL_SPS || nalType == H264_NAL_PPS;
+    }
+    if(dataSize < 2) {
+        return false;
+    }
+    const auto nalType = static_cast<uint8_t>((data[0] >> 1) & 0x3f);
+    return nalType == H265_NAL_VPS || nalType == H265_NAL_SPS || nalType == H265_NAL_PPS;
+}
+
+bool ObRTPSink::appendCurrentNalToAccessUnit(unsigned frameSize, struct timeval presentationTime) {
+    const auto timestamp = static_cast<uint64_t>(subsession_.getNormalPlayTime(presentationTime));
+    if(accessUnitBuffer_ && accessUnitBuffer_->getTimestamp() != timestamp) {
+        LOG_WARN("RTSP H26x access unit ended without marker bit: stream={}", streamId_ ? streamId_ : "");
+        recycleAccessUnitBuffer();
+    }
+    if(!accessUnitBuffer_) {
+        std::unique_lock<std::mutex> lk(reclaimedRTPBufferMutex_);
+        if(reclaimedRTPBufferQueue_.empty()) {
+            droppedPoolExhaustionFrames_.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+        accessUnitBuffer_ = reclaimedRTPBufferQueue_.front();
+        reclaimedRTPBufferQueue_.pop();
+        accessUnitBuffer_->setRecvdDataSize(0);
+        accessUnitBuffer_->setCodecName(subsession_.codecName());
+        accessUnitBuffer_->setSequenceNumber(frameCount_);
+        accessUnitBuffer_->setTimestamp(timestamp);
+        accessUnitKeyFrame_ = false;
+    }
+
+    const bool needsStartCode = accessUnitBuffer_->getRecvdDataSize() != 0 || accessUnitBuffer_->getStaticHeaderSize() == 0;
+    const uint32_t startCodeSize = needsStartCode ? 4U : 0U;
+    const uint64_t requiredSize = static_cast<uint64_t>(accessUnitBuffer_->getStaticHeaderSize())
+                                + accessUnitBuffer_->getRecvdDataSize() + startCodeSize + frameSize;
+    if(requiredSize > accessUnitBuffer_->getBufferSize()) {
+        LOG_WARN("RTSP H26x access unit exceeds receive buffer: stream={}, size={}, capacity={}", streamId_ ? streamId_ : "", requiredSize,
+                 accessUnitBuffer_->getBufferSize());
+        recycleAccessUnitBuffer();
+        return false;
+    }
+
+    auto *target = accessUnitBuffer_->getRecvdDataBuffer(accessUnitBuffer_->getRecvdDataSize());
+    if(needsStartCode) {
+        static const uint8_t startCode[] = { 0, 0, 0, 1 };
+        std::memcpy(target, startCode, sizeof(startCode));
+        target += sizeof(startCode);
+    }
+    std::memcpy(target, currentBuffer_->getRecvdDataBuffer(), frameSize);
+    accessUnitBuffer_->setRecvdDataSize(accessUnitBuffer_->getRecvdDataSize() + startCodeSize + frameSize);
+    accessUnitKeyFrame_ = accessUnitKeyFrame_ || isKeyFrame(*currentBuffer_);
+    return true;
+}
+
+void ObRTPSink::recycleCurrentBuffer() {
+    if(!currentBuffer_) {
+        return;
+    }
+    std::unique_lock<std::mutex> lk(reclaimedRTPBufferMutex_);
+    reclaimedRTPBufferQueue_.push(currentBuffer_);
+    currentBuffer_.reset();
+}
+
+void ObRTPSink::recycleAccessUnitBuffer() {
+    if(!accessUnitBuffer_) {
+        return;
+    }
+    std::unique_lock<std::mutex> lk(reclaimedRTPBufferMutex_);
+    reclaimedRTPBufferQueue_.push(accessUnitBuffer_);
+    accessUnitBuffer_.reset();
+    accessUnitKeyFrame_ = false;
 }
 
 void ObRTPSink::outputFrameFunc() {

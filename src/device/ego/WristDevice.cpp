@@ -288,7 +288,7 @@ void WristDevice::initSensorList() {
             OB_DEV_COMPONENT_COLOR_SENSOR,
             [this, colorPortInfo]() {
                 auto port   = getSourcePort(colorPortInfo);
-                auto sensor = std::make_shared<EGOVideoSensor>(this, OB_SENSOR_COLOR, port, OB_PROP_STOP_COLOR_STREAM_BOOL);
+                auto sensor = std::make_shared<EGOVideoSensor>(this, OB_SENSOR_COLOR, port, OB_PROP_STOP_COLOR_STREAM_BOOL, true);
 
                 sensor->enableTimestampAnomalyDetection(false);
 

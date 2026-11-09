@@ -5,6 +5,7 @@
 #include "DataAcquisitionAlgParamManager.hpp"
 #include "EgoImuCalibYamlAccessor.hpp"
 #include "EGOStreamStrategy.hpp"
+#include "EGONetVideoSensor.hpp"
 #include "environment/EnvConfig.hpp"
 #include "stream/StreamProfileFactory.hpp"
 #include "sensor/video/VideoSensor.hpp"
@@ -274,7 +275,7 @@ void EGONetDevice::initSensorList() {
             OB_DEV_COMPONENT_LEFT_COLOR_SENSOR,
             [this, leftColorPortInfo]() {
                 auto port   = getSourcePort(leftColorPortInfo);
-                auto sensor = std::make_shared<VideoSensor>(this, OB_SENSOR_COLOR_LEFT, port);
+                auto sensor = std::make_shared<EGONetVideoSensor>(this, OB_SENSOR_COLOR_LEFT, port);
                 sensor->enableTimestampAnomalyDetection(false);
 
                 std::vector<FormatFilterConfig> formatFilterConfigs = {
@@ -316,7 +317,7 @@ void EGONetDevice::initSensorList() {
             OB_DEV_COMPONENT_RIGHT_COLOR_SENSOR,
             [this, rightColorPortInfo]() {
                 auto port   = getSourcePort(rightColorPortInfo);
-                auto sensor = std::make_shared<VideoSensor>(this, OB_SENSOR_COLOR_RIGHT, port);
+                auto sensor = std::make_shared<EGONetVideoSensor>(this, OB_SENSOR_COLOR_RIGHT, port);
                 sensor->enableTimestampAnomalyDetection(false);
 
                 std::vector<FormatFilterConfig> formatFilterConfigs = {

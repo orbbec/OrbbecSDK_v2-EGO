@@ -13,6 +13,10 @@ target_sources(
              ${CMAKE_CURRENT_LIST_DIR}/EgoProEC130Device.cpp
              ${CMAKE_CURRENT_LIST_DIR}/EGOVideoSensor.hpp
              ${CMAKE_CURRENT_LIST_DIR}/EGOVideoSensor.cpp
+             ${CMAKE_CURRENT_LIST_DIR}/EGONetVideoSensor.hpp
+             ${CMAKE_CURRENT_LIST_DIR}/EGONetVideoSensor.cpp
+             ${CMAKE_CURRENT_LIST_DIR}/EGOSeiMetadataParser.hpp
+             ${CMAKE_CURRENT_LIST_DIR}/EGOSeiMetadataParser.cpp
              ${CMAKE_CURRENT_LIST_DIR}/EGOStreamStrategy.hpp
              ${CMAKE_CURRENT_LIST_DIR}/EGOStreamStrategy.cpp
              ${CMAKE_CURRENT_LIST_DIR}/EGOProColorDemuxer.hpp

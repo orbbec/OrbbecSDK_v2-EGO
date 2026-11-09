@@ -4,6 +4,7 @@
 #include "WristNetDevice.hpp"
 #include "DataAcquisitionAlgParamManager.hpp"
 #include "EGOStreamStrategy.hpp"
+#include "EGONetVideoSensor.hpp"
 #include "environment/EnvConfig.hpp"
 #include "stream/StreamProfileFactory.hpp"
 #include "sensor/video/VideoSensor.hpp"
@@ -258,7 +259,7 @@ void WristNetDevice::initSensorList() {
             OB_DEV_COMPONENT_COLOR_SENSOR,
             [this, colorPortInfo]() {
                 auto port   = getSourcePort(colorPortInfo);
-                auto sensor = std::make_shared<VideoSensor>(this, OB_SENSOR_COLOR, port);
+                auto sensor = std::make_shared<EGONetVideoSensor>(this, OB_SENSOR_COLOR, port);
                 sensor->enableTimestampAnomalyDetection(false);
 
                 std::vector<FormatFilterConfig> formatFilterConfigs = {

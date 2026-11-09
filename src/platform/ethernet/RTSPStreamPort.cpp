@@ -40,9 +40,13 @@ std::string mapStreamTypeToString(OBStreamType streamType) {
 }
 
 RTSPStreamPort::RTSPStreamPort(std::shared_ptr<const RTSPStreamPortInfo> portInfo)
-    : portInfo_(portInfo), destroy_(0), streamStarted_(false), currentRtspClient_(nullptr) {
+    : portInfo_(portInfo), rtpReceiveBufferConfig_(portInfo->rtpReceiveBufferConfig), destroy_(0), streamStarted_(false), currentRtspClient_(nullptr) {
     taskScheduler_ = BasicTaskScheduler::createNew();
     live555Env_    = ObUsageEnvironment::createNew(*taskScheduler_);
+}
+
+void RTSPStreamPort::setH26xAccessUnitAssemblyEnabled(bool enabled) {
+    rtpReceiveBufferConfig_.assembleH26xAccessUnits = enabled;
 }
 
 RTSPStreamPort::~RTSPStreamPort() noexcept {
@@ -129,7 +133,7 @@ void RTSPStreamPort::createClient(std::shared_ptr<const StreamProfile> profile, 
     }
     std::string url =
         std::string("rtsp://") + portInfo_->address + ":" + std::to_string(portInfo_->port) + "/" + mapStreamTypeToString(streamType) + "/" + formatStr;
-    currentRtspClient_ = ObRTSPClient::createNew(profile, *live555Env_, url.c_str(), callback, portInfo_->rtpReceiveBufferConfig, 1);
+    currentRtspClient_ = ObRTSPClient::createNew(profile, *live555Env_, url.c_str(), callback, rtpReceiveBufferConfig_, 1);
     LOG_DEBUG("ObRTSPClient created! url={}", url);
 }
 
