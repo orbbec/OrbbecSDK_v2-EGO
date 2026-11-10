@@ -230,7 +230,13 @@ public:
     }
 
     /**
-     * @brief Enable or disable audio in firmware SD-card recordings.
+     * @brief Set the audio recording switch for device firmware and host-side recording.
+     *
+     * @details Controls audio in device-side recordings. For host-side recording,
+     * the host application must read this switch and omit audio from its local
+     * recording when the value is false. Configure before starting recording.
+     *
+     * @param[in] enabled True to enable audio recording; false to disable it.
      */
     void setFwRecordingAudioEnabled(bool enabled) const {
         ob_error *error = nullptr;
@@ -239,7 +245,10 @@ public:
     }
 
     /**
-     * @brief Get whether audio is enabled in firmware SD-card recordings.
+     * @brief Get the audio recording switch for device firmware and host-side recording.
+     *
+     * @return True if audio recording is enabled; false if disabled. Host applications
+     * must omit audio from their local recordings when the returned value is false.
      */
     bool isFwRecordingAudioEnabled() const {
         ob_error *error = nullptr;

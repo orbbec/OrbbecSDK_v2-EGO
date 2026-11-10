@@ -896,9 +896,13 @@ typedef enum {
     OB_PROP_RECORDING_BUTTON_USE_CONFIGURED_DIRECTORY_BOOL = 314,
 
     /**
-     * @brief Enable audio in firmware recordings.
+     * @brief Audio recording switch for device firmware and host-side recording.
      *
-     * @attention Read and write. Configure before starting firmware recording.
+     * @details Controls audio in device-side recordings. For host-side recording,
+     * the host application must read this property and omit audio from its local
+     * recording when the value is false.
+     *
+     * @attention Read and write. Configure before starting recording.
      */
     OB_PROP_FW_RECORDING_AUDIO_ENABLE_BOOL = 317,
 

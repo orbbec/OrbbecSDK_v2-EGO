@@ -93,10 +93,29 @@ OB_EXPORT void ob_device_set_sd_card_recording_encryption_enabled(ob_device *dev
 
 OB_EXPORT bool ob_device_get_sd_card_recording_encryption_enabled(ob_device *device, ob_error **error);
 
-/** @brief Enable or disable audio in firmware SD-card recordings. */
+/**
+ * @brief Set the audio recording switch for device firmware and host-side recording.
+ *
+ * @details Controls audio in device-side recordings. For host-side recording,
+ * the host application must read this switch and omit audio from its local
+ * recording when the value is false. Configure before starting recording.
+ *
+ * @param[in] device The device object.
+ * @param[in] enabled True to enable audio recording; false to disable it.
+ * @param[out] error Set if the property is unsupported or the write fails.
+ */
 OB_EXPORT void ob_device_set_fw_recording_audio_enabled(ob_device *device, bool enabled, ob_error **error);
 
-/** @brief Get whether audio is enabled in firmware SD-card recordings. */
+/**
+ * @brief Get the audio recording switch for device firmware and host-side recording.
+ *
+ * @details For host-side recording, the host application must omit audio from
+ * its local recording when this function returns false without an error.
+ *
+ * @param[in] device The device object.
+ * @param[out] error Set if the property is unsupported or the read fails.
+ * @return True if audio recording is enabled; false if disabled or an error occurs.
+ */
 OB_EXPORT bool ob_device_get_fw_recording_audio_enabled(ob_device *device, ob_error **error);
 
 /**
