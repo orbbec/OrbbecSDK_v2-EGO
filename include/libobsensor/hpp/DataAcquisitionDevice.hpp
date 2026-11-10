@@ -230,6 +230,25 @@ public:
     }
 
     /**
+     * @brief Enable or disable audio in firmware SD-card recordings.
+     */
+    void setFwRecordingAudioEnabled(bool enabled) const {
+        ob_error *error = nullptr;
+        ob_device_set_fw_recording_audio_enabled(impl_, enabled, &error);
+        Error::handle(&error);
+    }
+
+    /**
+     * @brief Get whether audio is enabled in firmware SD-card recordings.
+     */
+    bool isFwRecordingAudioEnabled() const {
+        ob_error *error = nullptr;
+        const auto enabled = ob_device_get_fw_recording_audio_enabled(impl_, &error);
+        Error::handle(&error);
+        return enabled;
+    }
+
+    /**
      * @brief Set the directory used for firmware SD-card recordings.
      *
      * @param[in] directory UTF-8 Linux-style directory path.

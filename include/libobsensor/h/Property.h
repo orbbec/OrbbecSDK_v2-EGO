@@ -896,6 +896,13 @@ typedef enum {
     OB_PROP_RECORDING_BUTTON_USE_CONFIGURED_DIRECTORY_BOOL = 314,
 
     /**
+     * @brief Enable audio in firmware recordings.
+     *
+     * @attention Read and write. Configure before starting firmware recording.
+     */
+    OB_PROP_FW_RECORDING_AUDIO_ENABLE_BOOL = 317,
+
+    /**
      * @brief Baseline calibration parameters
      */
     OB_STRUCT_BASELINE_CALIBRATION_PARAM = 1002,

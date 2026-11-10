@@ -24,6 +24,7 @@ const OBPropertyID kFileNamePropertyId    = OB_STRUCT_FW_RECORDING_FILE_NAME;
 const OBPropertyID kDestinationPropertyId = OB_PROP_RECORDING_DESTINATION_INT;
 const OBPropertyID kActionPropertyId      = OB_PROP_RECORDING_ACTION_INT;
 const OBPropertyID kRecordingTaskMarkerPropertyId = OB_PROP_RECORDING_TASK_MARKER_BOOL;
+const OBPropertyID kRecordingAudioPropertyId = OB_PROP_FW_RECORDING_AUDIO_ENABLE_BOOL;
 constexpr bool     kVerifyDirectoryReadback = true;
 
 const char *recordingDestinationToString(int32_t destination) {
@@ -184,6 +185,46 @@ void readButtonRecordingUseConfigDir(const std::shared_ptr<ob::DataAcquisitionDe
     }
     catch(const ob::Error &error) {
         std::cerr << "Failed to read the button recording configured-directory setting. ";
+        printError(error);
+    }
+}
+
+void setAndVerifyRecordingAudioEnabled(const std::shared_ptr<ob::DataAcquisitionDevice> &device, bool enabled) {
+    try {
+        if(!device->isPropertySupported(kRecordingAudioPropertyId, OB_PERMISSION_WRITE)
+           || !device->isPropertySupported(kRecordingAudioPropertyId, OB_PERMISSION_READ)) {
+            std::cout << "SKIP: firmware recording audio enable property requires read and write support." << std::endl;
+            return;
+        }
+
+        device->setFwRecordingAudioEnabled(enabled);
+        const auto actual = device->isFwRecordingAudioEnabled();
+        if(actual != enabled) {
+            std::cerr << "FAIL: firmware recording audio enable readback mismatch\n  expected: " << std::boolalpha << enabled
+                      << "\n  actual:   " << actual << std::noboolalpha << std::endl;
+            return;
+        }
+
+        std::cout << "PASS: firmware recording audio " << (actual ? "enabled" : "disabled") << "; set and readback match." << std::endl;
+    }
+    catch(const ob::Error &error) {
+        std::cerr << "FAIL: failed to set or read firmware recording audio enable. ";
+        printError(error);
+    }
+}
+
+void readRecordingAudioEnabled(const std::shared_ptr<ob::DataAcquisitionDevice> &device) {
+    try {
+        if(!device->isPropertySupported(kRecordingAudioPropertyId, OB_PERMISSION_READ)) {
+            std::cout << "SKIP: firmware recording audio enable property is not supported for reading." << std::endl;
+            return;
+        }
+
+        const auto enabled = device->isFwRecordingAudioEnabled();
+        std::cout << "Firmware recording audio enabled: " << std::boolalpha << enabled << std::noboolalpha << std::endl;
+    }
+    catch(const ob::Error &error) {
+        std::cerr << "FAIL: failed to read firmware recording audio enable. ";
         printError(error);
     }
 }
@@ -394,6 +435,9 @@ Firmware SD-card recording directory test
   U  Set button recording to use the configured directory and verify readback
   V  Set button recording to use the firmware default directory and verify readback
   X  Read button recording directory behavior
+  W  Enable audio in firmware SD-card recordings and verify readback (configure before recording)
+  Y  Disable audio in firmware SD-card recordings and verify readback (configure before recording)
+  Z  Read firmware recording audio enable state
   +  Send start action (SD card: start recording; host: play start-recording voice prompt)
   -  Send stop action (SD card: stop recording; host: play stop-recording voice prompt)
   J  Trigger recording task marker (the firmware records task_start or task_end)
@@ -589,6 +633,18 @@ int main() try {
             break;
         case '+':
             sendRecordingAction(device, OB_RECORDING_ACTION_START);
+            break;
+        case 'w':
+        case 'W':
+            setAndVerifyRecordingAudioEnabled(device, true);
+            break;
+        case 'y':
+        case 'Y':
+            setAndVerifyRecordingAudioEnabled(device, false);
+            break;
+        case 'z':
+        case 'Z':
+            readRecordingAudioEnabled(device);
             break;
         case '-':
             sendRecordingAction(device, OB_RECORDING_ACTION_STOP);

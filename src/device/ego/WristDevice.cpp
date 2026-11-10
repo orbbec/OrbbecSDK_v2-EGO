@@ -151,6 +151,12 @@ void WristDevice::init() {
             });
         }
     }
+
+    if(getFirmwareVersionInt() >= 10207) {
+        auto propertyServer = getPropertyServer();
+        auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
+        propertyServer->registerProperty(OB_PROP_FW_RECORDING_AUDIO_ENABLE_BOOL, "rw", "rw", vendorAccessor.get());
+    }
 }
 
 void WristDevice::fetchDeviceInfo() {

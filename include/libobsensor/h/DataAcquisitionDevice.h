@@ -93,6 +93,12 @@ OB_EXPORT void ob_device_set_sd_card_recording_encryption_enabled(ob_device *dev
 
 OB_EXPORT bool ob_device_get_sd_card_recording_encryption_enabled(ob_device *device, ob_error **error);
 
+/** @brief Enable or disable audio in firmware SD-card recordings. */
+OB_EXPORT void ob_device_set_fw_recording_audio_enabled(ob_device *device, bool enabled, ob_error **error);
+
+/** @brief Get whether audio is enabled in firmware SD-card recordings. */
+OB_EXPORT bool ob_device_get_fw_recording_audio_enabled(ob_device *device, ob_error **error);
+
 /**
  * @brief Set whether button-triggered recordings use the configured recording directory.
  *
