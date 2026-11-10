@@ -83,6 +83,8 @@ void ObLibUacDevicePort::parseUacTopology() {
         THROW_IO_EXCEPTION("UAC: failed to read active config descriptor: " + std::string(libusb_strerror(ret)));
     }
 
+    std::unique_ptr<libusb_config_descriptor, decltype(&libusb_free_config_descriptor)> configGuard(config, &libusb_free_config_descriptor);
+
     bool foundStreaming = false;
     for(uint8_t i = 0; i < config->bNumInterfaces; ++i) {
         const auto &interface = config->interface[i];
@@ -125,19 +127,73 @@ void ObLibUacDevicePort::parseUacTopology() {
                     const libusb_endpoint_descriptor &ep    = alt.endpoint[e];
                     bool                              isIn  = (ep.bEndpointAddress & LIBUSB_ENDPOINT_DIR_MASK) == LIBUSB_ENDPOINT_IN;
                     bool                              isIso = (ep.bmAttributes & LIBUSB_TRANSFER_TYPE_MASK) == LIBUSB_TRANSFER_TYPE_ISOCHRONOUS;
-                    if(isIn && isIso) {
+                    // Explicit feedback endpoints are IN too, but do not carry capture PCM.
+                    bool isFeedback = (ep.bmAttributes & 0x30) == 0x10;
+                    if(isIn && isIso && !isFeedback) {
                         asInterfaceNumber_ = alt.bInterfaceNumber;
                         asAltSetting_      = alt.bAlternateSetting;
                         isoEndpointAddr_   = ep.bEndpointAddress;
                         isoMaxPacketSize_  = ep.wMaxPacketSize;
                         foundStreaming     = true;
 
+                        if(uacBcdVersion_ >= 0x0200) {
+                            // UAC2 stores channels in AS_GENERAL and sample storage/precision in FORMAT_TYPE_I.
+                            // Sampling frequency is configured separately through the Clock Source.
+                            bool haveGeneral = false;
+                            bool haveFormat  = false;
+                            uint8_t channels = 0;
+                            uint8_t bits     = 0;
+                            const uint8_t *extra = alt.extra;
+                            const int extraLen = alt.extra_length;
+                            for(int offset = 0; offset < extraLen;) {
+                                if(extraLen - offset < 3) {
+                                    THROW_IO_EXCEPTION("UAC2: truncated AudioStreaming descriptor");
+                                }
+                                const uint8_t length = extra[offset];
+                                if(length < 3 || length > extraLen - offset) {
+                                    THROW_IO_EXCEPTION("UAC2: invalid AudioStreaming descriptor length");
+                                }
+                                if(extra[offset + 1] == UAC_CS_INTERFACE) {
+                                    const uint8_t subtype = extra[offset + 2];
+                                    if(subtype == 0x01) {  // AS_GENERAL
+                                        if(length < 16 || extra[offset + 5] != 0x01 || !(extra[offset + 6] & 0x01)) {
+                                            THROW_IO_EXCEPTION("UAC2: capture requires Type I PCM AS_GENERAL");
+                                        }
+                                        channels = extra[offset + 10];
+                                        if(channels == 0) {
+                                            THROW_IO_EXCEPTION("UAC2: capture channel count is zero");
+                                        }
+                                        haveGeneral = true;
+                                    }
+                                    else if(subtype == UAC_AS_FORMAT_TYPE) {
+                                        if(length < 6 || extra[offset + 3] != 0x01) {
+                                            THROW_IO_EXCEPTION("UAC2: invalid Type I FORMAT_TYPE descriptor");
+                                        }
+                                        const uint8_t subslotSize = extra[offset + 4];
+                                        bits = extra[offset + 5];
+                                        // The PCM profile derives storage bytes from the bit resolution.
+                                        // Reject padded samples (e.g. 24 valid bits in a 32-bit slot).
+                                        if(subslotSize == 0 || subslotSize > 4 || bits == 0
+                                           || (static_cast<unsigned int>(bits) + 7) / 8 != subslotSize) {
+                                            THROW_IO_EXCEPTION("UAC2: unsupported PCM subslot size or bit resolution");
+                                        }
+                                        haveFormat = true;
+                                    }
+                                }
+                                offset += length;
+                            }
+                            if(!haveGeneral || !haveFormat) {
+                                THROW_IO_EXCEPTION("UAC2: missing capture format descriptors");
+                            }
+                            channelCount_  = channels;
+                            bitsPerSample_ = bits;
+                            break;
+                        }
+
                         // Parse the class-specific AS Type I FORMAT_TYPE descriptor for the real audio format.
                         // Prefer Ego's 48 kHz rate when the device advertises it. Each sample frequency is 3-byte little-endian.
-                        // UAC1 only: the UAC2 FORMAT_TYPE has a different layout (rates live in the Clock Source),
-                        // so leave the defaults there. bcdADC was parsed from the AC interface enumerated earlier.
                         const uint8_t *fx    = alt.extra;
-                        int            fxLen = (uacBcdVersion_ < 0x0200) ? alt.extra_length : 0;
+                        int            fxLen = alt.extra_length;
                         int            fxOff = 0;
                         while(fxOff + 3 <= fxLen) {
                             uint8_t bLength  = fx[fxOff];
@@ -197,8 +253,6 @@ void ObLibUacDevicePort::parseUacTopology() {
         }
     }
 
-    libusb_free_config_descriptor(config);
-
     if(!foundStreaming) {
         THROW_IO_EXCEPTION("UAC: no AudioStreaming iso IN endpoint found in config descriptor");
     }
@@ -208,7 +262,7 @@ void ObLibUacDevicePort::parseUacTopology() {
 }
 
 StreamProfileList ObLibUacDevicePort::getStreamProfileList() {
-    // Format parsed from the AS Type I FORMAT_TYPE descriptor (see parseUacTopology); falls back to 48 kHz mono.
+    // Format parsed from the selected capture interface by parseUacTopology.
     StreamProfileList list;
     uint32_t          samplesPerFrame = 2048;
     list.push_back(StreamProfileFactory::createAudioStreamProfile(OB_FORMAT_PCM, sampleRate_, channelCount_, bitsPerSample_, 0, samplesPerFrame));
