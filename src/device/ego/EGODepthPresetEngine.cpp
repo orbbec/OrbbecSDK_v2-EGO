@@ -66,6 +66,11 @@ void EGODepthPresetEngine::init() {
     const bool hardwareNoiseRemovalSupported = supportsReadWrite(OB_PROP_HW_NOISE_REMOVE_FILTER_ENABLE_BOOL)
                                                && supportsReadWrite(OB_PROP_HW_NOISE_REMOVE_FILTER_THRESHOLD_FLOAT);
 
+    // Factory Calib exposes the IR sensors instead of depth. Preset snapshots are
+    // taken before switching modes, so exposure/ROI handlers must use a sensor
+    // from the current mode for stream-state queries and deferred writes.
+    const auto depthExposureSensor = owner_->isSensorExists(OB_SENSOR_DEPTH) ? OB_SENSOR_DEPTH : OB_SENSOR_IR_LEFT;
+
     // comment
     configEngine_.addLeaf("comment", std::make_shared<CommentHandler>("null means the device doesn't support this property and will ignore it"));
     // version
@@ -125,7 +130,7 @@ void EGODepthPresetEngine::init() {
                                    std::make_shared<PropertyConfigHandler<int>>(owner_, OB_PROP_DEPTH_AUTO_EXPOSURE_PRIORITY_INT));
                     engine.addLeaf("depth_auto_exposure", std::make_shared<PropertyConfigHandler<bool>>(owner_, OB_PROP_DEPTH_AUTO_EXPOSURE_BOOL));
                     engine.addLeaf("depth_ae_max_exposure",
-                                   std::make_shared<DeferredPropertyConfigHandler<int>>(owner_, OB_PROP_IR_AE_MAX_EXPOSURE_INT, OB_SENSOR_DEPTH));
+                                   std::make_shared<DeferredPropertyConfigHandler<int>>(owner_, OB_PROP_IR_AE_MAX_EXPOSURE_INT, depthExposureSensor));
                     engine.addLeaf("mean_intensity_set_point", std::make_shared<PropertyConfigHandler<int>>(owner_, OB_PROP_IR_BRIGHTNESS_INT));
                     engine.addLeaf("depth_exposure_time", std::make_shared<PropertyConfigHandler<int>>(owner_, OB_PROP_IR_EXPOSURE_INT));
                     engine.addLeaf("depth_gain", std::make_shared<PropertyConfigHandler<int>>(owner_, OB_PROP_IR_GAIN_INT));
@@ -143,7 +148,7 @@ void EGODepthPresetEngine::init() {
                             engine.declareLeaf(kTopKey, true);     // int
                             engine.declareLeaf(kBottomKey, true);  // int
                         },
-                        std::make_shared<RoiHandler>(owner_, OB_STRUCT_DEPTH_AE_ROI, OB_SENSOR_DEPTH));
+                        std::make_shared<RoiHandler>(owner_, OB_STRUCT_DEPTH_AE_ROI, depthExposureSensor));
                     // frame interleave (atomic group: optional as a whole, but inner fields required when present)
                     engine.addObject(
                         "frame_interleave",
