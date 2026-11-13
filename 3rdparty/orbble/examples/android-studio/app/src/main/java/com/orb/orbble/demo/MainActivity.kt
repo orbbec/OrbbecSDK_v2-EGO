@@ -27,6 +27,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnLayout
 import androidx.lifecycle.ViewModelProvider
 import com.orb.orbble.OrbBleBatchProvisionResult
+import com.orb.orbble.OrbBleNative
 import com.orb.orbble.OrbBlePermissions
 import com.orb.orbble.demo.databinding.ActivityMainBinding
 import com.orb.orbble.demo.databinding.DeviceSheetBinding
@@ -68,11 +69,25 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         configureInputLayout()
+        // Register the self-developed Android BLE bridge before any native
+        // client is created; the vendor backend ignores this registration.
+        OrbBleNative.initialize(applicationContext)
         model = ViewModelProvider(this)[DemoViewModel::class.java]
 
         // Enable native diagnostics: logcat (tag OrbBle) + file for offline analysis.
         val logFile = java.io.File(getExternalFilesDir(null), "orbble_trace.log")
         model.enableDiagnostics(logFile.absolutePath, true)
+        // Headless coverage run: exercises every ViewModel operation once and writes a
+        // report beside the native trace. Launch with --ez orbble_selftest true.
+        if (savedInstanceState == null && intent?.getBooleanExtra(EXTRA_SELF_TEST, false) == true) {
+            DemoSelfTest(
+                model,
+                applicationContext,
+                intent.getStringExtra(EXTRA_SELF_TEST_SSID),
+                intent.getStringExtra(EXTRA_SELF_TEST_PASSWORD),
+                intent.getStringExtra(EXTRA_SELF_TEST_TARGET)
+            ).start()
+        }
         savedInstanceState?.getBoolean("batchStopOnFailure", true)?.let { stopOnFailure ->
             binding.batchFailurePolicyTabs.check(if (stopOnFailure) R.id.batchFailureStopButton else R.id.batchFailureContinueButton)
         }
@@ -695,5 +710,11 @@ class MainActivity : AppCompatActivity() {
         else updateRuntimeIndicators()
     }
 
-    companion object { private const val REQUEST_PERMISSIONS_CODE = 1001 }
+    companion object {
+        private const val REQUEST_PERMISSIONS_CODE = 1001
+        private const val EXTRA_SELF_TEST = "orbble_selftest"
+        private const val EXTRA_SELF_TEST_SSID = "orbble_selftest_ssid"
+        private const val EXTRA_SELF_TEST_PASSWORD = "orbble_selftest_password"
+        private const val EXTRA_SELF_TEST_TARGET = "orbble_selftest_target"
+    }
 }

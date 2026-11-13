@@ -8,7 +8,6 @@ SYSROOT="${1:-${ORBBLE_LINUX_ARM64_SYSROOT:-}}"
 BUILD_DIR="${2:-build/linux-arm64-cross-gcc}"
 BUILD_TYPE="${3:-Release}"
 CROSS_PREFIX="${4:-${ORBBLE_LINUX_ARM64_CROSS_PREFIX:-aarch64-linux-gnu}}"
-VENDOR_ROOT="${ORBBLE_VENDOR_ROOT:-}"
 
 usage() {
   cat <<'EOF'
@@ -22,7 +21,6 @@ Examples:
 Environment variables:
   ORBBLE_LINUX_ARM64_SYSROOT
   ORBBLE_LINUX_ARM64_CROSS_PREFIX
-  ORBBLE_VENDOR_ROOT
 EOF
 }
 
@@ -197,10 +195,6 @@ EOF
 export PKG_CONFIG_SYSROOT_DIR="${SYSROOT}"
 export PKG_CONFIG_LIBDIR="${PKG_CONFIG_LIBDIR_VALUE}"
 export PKG_CONFIG_PATH=""
-
-if [[ -n "${VENDOR_ROOT}" ]]; then
-  export ORBBLE_VENDOR_ROOT="${VENDOR_ROOT}"
-fi
 
 "${SCRIPT_DIR}/build_linux_arm64.sh" "${BUILD_DIR}" "${BUILD_TYPE}" "${TOOLCHAIN_FILE}"
 

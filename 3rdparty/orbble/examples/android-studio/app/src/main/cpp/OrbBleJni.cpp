@@ -3,6 +3,10 @@
 #include <android/log.h>
 
 #include "OrbBle/orbble.h"
+#include "platform/android/AndroidBackend.h"
+#if defined(ORBBLE_HAS_ANDROID_BRIDGE)
+#include "OrbBleAndroidBridge.h"
+#endif
 
 #include <algorithm>
 #include <mutex>
@@ -251,16 +255,19 @@ jobject CreateWifiConfigResponse(JNIEnv* env, const OrbBleWifiConfigResponse& re
 
     jmethodID ctor = env->GetMethodID(response_class, "<init>", "(ILjava/lang/String;)V");
     if (ctor == nullptr) {
+        env->DeleteLocalRef(response_class);
         return nullptr;
     }
 
     jstring reason = env->NewStringUTF(response.reason);
     if (reason == nullptr) {
+        env->DeleteLocalRef(response_class);
         return nullptr;
     }
 
     jobject result = env->NewObject(response_class, ctor, static_cast<jint>(response.result), reason);
     env->DeleteLocalRef(reason);
+    env->DeleteLocalRef(response_class);
     return result;
 }
 
@@ -272,23 +279,27 @@ jobject CreateIpResponse(JNIEnv* env, const OrbBleIpResponse& response) {
 
     jmethodID ctor = env->GetMethodID(response_class, "<init>", "(ILjava/lang/String;Ljava/lang/String;)V");
     if (ctor == nullptr) {
+        env->DeleteLocalRef(response_class);
         return nullptr;
     }
 
     jstring ip = env->NewStringUTF(response.ip);
     if (ip == nullptr) {
+        env->DeleteLocalRef(response_class);
         return nullptr;
     }
 
     jstring reason = env->NewStringUTF(response.reason);
     if (reason == nullptr) {
         env->DeleteLocalRef(ip);
+        env->DeleteLocalRef(response_class);
         return nullptr;
     }
 
     jobject result = env->NewObject(response_class, ctor, static_cast<jint>(response.result), ip, reason);
     env->DeleteLocalRef(ip);
     env->DeleteLocalRef(reason);
+    env->DeleteLocalRef(response_class);
     return result;
 }
 
@@ -710,8 +721,35 @@ jobject CreateBatchProvisionResponse(JNIEnv* env, OrbBleStatus status,
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     (void)reserved;
+    // JNI_OnLoad has no Context yet. The native Android backend's Java bridge is
+    // registered later by Java_com_orb_orbble_OrbBleNative_nativeInitializeBridge,
+    // which the Java/Kotlin wrapper calls once it has an Application Context.
+    // The call only attaches the JVM; its status is an OrbBle code, not the JNI
+    // version this function must return — returning it would fail the load.
     OrbBle_Android_InitializeJavaVM(vm);
     return JNI_VERSION_1_6;
+}
+
+// Called by OrbBleNative's static initializer with the Application Context.
+// The vendor backend keeps its own JVM registry; this entry point only wires
+// the self-developed native Android bridge.
+extern "C" JNIEXPORT jint JNICALL
+Java_com_orb_orbble_OrbBleNative_nativeInitializeBridge(JNIEnv* env, jclass clazz, jobject context) {
+    (void)clazz;
+    if (env == nullptr || context == nullptr) {
+        return static_cast<jint>(ORBBLE_STATUS_INVALID_ARGUMENT);
+    }
+    JavaVM* vm = nullptr;
+    if (env->GetJavaVM(&vm) != JNI_OK || vm == nullptr) {
+        return static_cast<jint>(ORBBLE_STATUS_OPERATION_FAILED);
+    }
+    const OrbBleStatus status = OrbBle_Android_InitializeJavaVM(vm);
+    if (status != ORBBLE_STATUS_OK && status != ORBBLE_STATUS_NOT_CONFIGURED) {
+        return static_cast<jint>(status);
+    }
+    return orb::ble::RegisterAndroidBridge(env, context) != 0
+               ? static_cast<jint>(ORBBLE_STATUS_OK)
+               : static_cast<jint>(ORBBLE_STATUS_OPERATION_FAILED);
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -815,7 +853,14 @@ Java_com_orb_orbble_OrbBleNative_nativeScanDevices(
         return nullptr;
     }
 
-    return ScanDevicesToJava(env, devices);
+    jobjectArray result = ScanDevicesToJava(env, devices);
+    if (result == nullptr) {
+        // The native call succeeded but the Java objects could not be created
+        // (allocation or class lookup failure). Reporting the stale OK status
+        // would make the Kotlin wrapper return an empty successful scan.
+        RecordStatus(ORBBLE_STATUS_OPERATION_FAILED);
+    }
+    return result;
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
@@ -824,16 +869,19 @@ Java_com_orb_orbble_OrbBleNative_nativeScanDevicesRealtime(
     (void)clazz;
 
     if (callback == nullptr) {
+        RecordStatus(ORBBLE_STATUS_INVALID_ARGUMENT);
         return nullptr;
     }
 
     JavaVM* vm = nullptr;
     if (env->GetJavaVM(&vm) != JNI_OK || vm == nullptr) {
+        RecordStatus(ORBBLE_STATUS_OPERATION_FAILED);
         return nullptr;
     }
 
     jclass callback_class = env->GetObjectClass(callback);
     if (callback_class == nullptr) {
+        RecordStatus(ORBBLE_STATUS_OPERATION_FAILED);
         return nullptr;
     }
 
@@ -841,12 +889,14 @@ Java_com_orb_orbble_OrbBleNative_nativeScanDevicesRealtime(
         callback_class, "onScanResult", "(Lcom/orb/orbble/OrbBleScanDevice;I)V");
     if (callback_method == nullptr) {
         env->DeleteLocalRef(callback_class);
+        RecordStatus(ORBBLE_STATUS_OPERATION_FAILED);
         return nullptr;
     }
 
     jclass device_class_local = env->FindClass("com/orb/orbble/OrbBleScanDevice");
     if (device_class_local == nullptr) {
         env->DeleteLocalRef(callback_class);
+        RecordStatus(ORBBLE_STATUS_OPERATION_FAILED);
         return nullptr;
     }
 
@@ -854,6 +904,7 @@ Java_com_orb_orbble_OrbBleNative_nativeScanDevicesRealtime(
     if (device_ctor == nullptr) {
         env->DeleteLocalRef(device_class_local);
         env->DeleteLocalRef(callback_class);
+        RecordStatus(ORBBLE_STATUS_OPERATION_FAILED);
         return nullptr;
     }
 
@@ -868,6 +919,7 @@ Java_com_orb_orbble_OrbBleNative_nativeScanDevicesRealtime(
 
     if (context.callback == nullptr || context.device_class == nullptr) {
         ReleaseRealtimeScanContext(env, &context);
+        RecordStatus(ORBBLE_STATUS_OPERATION_FAILED);
         return nullptr;
     }
 
@@ -889,6 +941,9 @@ Java_com_orb_orbble_OrbBleNative_nativeScanDevicesRealtime(
 
     jobjectArray result = ScanDevicesToJava(env, devices, device_count);
     OrbBle_FreeMemory(devices);
+    if (result == nullptr) {
+        RecordStatus(ORBBLE_STATUS_OPERATION_FAILED);
+    }
     return result;
 }
 
@@ -910,7 +965,12 @@ Java_com_orb_orbble_OrbBleNative_nativeRead(
     }
 
     jbyteArray result = env->NewByteArray(static_cast<jsize>(data_size));
-    if (result != nullptr && data_size > 0) {
+    if (result == nullptr) {
+        OrbBle_FreeMemory(data);
+        RecordStatus(ORBBLE_STATUS_OPERATION_FAILED);
+        return nullptr;
+    }
+    if (data_size > 0) {
         env->SetByteArrayRegion(result, 0, static_cast<jsize>(data_size), reinterpret_cast<const jbyte*>(data));
     }
 
@@ -964,7 +1024,11 @@ Java_com_orb_orbble_OrbBleNative_nativeConfigureWifi(
         return nullptr;
     }
 
-    return CreateWifiConfigResponse(env, response);
+    jobject result = CreateWifiConfigResponse(env, response);
+    if (result == nullptr) {
+        RecordStatus(ORBBLE_STATUS_OPERATION_FAILED);
+    }
+    return result;
 }
 
 extern "C" JNIEXPORT jobject JNICALL
@@ -974,11 +1038,13 @@ Java_com_orb_orbble_OrbBleNative_nativeScanWifi(
     (void)clazz;
 
     if (scan_time_seconds < 1 || scan_time_seconds > 60) {
+        RecordStatus(ORBBLE_STATUS_INVALID_ARGUMENT);
         return CreateWifiScanResponse(
             env, ORBBLE_STATUS_INVALID_ARGUMENT, nullptr, 0, 0,
             "The Wi-Fi scan time must be between 1 and 60 seconds.");
     }
     if (fragment_size < 8 || fragment_size > 509) {
+        RecordStatus(ORBBLE_STATUS_INVALID_ARGUMENT);
         return CreateWifiScanResponse(
             env, ORBBLE_STATUS_INVALID_ARGUMENT, nullptr, 0, 0,
             "The Wi-Fi scan fragment size must be between 8 and 509 bytes.");
@@ -992,9 +1058,13 @@ Java_com_orb_orbble_OrbBleNative_nativeScanWifi(
         ToHandle(native_handle), prefix.empty() ? nullptr : prefix.c_str(),
         static_cast<uint16_t>(scan_time_seconds), static_cast<uint16_t>(fragment_size),
         static_cast<int>(timeout_ms), &results, &result_count, &device_status_code);
+    RecordStatus(status);
 
     jobject response = CreateWifiScanResponse(env, status, results, result_count, device_status_code);
     OrbBle_FreeMemory(results);
+    if (response == nullptr) {
+        RecordStatus(ORBBLE_STATUS_OPERATION_FAILED);
+    }
     return response;
 }
 
@@ -1011,7 +1081,11 @@ Java_com_orb_orbble_OrbBleNative_nativeRequestIp(
         return nullptr;
     }
 
-    return CreateIpResponse(env, response);
+    jobject result = CreateIpResponse(env, response);
+    if (result == nullptr) {
+        RecordStatus(ORBBLE_STATUS_OPERATION_FAILED);
+    }
+    return result;
 }
 
 extern "C" JNIEXPORT jobject JNICALL
@@ -1024,6 +1098,7 @@ Java_com_orb_orbble_OrbBleNative_nativeProvisionWifiBatchWithProgress(
     const std::string wifi_ssid = JStringToStdString(env, ssid);
     const std::string wifi_password = JStringToStdString(env, password);
     if (addresses.empty() || wifi_ssid.empty()) {
+        RecordStatus(ORBBLE_STATUS_INVALID_ARGUMENT);
         return CreateBatchProvisionResponse(
             env, ORBBLE_STATUS_INVALID_ARGUMENT, {},
             addresses.empty() ? "At least one device address is required." : "The Wi-Fi SSID must be non-empty.");
@@ -1032,12 +1107,14 @@ Java_com_orb_orbble_OrbBleNative_nativeProvisionWifiBatchWithProgress(
     OrbBleScanSnapshot snapshot = nullptr;
     OrbBleStatus status = OrbBle_CreateScanSnapshot(static_cast<int>(scan_timeout_ms), &snapshot);
     if (status != ORBBLE_STATUS_OK) {
+        RecordStatus(status);
         return CreateBatchProvisionResponse(env, status, {}, "Failed to create the BLE scan snapshot.");
     }
 
     std::vector<OrbBleDeviceInfo> devices = GetScanSnapshotDevices(snapshot, &status);
     if (status != ORBBLE_STATUS_OK) {
         OrbBle_DestroyScanSnapshot(snapshot);
+        RecordStatus(status);
         return CreateBatchProvisionResponse(env, status, {}, "Failed to retrieve devices from the BLE scan snapshot.");
     }
 
@@ -1056,10 +1133,12 @@ Java_com_orb_orbble_OrbBleNative_nativeProvisionWifiBatchWithProgress(
                 // Rescan recovered the missing device(s); continue with the batch.
             } else {
                 OrbBle_DestroyScanSnapshot(snapshot);
+                RecordStatus(ORBBLE_STATUS_DEVICE_NOT_FOUND);
                 return CreateBatchProvisionResponse(env, ORBBLE_STATUS_DEVICE_NOT_FOUND, {}, error_message);
             }
         } else {
             OrbBle_DestroyScanSnapshot(snapshot);
+            RecordStatus(ORBBLE_STATUS_DEVICE_NOT_FOUND);
             return CreateBatchProvisionResponse(env, ORBBLE_STATUS_DEVICE_NOT_FOUND, {}, error_message);
         }
     }
@@ -1074,6 +1153,7 @@ Java_com_orb_orbble_OrbBleNative_nativeProvisionWifiBatchWithProgress(
     BatchProvisionCollector collector;
     if (!InitializeBatchProvisionProgressContext(env, progress_callback, &collector)) {
         OrbBle_DestroyScanSnapshot(snapshot);
+        RecordStatus(ORBBLE_STATUS_OPERATION_FAILED);
         return CreateBatchProvisionResponse(
             env, ORBBLE_STATUS_OPERATION_FAILED, {}, "Failed to initialize the batch provisioning progress callback.");
     }
@@ -1087,6 +1167,7 @@ Java_com_orb_orbble_OrbBleNative_nativeProvisionWifiBatchWithProgress(
     if (status != ORBBLE_STATUS_OK && terminal_results.empty()) {
         error_message = "The batch provisioning operation did not return a device result.";
     }
+    RecordStatus(status);
     jobject response = CreateBatchProvisionResponse(env, status, terminal_results, error_message);
     ReleaseBatchProvisionProgressContext(env, &collector);
     return response;

@@ -43,9 +43,14 @@ data class OrbBleBatchProvisioningResult(
     val errorMessage: String = ""
 )
 
-class OrbBleClient : Closeable {
+class OrbBleClient(context: android.content.Context? = null) : Closeable {
     private val handleLock = Any()
-    private var nativeHandle: Long = OrbBleNative.nativeCreate()
+    private var nativeHandle: Long = run {
+        if (context != null) {
+            OrbBleNative.initialize(context)
+        }
+        OrbBleNative.nativeCreate()
+    }
 
     fun scanDevices(timeoutMs: Int = DEFAULT_SCAN_TIMEOUT_MS): OrbBleScanResult {
         return withHandle(
@@ -263,10 +268,13 @@ class OrbBleClient : Closeable {
                 timeoutMs
             )
             when {
-                response == null -> OrbBleWifiScanResponse(
-                    status = OrbBleNative.STATUS_OPERATION_FAILED,
-                    errorMessage = lastErrorOrFallback(handle, OrbBleNative.STATUS_OPERATION_FAILED)
-                )
+                response == null -> {
+                    val status = OrbBleNative.nativeTakeLastOperationStatus()
+                    OrbBleWifiScanResponse(
+                        status = status,
+                        errorMessage = lastErrorOrFallback(handle, status)
+                    )
+                }
                 response.status == OrbBleNative.STATUS_OK -> response
                 else -> response.copy(
                     errorMessage = response.errorMessage.ifEmpty {
@@ -371,9 +379,11 @@ class OrbBleClient : Closeable {
                 errorMessage = response.errorMessage
             )
         } else {
+            val status = OrbBleNative.nativeTakeLastOperationStatus()
             OrbBleBatchProvisioningResult(
-                status = OrbBleNative.STATUS_OPERATION_FAILED,
-                errorMessage = "Failed to create the native batch provisioning result."
+                status = status,
+                errorMessage = "Failed to create the native batch provisioning result (status=" +
+                    "${OrbBleNative.statusName(status)})."
             )
         }
     }

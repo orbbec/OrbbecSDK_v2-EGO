@@ -20,11 +20,34 @@ object OrbBleNative {
     const val SCAN_EVENT_FOUND = 0
     const val SCAN_EVENT_UPDATED = 1
 
+    @Volatile
+    private var bridgeInitialized = false
+
     init {
         System.loadLibrary("OrbBle")
         System.loadLibrary("OrbBleJni")
+        nativeInitialize()
     }
 
+    /**
+     * Registers the self-developed Android BLE bridge with the Application
+     * Context. Call once, before creating [OrbBleClient]. The vendor backend
+     * keeps working if this is never called, so the call is idempotent and
+     * safe for every backend.
+     */
+    @Synchronized
+    fun initialize(context: android.content.Context): Int {
+        if (bridgeInitialized) return STATUS_OK
+        val status = nativeInitializeBridge(context.applicationContext)
+        if (status == STATUS_OK || status == STATUS_NOT_CONFIGURED) {
+            bridgeInitialized = true
+        }
+        return status
+    }
+
+    external fun nativeEnableDiagnostics(logFilePath: String?, enableTrace: Boolean)
+    external fun nativeInitialize(): Int
+    external fun nativeInitializeBridge(context: android.content.Context): Int
     external fun nativeCreate(): Long
     external fun nativeDestroy(nativeHandle: Long)
     external fun nativeScanDevices(nativeHandle: Long, timeoutMs: Int): Array<OrbBleScanDevice>?
@@ -87,7 +110,8 @@ object OrbBleNative {
     /**
      * Returns the status of the most recent object-returning call made on the
      * calling thread, and resets it. Call this immediately after a native
-     * method returns null to recover the real failure reason.
+     * method returns null to recover the real failure reason instead of
+     * assuming STATUS_OPERATION_FAILED.
      */
     external fun nativeTakeLastOperationStatus(): Int
 

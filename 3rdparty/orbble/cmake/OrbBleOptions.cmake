@@ -1,5 +1,5 @@
-set(ORBBLE_BACKEND "vendor" CACHE STRING "BLE backend: vendor, none (offline), native")
-set_property(CACHE ORBBLE_BACKEND PROPERTY STRINGS vendor none native)
+set(ORBBLE_BACKEND "native" CACHE STRING "BLE backend: native (production), none (offline core only)")
+set_property(CACHE ORBBLE_BACKEND PROPERTY STRINGS native none)
 
 # Public product switch. An empty value means "not configured" and defaults to ON.
 set(ORBBLE_BUILD_PUBLIC_API "" CACHE STRING
@@ -18,11 +18,17 @@ set(ORBBLE_BUILD_PUBLIC_API "${_orb_build_public_api}" CACHE STRING
     "Build the public C / ObjC / JNI library (ON/OFF)." FORCE)
 
 option(ORBBLE_BUILD_CHECKS "Build offline architecture checks" ON)
-option(ORBBLE_BUILD_WINDOWS_CHECKS "Build baseline Windows provisioning regression checks" OFF)
-option(ORBBLE_BUILD_LINUX_CHECKS "Build baseline Linux BlueZ state regression checks" OFF)
 option(ORBBLE_BUILD_DEMO "Build baseline desktop demos" ON)
-set(ORBBLE_VENDOR_ROOT "" CACHE PATH "Vendor implementation repository root")
 
+# Language level of every self-developed target. C++11 is the product
+# requirement; MSVC 2019 has no /std:c++11 switch, so CMake leaves it at the
+# compiler default (C++14) and the code must stay within C++11 features.
+set(ORBBLE_CXX_STANDARD "11" CACHE STRING
+    "C++ standard for self-developed targets (11, 14, 17).")
+set_property(CACHE ORBBLE_CXX_STANDARD PROPERTY STRINGS 11 14 17)
+
+# Targets set their own standard through orbble_configure_target(). The
+# project-wide value is kept so third-party tooling defaults stay stable.
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

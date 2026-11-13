@@ -2,9 +2,6 @@ cmake_minimum_required(VERSION 3.20)
 
 project(OrbBleAndroidDemo LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
 get_filename_component(
     ORBBLE_ROOT
     "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../.."
@@ -16,6 +13,7 @@ get_filename_component(
 # Android app build either.
 set(ORBBLE_BUILD_CHECKS OFF CACHE BOOL "" FORCE)
 set(ORBBLE_BUILD_DEMO OFF CACHE BOOL "" FORCE)
+# ORBBLE_CXX_STANDARD is inherited from the root project (default 11).
 
 add_subdirectory(
     "${ORBBLE_ROOT}"

@@ -4,7 +4,7 @@
 #include <string>
 #include <utility>
 
-namespace orb::ble {
+namespace orb { namespace ble {
 
 enum class ErrorCode {
     InvalidArgument, BluetoothUnavailable, AdapterNotFound, DeviceNotFound,
@@ -22,4 +22,4 @@ private:
     std::string native_code_;
 };
 
-}  // namespace orb::ble
+} }  // namespace orb::ble

@@ -20,8 +20,6 @@ fi
 
 HEADER_FILE="${PROJECT_ROOT}/include/OrbBle/orbble.h"
 README_FILE="${PROJECT_ROOT}/README.md"
-VENDOR_ROOT="${PROJECT_ROOT}/src/vendor/orbble"
-VENDOR_VERSION_FILE="${VENDOR_ROOT}/VERSION"
 PLATFORM_DOC_DIR="${PROJECT_ROOT}/docs/platform"
 LINUX_GUIDE_FILE="${PLATFORM_DOC_DIR}/linux/OrbBleLinux开发指引.md"
 
@@ -44,11 +42,6 @@ LINUX_DEMO="$(resolve_build_artifact "bin/OrbBleDemo" "OrbBleDemo")"
 LINUX_SCAN_DEMO="$(resolve_build_artifact "bin/OrbBleScanDemo" "OrbBleScanDemo")"
 LINUX_MULTI_DEVICE_WIFI_CONFIG_DEMO="$(resolve_build_artifact "bin/MultiDeviceWifiConfigDemo" "MultiDeviceWifiConfigDemo")"
 PACKAGE_DIR="${RELEASE_ROOT}/OrbBle-linux-${LINUX_ARCH}-${VERSION}"
-
-VENDOR_VERSION="unknown"
-if [[ -f "${VENDOR_VERSION_FILE}" ]]; then
-  VENDOR_VERSION="$(tr -d '\r\n' < "${VENDOR_VERSION_FILE}")"
-fi
 
 ensure_file() {
   local path="$1"
@@ -124,7 +117,7 @@ OUTPUT_DIR="${SCRIPT_DIR}/build"
 mkdir -p "${OUTPUT_DIR}"
 
 g++ "${SCRIPT_DIR}/OrbBleDemo.cpp" \
-  -std=c++17 \
+  -std=c++11 \
   -I"${PACKAGE_ROOT}/include" \
   -L"${PACKAGE_ROOT}/lib" \
   -Wl,-rpath,'$ORIGIN/../../lib' \
@@ -132,7 +125,7 @@ g++ "${SCRIPT_DIR}/OrbBleDemo.cpp" \
   -o "${OUTPUT_DIR}/OrbBleDemo"
 
 g++ "${SCRIPT_DIR}/OrbBleScanDemo.cpp" \
-  -std=c++17 \
+  -std=c++11 \
   -I"${PACKAGE_ROOT}/include" \
   -L"${PACKAGE_ROOT}/lib" \
   -Wl,-rpath,'$ORIGIN/../../lib' \
@@ -140,7 +133,7 @@ g++ "${SCRIPT_DIR}/OrbBleScanDemo.cpp" \
   -o "${OUTPUT_DIR}/OrbBleScanDemo"
 
 g++ "${SCRIPT_DIR}/MultiDeviceWifiConfigDemo.cpp" \
-  -std=c++17 \
+  -std=c++11 \
   -pthread \
   -I"${PACKAGE_ROOT}/include" \
   -L"${PACKAGE_ROOT}/lib" \
@@ -208,7 +201,6 @@ write_text_file "${PACKAGE_DIR}/docs/README.md" <<EOF
 构建基线：
 
 - OrbBle ${VERSION}
-- vendored OrbBle ${VENDOR_VERSION}
 
 随包 demo 当前支持：
 
@@ -227,7 +219,7 @@ write_text_file "${PACKAGE_DIR}/docs/LINUX_GUIDE.md" <<EOF
 # OrbBle Linux ${VERSION} 使用指引
 
 本文档对应发布包 \`OrbBle-linux-${LINUX_ARCH}-${VERSION}\`。
-本次 Linux 发布基于仓库当前 \`OrbBle ${VERSION}\` 和 vendored \`OrbBle ${VENDOR_VERSION}\` 生成。
+本次 Linux 发布基于仓库当前 \`OrbBle ${VERSION}\`（native 后端）生成。
 
 ## 发布包内容
 
@@ -294,7 +286,7 @@ write_text_file "${PACKAGE_DIR}/docs/LINUX_GUIDE.md" <<EOF
 
 - Ubuntu 20.04+ 或其他使用 BlueZ 的 Linux 发行版
 - CMake 3.21+
-- 支持 C++17 的 \`g++\`
+- 支持 C++11 的 \`g++\`（自研源码不依赖 C++17）
 - \`libdbus-1-dev\`（\`libbluetooth-dev\` 可选）
 - 可用的系统 D-Bus / Bluetooth / BlueZ 服务
 

@@ -12,22 +12,21 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CROSSCOMPILING AND CMAKE_TRY_COM
 endif()
 find_package(Threads REQUIRED)
 
-# The vendor backend always compiles Objective-C++ sources on Apple platforms, so
-# the language must be available even for core-only (no public API) builds.
-if(APPLE AND NOT ORBBLE_BACKEND STREQUAL "none")
-    enable_language(OBJCXX)
-endif()
-
-if(ORBBLE_BACKEND STREQUAL "vendor")
-    include(OrbBleVendor)
-elseif(NOT ORBBLE_BACKEND STREQUAL "none" AND NOT ORBBLE_BACKEND STREQUAL "native")
-    message(FATAL_ERROR "Unknown ORBBLE_BACKEND '${ORBBLE_BACKEND}'. Expected vendor, none, or native.")
+if(NOT ORBBLE_BACKEND STREQUAL "none" AND NOT ORBBLE_BACKEND STREQUAL "native")
+    message(FATAL_ERROR
+        "Unknown ORBBLE_BACKEND '${ORBBLE_BACKEND}'."
+        "Use native, or none for offline core checks.")
 endif()
 if(ORBBLE_BUILD_PUBLIC_API AND ORBBLE_BACKEND STREQUAL "none")
     message(FATAL_ERROR
         "The public C / ObjC / JNI library needs a real BLE backend, but ORBBLE_BACKEND=none builds "
-        "the offline core only. Use vendor or native, or set ORBBLE_BUILD_PUBLIC_API=OFF for "
+        "the offline core only. Use native, or set ORBBLE_BUILD_PUBLIC_API=OFF for "
         "core-only development.")
+endif()
+
+# Apple platforms need Objective-C++ for the CoreBluetooth backend.
+if(APPLE AND NOT ORBBLE_BACKEND STREQUAL "none")
+    enable_language(OBJCXX)
 endif()
 
 add_subdirectory(src/protocol)

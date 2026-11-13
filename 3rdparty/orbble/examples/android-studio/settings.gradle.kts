@@ -35,9 +35,4 @@ dependencyResolutionManagement {
 rootProject.name = "OrbBleAndroidDemo"
 
 include(":app")
-include(":orbdroidbridge")
 
-// The bridge module moved from src/vendor/orbble/orbdroidbridge into the
-// vendored implementation tree when the independent third-party directory was
-// removed.
-project(":orbdroidbridge").projectDir = file("../../src/vendor/orbble/orbdroidbridge")

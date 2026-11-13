@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace OrbBle::Diagnostics {
+namespace OrbBle { namespace Diagnostics {
 
 inline std::string Hex(const uint8_t* bytes, size_t size) {
     constexpr char digits[] = "0123456789ABCDEF";
@@ -106,4 +106,4 @@ inline std::string DescribeWifiRequest(const uint8_t* data, size_t size) {
            " request_sha256=" + Sha256(data, size) + " password=redacted";
 }
 
-}  // namespace OrbBle::Diagnostics
+} }  // namespace OrbBle::Diagnostics

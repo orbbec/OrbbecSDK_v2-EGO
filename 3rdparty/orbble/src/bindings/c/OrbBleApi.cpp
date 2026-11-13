@@ -4,15 +4,7 @@
 #include "diagnostics/ProvisioningDiagnostics.h"
 #include "session/OperationBudget.h"
 #include "session/PlatformBridge.h"
-
-// Transitional: the platform configuration/logging and the Windows WinRT fallback
-// below still read the vendor implementation; the include disappears with the
-// W and L phases.
-#include <orbble/Logging.h>
-#include <orbble/OrbBle.h>
-#if defined(__ANDROID__)
-#include <orbble/Config.h>
-#endif
+#include "session/SharedMutex.h"
 
 #include <algorithm>
 #include <atomic>
@@ -36,7 +28,7 @@
 #include <new>
 #include <sstream>
 #include <set>
-#include <shared_mutex>
+
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -44,78 +36,37 @@
 #include <utility>
 #include <vector>
 
-#if defined(_WIN32)
-#pragma comment(lib, "windowsapp")
-#include "OperationDeadline.h"
-#include "Utils.h"
-#include "winrt/Windows.Devices.Bluetooth.h"
-#include "winrt/Windows.Devices.Bluetooth.GenericAttributeProfile.h"
-#include "winrt/Windows.Foundation.Collections.h"
-#include "winrt/Windows.Foundation.h"
-#include "winrt/Windows.Storage.Streams.h"
-#include "winrt/base.h"
-#endif
+
 
 #if defined(__ANDROID__)
 #include <jni.h>
-#include "orbjni/Registry.hpp"
-#include "orbjni/VM.hpp"
+// Native Android: the self-developed bridge (compiled into OrbBleJni.so)
+// registers its own JavaVM from nativeInitializeBridge(context) and reports
+// readiness through AndroidBridgeAvailable().
+#include "OrbBleAndroidBridge.h"
 #endif
 
 #if defined(__APPLE__)
 #include "fallback/AppleBluetoothDiagnostics.h"
-#endif
-
-#if defined(__linux__) && !defined(__ANDROID__)
-#if defined(__has_include)
-#if __has_include(<orbbluez/standard/Device.h>)
-#include <orbbluez/standard/Adapter.h>
-#include <orbbluez/standard/Device.h>
-#else
-#include <orbbluez/Adapter.h>
-#include <orbbluez/Device.h>
-#endif
-#else
-#include <orbbluez/Adapter.h>
-#include <orbbluez/Device.h>
-#endif
-#include <orbbluez/Exceptions.h>
-#include <orbbluez_legacy/Adapter.h>
-#include <orbbluez_legacy/Device.h>
-#include <orbbluez_legacy/Exceptions.h>
-#include "fallback/LinuxDirectGatt.h"
-#include "fallback/LinuxBluezState.h"
-#include <cerrno>
-#include <signal.h>
-#include <sys/types.h>
-#include <sys/wait.h>
-#include <unistd.h>
+#include "platform/apple/CoreBluetoothBackend.h"
 #endif
 
 namespace {
 
+// The self-developed platform bridge keeps the baseline vocabulary; every
+// operation is routed through IBleBackend / IBlePeripheral.
 using ApiPeripheral = orb::vendor::Peripheral;
 using ApiAdapter = orb::vendor::Adapter;
 
-/* The internal interfaces read this library's own thread-local budget. The WinRT
- * fallback code that still lives in this file reads the vendor deadline instead,
- * so one scope has to install both. They narrow with the same min() rule and
- * therefore cannot disagree; this pair disappears when the fallback moves into
- * the Windows backend. */
+/* Every platform operation reads this library's own thread-local budget. There
+ * is no second budget domain any more: the Windows backend moved behind
+ * IBlePeripheral, so a single scope is sufficient. */
 class ApiOperationBudget {
 public:
-    explicit ApiOperationBudget(std::chrono::steady_clock::time_point deadline)
-        : own_(deadline)
-#if defined(_WIN32)
-        , vendor_(deadline)
-#endif
-    {}
+    explicit ApiOperationBudget(std::chrono::steady_clock::time_point deadline) : own_(deadline) {}
 
 private:
     orb::ble::ScopedOperationBudget own_;
-#if defined(_WIN32)
-    OrbBle::WinRT::ScopedOperationDeadline vendor_;
-#endif
 };
 
 class ApiCleanupBudget {
@@ -124,14 +75,10 @@ public:
 
 private:
     orb::ble::ScopedCleanupBudget own_;
-#if defined(_WIN32)
-    OrbBle::WinRT::ScopedCleanupDeadline vendor_;
-#endif
 };
 
 // Fails with this library's own timeout error so the public error mapping only
-// ever sees BleError. The vendor deadline type stays inside the fallback block,
-// which converts it to a status before it can leave.
+// ever sees BleError.
 void CheckApiOperationBudget() {
     if (orb::ble::OperationBudget::Expired()) {
         throw orb::ble::BleError(orb::ble::ErrorCode::Timeout, "BLE operation deadline expired.");
@@ -169,6 +116,13 @@ inline size_t ResolveBatchConnectionLimit(size_t requested) {
  * applied on Android, where the direct-connect slot limit is the bottleneck. */
 #if defined(__ANDROID__)
 constexpr uint32_t kBatchConnectStaggerBaseMs = 80;
+#elif defined(_WIN32)
+/* Windows drives every device through one shared MTA thread and lets the
+ * controller arbitrate a single set of connection slots, so simultaneous
+ * direct connects make each device wait on the others. Spreading the starts
+ * by a small step lets one device finish its acquire/discovery hand-off
+ * before the next one asks for the radio, which shortens the whole batch. */
+constexpr uint32_t kBatchConnectStaggerBaseMs = 80;
 #else
 constexpr uint32_t kBatchConnectStaggerBaseMs = 0;
 #endif
@@ -192,8 +146,8 @@ constexpr uint32_t kDefaultProtocolResponseTimeoutMs = 5000;
 constexpr uint32_t kDefaultProtocolPollIntervalMs = 100;
 /* Windows GATT discovery failures usually clear once the stack settles, so the
  * pause between batch connect attempts grows instead of hammering immediately. */
-constexpr uint32_t kBatchConnectRetryBackoffBaseMs = 1000;
-constexpr uint32_t kBatchConnectRetryBackoffMaxMs = 8000;
+constexpr uint32_t kBatchConnectRetryBackoffBaseMs = 250;
+constexpr uint32_t kBatchConnectRetryBackoffMaxMs = 2000;
 /* A link that survives connect() can still die before the first protocol
  * exchange ("Bluetooth socket was closed" on the first A001). One read on the
  * fixed protocol characteristic right after connect verifies the link while the
@@ -212,26 +166,6 @@ constexpr uint32_t kBatchConnectAbortMissingScans = 2;
 #if defined(__APPLE__)
 constexpr int kAppleBluetoothAuthorizationRetryCount = 50;
 constexpr int kAppleBluetoothAuthorizationRetryDelayMs = 100;
-#endif
-#if defined(__linux__) && !defined(__ANDROID__)
-constexpr int kLinuxServiceDiscoveryRetryCount = 100;
-constexpr int kLinuxServiceDiscoveryRetryDelayMs = 100;
-constexpr int kLinuxConnectedRetryCount = 20;
-constexpr int kLinuxConnectedRetryDelayMs = 100;
-constexpr int kLinuxPostScanSettleDelayMs = 300;
-constexpr int kLinuxDirectConnectAttemptCount = 1;
-constexpr int kLinuxDiscoveryStopTimeoutMs = 5000;
-constexpr int kLinuxBluetoothctlTimeoutMs = 12000;
-constexpr int kLinuxBluetoothctlAgentSettleMs = 1000;
-constexpr int kLinuxBluetoothctlCommandRetryMs = 3000;
-constexpr int kLinuxBluetoothctlCommandAttemptCount = 3;
-constexpr int kLinuxInProgressGattGraceCount = 10;
-constexpr int kLinuxDirectAttConnectTimeoutMs = 8000;
-/* Two best-effort BlueZ disconnect passes bracket the window in which the
- * kernel can still surface a link that completed right after a direct ATT
- * connect timed out (see ClearStaleLinuxLinkAfterDirectAttTimeout). */
-constexpr int kLinuxPostTimeoutLinkSweepDelayMs = 500;
-constexpr int kLinuxDirectAttTransactionTimeoutMs = 5000;
 #endif
 constexpr char kWifiConfigCommandId[] = "A001";
 constexpr char kRequestIpCommandId[] = "A002";
@@ -258,11 +192,16 @@ static_assert(ORBBLE_A003_REQUEST_LENGTH ==
                   kProtocolCommandIdLength + 2 + 2 + ORBBLE_A003_PREFIX_FIELD_LENGTH,
               "A003 request must contain the command, scan time, fragment size, and prefix fields");
 #if defined(_WIN32)
-constexpr int32_t kWinRtUnexpectedTimeError = static_cast<int32_t>(0x8000000Eu);
-constexpr int kWindowsConnectionStabilityCheckCount = 5;
-constexpr int kWindowsConnectionStabilityCheckDelayMs = 100;
-constexpr int kWindowsGattDiscoveryRetryCount = 5;
-constexpr int kWindowsGattDiscoveryRetryDelayMs = 150;
+/* A link that survives connect() can still die while the first GATT exchange
+ * is prepared, so Windows samples the connection a few times before reporting
+ * success. The native backend reports the platform connection status directly,
+ * so polling is cheap and does not restart the operation budget. */
+// Adaptive stability probe: the fast path confirms the link with a couple of
+// short polls, and only a device that blinks shows up in the fallback window.
+constexpr int kWindowsConnectionStabilityFastChecks = 2;
+constexpr int kWindowsConnectionStabilityCheckDelayMs = 50;
+constexpr int kWindowsConnectionStabilitySlowChecks = 5;
+constexpr int kWindowsConnectionStabilitySlowDelayMs = 100;
 #endif
 constexpr auto kRecentScanReuseWindow = std::chrono::seconds(30);
 constexpr size_t kNoSnapshotDeviceIndex = std::numeric_limits<size_t>::max();
@@ -296,7 +235,7 @@ enum class IpFrameKind { None, Ip, StaleAccepted, StaleFailure, Malformed };
 std::mutex g_snapshot_address_mutex;
 std::set<std::string> g_snapshot_active_addresses;
 #if defined(_WIN32)
-std::shared_timed_mutex g_windows_scan_connect_mutex;
+orb::ble::SharedMutex g_windows_scan_connect_mutex;
 #endif
 
 struct Session {
@@ -308,9 +247,6 @@ struct Session {
     uint64_t diagnostic_ip_query = 0;
     ApiAdapter adapter;
     ApiPeripheral peripheral;
-#if defined(__linux__) && !defined(__ANDROID__)
-    std::unique_ptr<OrbBle::LinuxDirect::Connection> linux_direct_connection;
-#endif
     std::string last_error;
     OrbBleProtocolChannelConfig protocol_config{};
     bool protocol_configured = false;
@@ -322,6 +258,11 @@ struct Session {
     std::string active_snapshot_address;
     IpFrameKind ip_frame_kind = IpFrameKind::None;
     OrbBleWifiConfigResponse stale_wifi_response{};
+    // Session-level GATT service cache. The backend enumerates services once per
+    // connection; every later read/write/notify reuses this snapshot instead of
+    // paying another enumeration round trip on the shared Windows MTA thread.
+    std::vector<orb::ble::ServiceInfo> cached_services;
+    bool cached_services_valid = false;
 };
 
 struct NotificationWaitState {
@@ -534,11 +475,7 @@ void FilterUnnamedScanResults(std::vector<DiscoveredPeripheral>* discovered) {
 
 #if defined(__ANDROID__)
 void ConfigureAndroidBackendOnce() {
-    static std::once_flag once_flag;
-    std::call_once(once_flag, []() {
-        ::OrbBle::Config::Android::connection_priority_request =
-            ::OrbBle::Config::Android::ConnectionPriorityRequest::HIGH;
-    });
+    // The self-developed Android backend owns its connection policy.
 }
 #endif
 
@@ -549,7 +486,6 @@ void ConfigureAndroidBackendOnce() {
 struct DiagnosticState {
     std::atomic<bool> logging_enabled{false};
     std::atomic<bool> trace_enabled{false};
-    std::atomic<bool> vendor_logger_installed{false};
     std::mutex path_mutex;
     std::string log_file_path;
 };
@@ -648,55 +584,9 @@ void DiagnosticTrace(const char* phase, const std::string& message) {
     WriteDiagnosticLogLine(phase, message);
 }
 
-const char* OrbBleLogLevelText(OrbBle::Logging::Level level) {
-    switch (level) {
-        case OrbBle::Logging::Level::Fatal:
-            return "FATAL";
-        case OrbBle::Logging::Level::Error:
-            return "ERROR";
-        case OrbBle::Logging::Level::Warn:
-            return "WARN";
-        case OrbBle::Logging::Level::Info:
-            return "INFO";
-        case OrbBle::Logging::Level::Debug:
-            return "DEBUG";
-        case OrbBle::Logging::Level::Verbose:
-            return "VERBOSE";
-        case OrbBle::Logging::Level::None:
-        default:
-            return "NONE";
-    }
-}
-
-// Installs the vendor logger bridge. It must stay callable after the library has
-// already served requests, because trace logging can be enabled at run time.
-void ConfigureOrbBleDiagnosticLogging() {
-    if (!IsTraceLoggingEnabled()) {
-        return;
-    }
-
-    bool expected = false;
-    if (!LogState().vendor_logger_installed.compare_exchange_strong(expected, true)) {
-        return;
-    }
-
-    auto* logger = OrbBle::Logging::Logger::get();
-    logger->set_level(OrbBle::Logging::Level::Verbose);
-    logger->set_callback([](OrbBle::Logging::Level level, const std::string& module, const std::string& file,
-                            uint32_t line, const std::string& function, const std::string& message) {
-        std::ostringstream stream;
-        stream << '[' << OrbBleLogLevelText(level) << "] " << module << ": " << message;
-        if (!function.empty()) {
-            stream << " [" << function;
-            if (!file.empty()) {
-                stream << " @" << file << ':' << line;
-            }
-            stream << ']';
-        }
-        DiagnosticTrace("orbble", stream.str());
-    });
-    DiagnosticTrace("orbble", "Configured OrbBle diagnostics inside OrbBle.");
-}
+// The native backend writes directly through this library's diagnostics, so
+// there is no upstream logger to bridge.
+void ConfigureOrbBleDiagnosticLogging() {}
 
 template <typename Builder>
 void DiagnosticLogLazy(const char* phase, Builder&& builder) {
@@ -714,38 +604,6 @@ void DiagnosticLogLazy(const char* phase, Builder&& builder) {
     }
 }
 
-#if defined(__linux__) && !defined(__ANDROID__)
-const char* CurrentLinuxBackendName() {
-    return ::OrbBle::Config::OrbBluez::use_legacy_bluez_backend ? "legacy" : "orbbluez";
-}
-
-bool ShouldUseLegacyLinuxBackend() {
-    const char* raw_value = std::getenv("ORBBLE_LINUX_BACKEND");
-    const std::string normalized = NormalizeLower(TrimCopy(raw_value));
-    if (normalized == "new" || normalized == "orbbluez" || normalized == "modern") {
-        return false;
-    }
-    if (normalized == "legacy" || normalized == "old") {
-        return true;
-    }
-
-    return false;
-}
-
-void ConfigureLinuxBackendOnce() {
-    static std::once_flag once_flag;
-    std::call_once(once_flag, []() {
-        const char* raw_value = std::getenv("ORBBLE_LINUX_BACKEND");
-        const std::string override_value = TrimCopy(raw_value);
-        ::OrbBle::Config::OrbBluez::use_legacy_bluez_backend = ShouldUseLegacyLinuxBackend();
-        ::OrbBle::Config::OrbBluez::connection_timeout = std::chrono::seconds(8);
-        ::OrbBle::Config::OrbBluez::disconnection_timeout = std::chrono::seconds(2);
-        DiagnosticTrace("linux-backend",
-                        std::string("selected backend=") + CurrentLinuxBackendName() + ", override=" +
-                            (override_value.empty() ? "<default>" : override_value));
-    });
-}
-#endif
 
 void SetError(Session& session, std::string message);
 void ClearError(Session& session);
@@ -753,681 +611,12 @@ bool CopyBufferToOutput(Session& session, const void* source, size_t source_size
                         const char* failure_message);
 std::vector<orb::ble::ServiceInfo> QueryServicesWithRetry(ApiPeripheral& peripheral,
                                                        const std::string* required_service_uuid = nullptr);
+const std::vector<orb::ble::ServiceInfo>& CachedSessionServices(Session& session,
+                                                              const std::string* required_service_uuid = nullptr);
+void InvalidateSessionServices(Session& session);
 bool IsPeripheralReadyWithRetry(ApiPeripheral& peripheral);
 bool IsPeripheralStableAfterConnect(ApiPeripheral& peripheral);
-bool WaitForLinuxDiscoveryToStop(ApiAdapter& adapter);
-bool PrepareFreshLinuxConnection(ApiPeripheral& peripheral);
-bool ConnectLinuxPeripheralWithBluetoothctl(ApiPeripheral& peripheral, std::string* error);
-bool ConnectLinuxPeripheralWithRetry(ApiPeripheral& peripheral, std::string* error,
-                                     ApiAdapter* adapter = nullptr);
-bool TryReconnectLinuxPeripheral(ApiPeripheral& peripheral);
-bool TryRecoverLinuxGattReadyAfterConnect(ApiPeripheral& peripheral);
-bool ProbeLinuxGattConnection(ApiPeripheral& peripheral);
 std::string DescribePeripheralStateForLog(ApiPeripheral& peripheral);
-OrbBleStatus TryLinuxReadFallback(Session& session, const std::string& service_uuid,
-                                     const std::string& characteristic_uuid, uint8_t** data, size_t* data_size);
-OrbBleStatus TryLinuxWriteFallback(Session& session, const std::string& service_uuid,
-                                      const std::string& characteristic_uuid, const uint8_t* data, size_t data_size,
-                                      bool with_response);
-OrbBleStatus TryLinuxWaitForNotificationFallback(Session& session, const std::string& service_uuid,
-                                                    const std::string& characteristic_uuid, int timeout_ms,
-                                                    uint8_t** notify_data, size_t* notify_data_size);
-std::vector<OrbBleCharacteristicInfo> CollectLinuxCharacteristics(ApiPeripheral& peripheral);
-uint16_t QueryLinuxMtu(ApiPeripheral& peripheral);
-bool HasLinuxDirectConnection(const Session& session);
-std::string DescribeLinuxDirectConnectionForLog(const Session& session);
-bool ConnectLinuxPeripheralWithDirectAtt(Session& session, ApiPeripheral& peripheral, std::string* error);
-void ClearStaleLinuxLinkAfterDirectAttTimeout(ApiPeripheral& peripheral, const std::string& direct_att_error);
-std::vector<OrbBleCharacteristicInfo> CollectLinuxDirectCharacteristics(const Session& session);
-uint16_t QueryLinuxDirectMtu(const Session& session);
-OrbBleStatus TryLinuxDirectRead(Session& session, const std::string& service_uuid,
-                                   const std::string& characteristic_uuid, uint8_t** data, size_t* data_size,
-                                   int timeout_ms = 0);
-OrbBleStatus TryLinuxDirectWrite(Session& session, const std::string& service_uuid,
-                                    const std::string& characteristic_uuid, const uint8_t* data, size_t data_size,
-                                    bool with_response, int timeout_ms = 0);
-OrbBleStatus TryLinuxDirectWriteRequestAndPollRead(Session& session, const std::string& write_service_uuid,
-                                                      const std::string& write_characteristic_uuid,
-                                                      const uint8_t* write_data, size_t write_data_size,
-                                                      const std::string& read_service_uuid,
-                                                      const std::string& read_characteristic_uuid, int timeout_ms,
-                                                      uint8_t** read_data, size_t* read_data_size);
-
-#if defined(_WIN32)
-namespace winrt_bt = winrt::Windows::Devices::Bluetooth;
-namespace winrt_gatt = winrt::Windows::Devices::Bluetooth::GenericAttributeProfile;
-namespace winrt_streams = winrt::Windows::Storage::Streams;
-
-class WinRtFallbackError : public std::runtime_error {
-  public:
-    explicit WinRtFallbackError(const std::string& message) : std::runtime_error(message) {}
-};
-
-class WinRtFallbackDeviceNotFound : public WinRtFallbackError {
-  public:
-    explicit WinRtFallbackDeviceNotFound(const std::string& message) : WinRtFallbackError(message) {}
-};
-
-class WinRtFallbackOperationNotSupported : public WinRtFallbackError {
-  public:
-    explicit WinRtFallbackOperationNotSupported(const std::string& message) : WinRtFallbackError(message) {}
-};
-
-class WinRtFallbackHresultError : public WinRtFallbackError {
-  public:
-    WinRtFallbackHresultError(int32_t code, const std::string& message)
-        : WinRtFallbackError("WinRT Exception. Error code " + std::to_string(code) + ": " + message), code_(code) {}
-
-    int32_t code() const noexcept {
-        return code_;
-    }
-
-  private:
-    int32_t code_;
-};
-
-struct FreshGattCharacteristic {
-    winrt_bt::BluetoothLEDevice device{nullptr};
-    winrt_gatt::GattDeviceService service{nullptr};
-    winrt_gatt::GattCharacteristic characteristic{nullptr};
-};
-
-bool IsUnexpectedTimeWinRtErrorCode(int32_t code) {
-    return code == kWinRtUnexpectedTimeError;
-}
-
-bool IsUnexpectedTimeWinRtErrorText(const std::string& error_text) {
-    return error_text.find("WinRT Exception. Error code " + std::to_string(kWinRtUnexpectedTimeError)) !=
-           std::string::npos;
-}
-
-template <typename Func>
-auto RunOnFreshWinRtThread(Func&& func) -> decltype(func()) {
-    using ReturnType = decltype(func());
-
-    std::promise<ReturnType> promise;
-    auto future = promise.get_future();
-    const auto deadline = orb::ble::OperationBudget::Current();
-    std::thread worker([func = std::forward<Func>(func), promise = std::move(promise), deadline]() mutable {
-        winrt::init_apartment(winrt::apartment_type::multi_threaded);
-        try {
-            ApiOperationBudget budget(deadline);
-            OrbBle::WinRT::CheckOperationDeadline();
-            if constexpr (std::is_void_v<ReturnType>) {
-                func();
-                promise.set_value();
-            } else {
-                promise.set_value(func());
-            }
-        } catch (...) {
-            promise.set_exception(std::current_exception());
-        }
-        winrt::uninit_apartment();
-    });
-
-    if constexpr (std::is_void_v<ReturnType>) {
-        try {
-            future.get();
-        } catch (...) {
-            worker.join();
-            throw;
-        }
-        worker.join();
-    } else {
-        try {
-            ReturnType result = future.get();
-            worker.join();
-            return result;
-        } catch (...) {
-            worker.join();
-            throw;
-        }
-    }
-}
-
-winrt::guid UuidToGuid(const std::string& uuid) {
-    std::string clean_uuid;
-    clean_uuid.reserve(uuid.size());
-    for (char ch : uuid) {
-        if (ch != '-') {
-            clean_uuid.push_back(ch);
-        }
-    }
-
-    if (clean_uuid.size() != 32) {
-        throw WinRtFallbackError("The UUID format is invalid for the Windows fallback path.");
-    }
-
-    winrt::guid guid{};
-    uint64_t* data4_ptr = reinterpret_cast<uint64_t*>(guid.Data4);
-    guid.Data1 = static_cast<uint32_t>(std::strtoul(clean_uuid.substr(0, 8).c_str(), nullptr, 16));
-    guid.Data2 = static_cast<uint16_t>(std::strtoul(clean_uuid.substr(8, 4).c_str(), nullptr, 16));
-    guid.Data3 = static_cast<uint16_t>(std::strtoul(clean_uuid.substr(12, 4).c_str(), nullptr, 16));
-    *data4_ptr = _byteswap_uint64(std::strtoull(clean_uuid.substr(16, 16).c_str(), nullptr, 16));
-    return guid;
-}
-
-bool ParseBluetoothAddressNumber(const std::string& address_text, uint64_t* out_address) {
-    if (out_address == nullptr) {
-        return false;
-    }
-
-    const std::string normalized = NormalizeAddress(address_text);
-    if (normalized.size() != 12) {
-        return false;
-    }
-
-    uint64_t value = 0;
-    for (char ch : normalized) {
-        value <<= 4;
-        if (ch >= '0' && ch <= '9') {
-            value |= static_cast<uint64_t>(ch - '0');
-        } else if (ch >= 'A' && ch <= 'F') {
-            value |= static_cast<uint64_t>(10 + ch - 'A');
-        } else {
-            return false;
-        }
-    }
-
-    *out_address = value;
-    return true;
-}
-
-std::string GattStatusToString(winrt_gatt::GattCommunicationStatus status) {
-    switch (status) {
-        case winrt_gatt::GattCommunicationStatus::Success:
-            return "Success";
-        case winrt_gatt::GattCommunicationStatus::Unreachable:
-            return "Unreachable";
-        case winrt_gatt::GattCommunicationStatus::ProtocolError:
-            return "ProtocolError";
-        case winrt_gatt::GattCommunicationStatus::AccessDenied:
-            return "AccessDenied";
-        default:
-            return "Unknown(" + std::to_string(static_cast<int>(status)) + ")";
-    }
-}
-
-std::vector<uint8_t> BufferToVector(const winrt_streams::IBuffer& buffer) {
-    if (buffer == nullptr || buffer.Length() == 0) {
-        return {};
-    }
-
-    const auto* raw = reinterpret_cast<const uint8_t*>(buffer.data());
-    return std::vector<uint8_t>(raw, raw + buffer.Length());
-}
-
-winrt_streams::IBuffer BytesToBuffer(const uint8_t* data, size_t data_size) {
-    winrt_streams::DataWriter writer;
-    for (size_t index = 0; index < data_size; ++index) {
-        writer.WriteByte(data[index]);
-    }
-    return writer.DetachBuffer();
-}
-
-FreshGattCharacteristic OpenFreshGattCharacteristic(uint64_t bluetooth_address, const std::string& service_uuid,
-                                                    const std::string& characteristic_uuid) {
-    FreshGattCharacteristic context;
-    try {
-        context.device = OrbBle::async_get(winrt_bt::BluetoothLEDevice::FromBluetoothAddressAsync(bluetooth_address));
-    } catch (const winrt::hresult_error& ex) {
-        throw WinRtFallbackHresultError(ex.code().value, winrt::to_string(ex.message()));
-    }
-
-    if (context.device == nullptr) {
-        throw WinRtFallbackDeviceNotFound("Windows fallback could not reopen the connected BLE device.");
-    }
-
-    const winrt::guid service_guid = UuidToGuid(service_uuid);
-    const winrt::guid characteristic_guid = UuidToGuid(characteristic_uuid);
-
-    size_t last_service_count = 0;
-    bool service_seen = false;
-    const winrt_bt::BluetoothCacheMode cache_modes[] = {winrt_bt::BluetoothCacheMode::Uncached,
-                                                        winrt_bt::BluetoothCacheMode::Cached};
-
-    for (int attempt = 0; attempt < kWindowsGattDiscoveryRetryCount; ++attempt) {
-        for (const auto cache_mode : cache_modes) {
-            winrt_gatt::GattDeviceServicesResult services_result{nullptr};
-            try {
-                services_result = OrbBle::async_get(context.device.GetGattServicesAsync(cache_mode));
-            } catch (const winrt::hresult_error& ex) {
-                if (attempt + 1 == kWindowsGattDiscoveryRetryCount &&
-                    cache_mode == winrt_bt::BluetoothCacheMode::Cached) {
-                    throw WinRtFallbackHresultError(ex.code().value, winrt::to_string(ex.message()));
-                }
-                continue;
-            }
-
-            if (services_result.Status() != winrt_gatt::GattCommunicationStatus::Success) {
-                continue;
-            }
-
-            last_service_count = services_result.Services().Size();
-            for (const auto& service : services_result.Services()) {
-                if (service.Uuid() != service_guid) {
-                    continue;
-                }
-
-                service_seen = true;
-                for (const auto characteristic_cache_mode : cache_modes) {
-                    winrt_gatt::GattCharacteristicsResult characteristics_result{nullptr};
-                    try {
-                        characteristics_result =
-                            OrbBle::async_get(service.GetCharacteristicsAsync(characteristic_cache_mode));
-                    } catch (const winrt::hresult_error&) {
-                        continue;
-                    }
-
-                    if (characteristics_result.Status() != winrt_gatt::GattCommunicationStatus::Success) {
-                        continue;
-                    }
-
-                    for (const auto& characteristic : characteristics_result.Characteristics()) {
-                        if (characteristic.Uuid() == characteristic_guid) {
-                            context.service = service;
-                            context.characteristic = characteristic;
-                            return context;
-                        }
-                    }
-                }
-            }
-        }
-
-        if (attempt + 1 < kWindowsGattDiscoveryRetryCount) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(kWindowsGattDiscoveryRetryDelayMs));
-        }
-    }
-
-    if (service_seen) {
-        throw WinRtFallbackDeviceNotFound("Characteristic with UUID " + characteristic_uuid +
-                                          " was not found by the Windows fallback path after " +
-                                          std::to_string(kWindowsGattDiscoveryRetryCount) + " attempts.");
-    }
-
-    throw WinRtFallbackDeviceNotFound("Service with UUID " + service_uuid +
-                                      " was not found by the Windows fallback path after " +
-                                      std::to_string(kWindowsGattDiscoveryRetryCount) +
-                                      " attempts. Last service count: " + std::to_string(last_service_count) + '.');
-}
-
-OrbBleStatus TryWindowsReadFallback(Session& session, const std::string& service_uuid,
-                                       const std::string& characteristic_uuid, uint8_t** data, size_t* data_size) {
-    uint64_t bluetooth_address = 0;
-    if (!ParseBluetoothAddressNumber(session.peripheral.address(), &bluetooth_address)) {
-        SetError(session, "Windows fallback could not parse the connected BLE device address.");
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    }
-
-    try {
-        const std::vector<uint8_t> payload = RunOnFreshWinRtThread([bluetooth_address, service_uuid, characteristic_uuid]() {
-            const FreshGattCharacteristic context =
-                OpenFreshGattCharacteristic(bluetooth_address, service_uuid, characteristic_uuid);
-            const uint32_t properties = static_cast<uint32_t>(context.characteristic.CharacteristicProperties());
-            if ((properties & static_cast<uint32_t>(winrt_gatt::GattCharacteristicProperties::Read)) == 0) {
-                throw WinRtFallbackOperationNotSupported(
-                    "The notification characteristic does not support read in the Windows fallback path.");
-            }
-
-            auto read_once = [&context](winrt_bt::BluetoothCacheMode cache_mode) {
-                try {
-                    const auto result = OrbBle::async_get(context.characteristic.ReadValueAsync(cache_mode));
-                    if (result.Status() != winrt_gatt::GattCommunicationStatus::Success) {
-                        throw WinRtFallbackError("Windows fallback read failed. Status: " +
-                                                 GattStatusToString(result.Status()));
-                    }
-                    return BufferToVector(result.Value());
-                } catch (const winrt::hresult_error& ex) {
-                    throw WinRtFallbackHresultError(ex.code().value, winrt::to_string(ex.message()));
-                }
-            };
-
-            try {
-                return read_once(winrt_bt::BluetoothCacheMode::Uncached);
-            } catch (const WinRtFallbackHresultError& ex) {
-                if (!IsUnexpectedTimeWinRtErrorCode(ex.code())) {
-                    throw;
-                }
-            }
-
-            return read_once(winrt_bt::BluetoothCacheMode::Cached);
-        });
-
-        if (!CopyBufferToOutput(session, payload.data(), payload.size(), data, data_size,
-                                "Memory allocation failed while returning BLE read data.")) {
-            return ORBBLE_STATUS_OPERATION_FAILED;
-        }
-        ClearError(session);
-        return ORBBLE_STATUS_OK;
-    } catch (const WinRtFallbackDeviceNotFound& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_DEVICE_NOT_FOUND;
-    } catch (const WinRtFallbackOperationNotSupported& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    } catch (const OrbBle::WinRT::OperationTimedOut& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_TIMEOUT;
-    } catch (const std::exception& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    }
-}
-
-OrbBleStatus TryWindowsWriteFallback(Session& session, const std::string& service_uuid,
-                                        const std::string& characteristic_uuid, const uint8_t* data, size_t data_size,
-                                        bool with_response) {
-    uint64_t bluetooth_address = 0;
-    if (!ParseBluetoothAddressNumber(session.peripheral.address(), &bluetooth_address)) {
-        SetError(session, "Windows fallback could not parse the connected BLE device address.");
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    }
-
-    try {
-        RunOnFreshWinRtThread([bluetooth_address, service_uuid, characteristic_uuid, data, data_size, with_response]() {
-            const FreshGattCharacteristic context =
-                OpenFreshGattCharacteristic(bluetooth_address, service_uuid, characteristic_uuid);
-            const uint32_t properties = static_cast<uint32_t>(context.characteristic.CharacteristicProperties());
-            const uint32_t required_property =
-                with_response ? static_cast<uint32_t>(winrt_gatt::GattCharacteristicProperties::Write)
-                              : static_cast<uint32_t>(winrt_gatt::GattCharacteristicProperties::WriteWithoutResponse);
-            if ((properties & required_property) == 0) {
-                throw WinRtFallbackOperationNotSupported(
-                    "The characteristic does not support the requested write mode in the Windows fallback path.");
-            }
-
-            try {
-                const auto status =
-                    OrbBle::async_get(context.characteristic.WriteValueAsync(BytesToBuffer(data, data_size),
-                                         with_response ? winrt_gatt::GattWriteOption::WriteWithResponse
-                                                       : winrt_gatt::GattWriteOption::WriteWithoutResponse)
-                        );
-                if (status != winrt_gatt::GattCommunicationStatus::Success) {
-                    throw WinRtFallbackError("Windows fallback write failed. Status: " + GattStatusToString(status));
-                }
-            } catch (const winrt::hresult_error& ex) {
-                if (with_response && IsUnexpectedTimeWinRtErrorCode(ex.code().value)) {
-                    return;
-                }
-                throw WinRtFallbackHresultError(ex.code().value, winrt::to_string(ex.message()));
-            }
-        });
-
-        ClearError(session);
-        return ORBBLE_STATUS_OK;
-    } catch (const WinRtFallbackDeviceNotFound& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_DEVICE_NOT_FOUND;
-    } catch (const WinRtFallbackOperationNotSupported& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    } catch (const OrbBle::WinRT::OperationTimedOut& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_TIMEOUT;
-    } catch (const std::exception& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    }
-}
-
-OrbBleStatus TryWindowsWaitForNotificationFallback(Session& session, const char* notify_service_uuid,
-                                                      const char* notify_characteristic_uuid, int timeout_ms,
-                                                      uint8_t** notify_data, size_t* notify_data_size) {
-    uint64_t bluetooth_address = 0;
-    if (!ParseBluetoothAddressNumber(session.peripheral.address(), &bluetooth_address)) {
-        SetError(session, "Windows fallback could not parse the connected BLE device address.");
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    }
-
-    const std::string notify_service = TrimCopy(notify_service_uuid);
-    const std::string notify_characteristic = TrimCopy(notify_characteristic_uuid);
-    const int effective_timeout = timeout_ms > 0 ? timeout_ms : kDefaultNotificationTimeoutMs;
-
-    try {
-        const std::vector<uint8_t> payload =
-            RunOnFreshWinRtThread([bluetooth_address, notify_service, notify_characteristic, effective_timeout]() {
-                const FreshGattCharacteristic notify_context =
-                    OpenFreshGattCharacteristic(bluetooth_address, notify_service, notify_characteristic);
-                const uint32_t notify_properties =
-                    static_cast<uint32_t>(notify_context.characteristic.CharacteristicProperties());
-
-                winrt_gatt::GattClientCharacteristicConfigurationDescriptorValue cccd_value =
-                    winrt_gatt::GattClientCharacteristicConfigurationDescriptorValue::None;
-                if ((notify_properties & static_cast<uint32_t>(winrt_gatt::GattCharacteristicProperties::Notify)) !=
-                    0) {
-                    cccd_value = winrt_gatt::GattClientCharacteristicConfigurationDescriptorValue::Notify;
-                } else if ((notify_properties &
-                            static_cast<uint32_t>(winrt_gatt::GattCharacteristicProperties::Indicate)) != 0) {
-                    cccd_value = winrt_gatt::GattClientCharacteristicConfigurationDescriptorValue::Indicate;
-                } else {
-                    throw WinRtFallbackOperationNotSupported(
-                        "The notification characteristic does not support notifications or indications in the Windows fallback path.");
-                }
-
-                NotificationWaitState wait_state;
-                const auto token = notify_context.characteristic.ValueChanged(
-                    [&wait_state](const winrt_gatt::GattCharacteristic&,
-                                  const winrt_gatt::GattValueChangedEventArgs& args) {
-                        std::lock_guard<std::mutex> guard(wait_state.mutex);
-                        if (wait_state.received) {
-                            return;
-                        }
-
-                        wait_state.payload = BufferToVector(args.CharacteristicValue());
-                        wait_state.received = true;
-                        wait_state.cv.notify_all();
-                    });
-
-                try {
-                    const auto cccd_result = OrbBle::async_get(notify_context.characteristic.WriteClientCharacteristicConfigurationDescriptorWithResultAsync(
-                                                     cccd_value)
-                                                 );
-                    if (cccd_result.Status() != winrt_gatt::GattCommunicationStatus::Success) {
-                        throw WinRtFallbackError("Windows fallback failed to enable notifications. Status: " +
-                                                 GattStatusToString(cccd_result.Status()));
-                    }
-
-                    std::unique_lock<std::mutex> lock(wait_state.mutex);
-                    const bool received =
-                        wait_state.cv.wait_for(lock, std::chrono::milliseconds(effective_timeout),
-                                               [&wait_state]() { return wait_state.received; });
-                    lock.unlock();
-
-                    notify_context.characteristic.ValueChanged(token);
-                    const auto disable_result = OrbBle::async_get(notify_context.characteristic.WriteClientCharacteristicConfigurationDescriptorWithResultAsync(
-                                                        winrt_gatt::GattClientCharacteristicConfigurationDescriptorValue::None)
-                                                    );
-                    if (disable_result.Status() != winrt_gatt::GattCommunicationStatus::Success) {
-                        throw WinRtFallbackError("Windows fallback failed to disable notifications. Status: " +
-                                                 GattStatusToString(disable_result.Status()));
-                    }
-
-                    if (!received) {
-                        throw WinRtFallbackError("Timed out waiting for a BLE notification or indication.");
-                    }
-
-                    return wait_state.payload;
-                } catch (...) {
-                    try {
-                        notify_context.characteristic.ValueChanged(token);
-                    } catch (...) {
-                    }
-                    try {
-                        OrbBle::async_get(notify_context.characteristic.WriteClientCharacteristicConfigurationDescriptorWithResultAsync(
-                            winrt_gatt::GattClientCharacteristicConfigurationDescriptorValue::None)
-                            );
-                    } catch (...) {
-                    }
-                    throw;
-                }
-            });
-
-        if (!CopyBufferToOutput(session, payload.data(), payload.size(), notify_data, notify_data_size,
-                                "Memory allocation failed while returning BLE notification data.")) {
-            return ORBBLE_STATUS_OPERATION_FAILED;
-        }
-        ClearError(session);
-        return ORBBLE_STATUS_OK;
-    } catch (const WinRtFallbackDeviceNotFound& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_DEVICE_NOT_FOUND;
-    } catch (const WinRtFallbackOperationNotSupported& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    } catch (const OrbBle::WinRT::OperationTimedOut& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_TIMEOUT;
-    } catch (const std::exception& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    }
-}
-
-OrbBleStatus TryWindowsWriteAndWaitForNotificationFallback(
-    Session& session, const char* write_service_uuid, const char* write_characteristic_uuid, const uint8_t* write_data,
-    size_t write_data_size, const char* notify_service_uuid, const char* notify_characteristic_uuid, int timeout_ms,
-    uint8_t** notify_data, size_t* notify_data_size, bool with_response) {
-    uint64_t bluetooth_address = 0;
-    if (!ParseBluetoothAddressNumber(session.peripheral.address(), &bluetooth_address)) {
-        SetError(session, "Windows fallback could not parse the connected BLE device address.");
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    }
-
-    const std::string write_service = TrimCopy(write_service_uuid);
-    const std::string write_characteristic = TrimCopy(write_characteristic_uuid);
-    const std::string notify_service = TrimCopy(notify_service_uuid);
-    const std::string notify_characteristic = TrimCopy(notify_characteristic_uuid);
-    const int effective_timeout = timeout_ms > 0 ? timeout_ms : kDefaultNotificationTimeoutMs;
-
-    try {
-        const std::vector<uint8_t> payload = RunOnFreshWinRtThread(
-            [bluetooth_address, write_service, write_characteristic, write_data, write_data_size, notify_service,
-             notify_characteristic, effective_timeout, with_response]() {
-                const FreshGattCharacteristic notify_context =
-                    OpenFreshGattCharacteristic(bluetooth_address, notify_service, notify_characteristic);
-                const uint32_t notify_properties =
-                    static_cast<uint32_t>(notify_context.characteristic.CharacteristicProperties());
-
-                winrt_gatt::GattClientCharacteristicConfigurationDescriptorValue cccd_value =
-                    winrt_gatt::GattClientCharacteristicConfigurationDescriptorValue::None;
-                if ((notify_properties & static_cast<uint32_t>(winrt_gatt::GattCharacteristicProperties::Notify)) != 0) {
-                    cccd_value = winrt_gatt::GattClientCharacteristicConfigurationDescriptorValue::Notify;
-                } else if ((notify_properties &
-                            static_cast<uint32_t>(winrt_gatt::GattCharacteristicProperties::Indicate)) != 0) {
-                    cccd_value = winrt_gatt::GattClientCharacteristicConfigurationDescriptorValue::Indicate;
-                } else {
-                    throw WinRtFallbackOperationNotSupported(
-                        "The notification characteristic does not support notifications or indications in the Windows fallback path.");
-                }
-
-                NotificationWaitState wait_state;
-                const auto token = notify_context.characteristic.ValueChanged(
-                    [&wait_state](const winrt_gatt::GattCharacteristic&,
-                                  const winrt_gatt::GattValueChangedEventArgs& args) {
-                        std::lock_guard<std::mutex> guard(wait_state.mutex);
-                        if (wait_state.received) {
-                            return;
-                        }
-
-                        wait_state.payload = BufferToVector(args.CharacteristicValue());
-                        wait_state.received = true;
-                        wait_state.cv.notify_all();
-                    });
-
-                try {
-                    const auto cccd_result = OrbBle::async_get(notify_context.characteristic.WriteClientCharacteristicConfigurationDescriptorWithResultAsync(
-                                                     cccd_value)
-                                                 );
-                    if (cccd_result.Status() != winrt_gatt::GattCommunicationStatus::Success) {
-                        throw WinRtFallbackError("Windows fallback failed to enable notifications. Status: " +
-                                                 GattStatusToString(cccd_result.Status()));
-                    }
-
-                    const FreshGattCharacteristic write_context =
-                        OpenFreshGattCharacteristic(bluetooth_address, write_service, write_characteristic);
-                    const uint32_t write_properties =
-                        static_cast<uint32_t>(write_context.characteristic.CharacteristicProperties());
-                    const uint32_t required_property =
-                        with_response ? static_cast<uint32_t>(winrt_gatt::GattCharacteristicProperties::Write)
-                                      : static_cast<uint32_t>(winrt_gatt::GattCharacteristicProperties::WriteWithoutResponse);
-                    if ((write_properties & required_property) == 0) {
-                        throw WinRtFallbackOperationNotSupported(
-                            "The characteristic does not support the requested write mode in the Windows fallback path.");
-                    }
-
-                    try {
-                        const auto write_status =
-                            OrbBle::async_get(write_context.characteristic.WriteValueAsync(BytesToBuffer(write_data, write_data_size),
-                                                 with_response ? winrt_gatt::GattWriteOption::WriteWithResponse
-                                                               : winrt_gatt::GattWriteOption::WriteWithoutResponse)
-                                );
-                        if (write_status != winrt_gatt::GattCommunicationStatus::Success) {
-                            throw WinRtFallbackError("Windows fallback write failed. Status: " +
-                                                     GattStatusToString(write_status));
-                        }
-                    } catch (const winrt::hresult_error& ex) {
-                        if (!(with_response && IsUnexpectedTimeWinRtErrorCode(ex.code().value))) {
-                            throw WinRtFallbackHresultError(ex.code().value, winrt::to_string(ex.message()));
-                        }
-                    }
-
-                    std::unique_lock<std::mutex> lock(wait_state.mutex);
-                    const bool received =
-                        wait_state.cv.wait_for(lock, std::chrono::milliseconds(effective_timeout),
-                                               [&wait_state]() { return wait_state.received; });
-                    lock.unlock();
-
-                    notify_context.characteristic.ValueChanged(token);
-                    const auto disable_result = OrbBle::async_get(notify_context.characteristic.WriteClientCharacteristicConfigurationDescriptorWithResultAsync(
-                                                        winrt_gatt::GattClientCharacteristicConfigurationDescriptorValue::None)
-                                                    );
-                    if (disable_result.Status() != winrt_gatt::GattCommunicationStatus::Success) {
-                        throw WinRtFallbackError("Windows fallback failed to disable notifications. Status: " +
-                                                 GattStatusToString(disable_result.Status()));
-                    }
-
-                    if (!received) {
-                        throw WinRtFallbackError(
-                            "Timed out waiting for a BLE notification or indication after the write operation.");
-                    }
-
-                    return wait_state.payload;
-                } catch (...) {
-                    try {
-                        notify_context.characteristic.ValueChanged(token);
-                    } catch (...) {
-                    }
-                    try {
-                        OrbBle::async_get(notify_context.characteristic.WriteClientCharacteristicConfigurationDescriptorWithResultAsync(
-                            winrt_gatt::GattClientCharacteristicConfigurationDescriptorValue::None)
-                            );
-                    } catch (...) {
-                    }
-                    throw;
-                }
-            });
-
-        if (!CopyBufferToOutput(session, payload.data(), payload.size(), notify_data, notify_data_size,
-                                "Memory allocation failed while returning BLE notification data.")) {
-            return ORBBLE_STATUS_OPERATION_FAILED;
-        }
-        ClearError(session);
-        return ORBBLE_STATUS_OK;
-    } catch (const WinRtFallbackDeviceNotFound& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_DEVICE_NOT_FOUND;
-    } catch (const WinRtFallbackOperationNotSupported& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    } catch (const OrbBle::WinRT::OperationTimedOut& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_TIMEOUT;
-    } catch (const std::exception& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    }
-}
-#endif
 
 void SetError(Session& session, std::string message) {
     DiagnosticLog("set-error", message);
@@ -1527,11 +716,6 @@ void DispatchScanResultCallback(const orb::ble::DeviceInfo& device, bool filter_
 }
 
 bool IsConnectedUnlocked(Session& session) {
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (HasLinuxDirectConnection(session)) {
-        return true;
-    }
-#endif
     return session.peripheral.initialized() && session.peripheral.is_connected();
 }
 
@@ -1539,14 +723,17 @@ bool IsRuntimeReady(Session& session) {
 #if !defined(__ANDROID__)
     (void)session;
 #endif
-#if defined(__linux__) && !defined(__ANDROID__)
-    ConfigureLinuxBackendOnce();
-#endif
 #if defined(__ANDROID__)
-    try {
-        OrbJNI::VM::jvm();
-    } catch (const std::exception& ex) {
-        SetError(session, std::string("Android JVM is not initialized. Call OrbBle_Android_InitializeJavaVM() from JNI_OnLoad first. Details: ") + ex.what());
+    // Native Android: the JNI bridge registers itself when the Kotlin wrapper
+    // calls OrbBleNative.initialize(context); scan/connect report availability
+    // through the bridge's own state. That state is false both when the bridge
+    // was never registered and when the adapter exists but is switched off, so
+    // the message names both rather than sending the reader after the wrong one.
+    if (!orb::ble::AndroidBridgeAvailable()) {
+        SetError(session,
+                 std::string("Android BLE is not available. If OrbBleNative.initialize(context) has already "
+                             "been called, Bluetooth is switched off or has no adapter; enable Bluetooth "
+                             "and retry."));
         return false;
     }
     ConfigureAndroidBackendOnce();
@@ -1555,30 +742,13 @@ bool IsRuntimeReady(Session& session) {
 }
 
 void ResetPeripheralUnlocked(Session& session) {
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (session.linux_direct_connection != nullptr) {
-        session.linux_direct_connection->disconnect();
-        session.linux_direct_connection.reset();
-    }
-#endif
     session.peripheral = ApiPeripheral();
     session.adapter = ApiAdapter();
+    InvalidateSessionServices(session);
     ReleaseSnapshotLeaseUnlocked(session);
 }
 
 OrbBleStatus DisconnectUnlocked(Session& session) {
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (session.linux_direct_connection != nullptr) {
-        DiagnosticTrace("linux-direct-att", "disconnecting " + DescribeLinuxDirectConnectionForLog(session));
-        session.linux_direct_connection->disconnect();
-        session.linux_direct_connection.reset();
-        // This session owns the ATT socket, not a BlueZ D-Bus connection. Do not
-        // query or disconnect BlueZ after closing it; that can block all workers.
-        ResetPeripheralUnlocked(session);
-        ClearError(session);
-        return ORBBLE_STATUS_OK;
-    }
-#endif
     if (!session.peripheral.initialized()) {
         ResetPeripheralUnlocked(session);
         ClearError(session);
@@ -1646,13 +816,6 @@ OrbBleStatus ValidateConnected(Session& session) {
     if (!IsRuntimeReady(session)) {
         return ORBBLE_STATUS_OPERATION_FAILED;
     }
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (HasLinuxDirectConnection(session)) {
-        // A live direct LE ATT link is definitive; the enclosing transaction already
-        // emits its own per-call trace, so stay quiet to keep batch logs readable.
-        return ORBBLE_STATUS_OK;
-    }
-#endif
     if (!session.peripheral.initialized()) {
         const std::string detail = DescribePeripheralStateForLog(session.peripheral);
         DiagnosticLogLazy("validate-connected", [&]() { return "failed, state=" + detail; });
@@ -1661,26 +824,16 @@ OrbBleStatus ValidateConnected(Session& session) {
     }
 
     if (!IsPeripheralReadyWithRetry(session.peripheral)) {
-#if defined(__linux__) && !defined(__ANDROID__)
-        if (TryReconnectLinuxPeripheral(session.peripheral)) {
-            DiagnosticLogLazy("validate-connected", [&]() {
-                return "reconnected, state=" + DescribePeripheralStateForLog(session.peripheral);
-            });
-            return ORBBLE_STATUS_OK;
-        }
-#endif
         const std::string detail = DescribePeripheralStateForLog(session.peripheral);
         DiagnosticLogLazy("validate-connected", [&]() { return "failed, state=" + detail; });
         SetError(session, "No BLE peripheral is currently connected. State: " + detail);
         return ORBBLE_STATUS_NOT_CONNECTED;
     }
 
-#if !defined(__linux__) || defined(__ANDROID__)
 #if defined(_WIN32)
     DiagnosticTrace("validate-connected", "Windows fast-path skipped eager service enumeration");
 #else
-    (void)QueryServicesWithRetry(session.peripheral);
-#endif
+    (void)CachedSessionServices(session);
 #endif
     DiagnosticLogLazy("validate-connected",
                       [&]() { return "ok, state=" + DescribePeripheralStateForLog(session.peripheral); });
@@ -1725,948 +878,6 @@ bool CopyBufferToOutput(Session& session, const void* source, size_t source_size
     return true;
 }
 
-#if defined(__linux__) && !defined(__ANDROID__)
-OrbBle::LinuxBluez::DeviceState CachedLinuxDeviceState(ApiPeripheral& peripheral) {
-    if (!peripheral.initialized()) {
-        return {};
-    }
-    void* device = peripheral.underlying();
-    return ::OrbBle::Config::OrbBluez::use_legacy_bluez_backend
-               ? OrbBle::LinuxBluez::State(static_cast<OrbBluezLegacy::Device*>(device))
-               : OrbBle::LinuxBluez::State(static_cast<OrbBluez::Device*>(device));
-}
-
-template <typename DeviceT>
-bool TryGetLinuxDeviceStateFrom(DeviceT* device, bool* connected, bool* services_resolved, size_t* service_count) {
-    if (device == nullptr) {
-        return false;
-    }
-
-    if (connected != nullptr) {
-        *connected = device->connected();
-    }
-    if (services_resolved != nullptr) {
-        *services_resolved = device->services_resolved();
-    }
-    if (service_count != nullptr) {
-        *service_count = device->services().size();
-    }
-    return true;
-}
-
-bool TryGetLinuxDeviceState(ApiPeripheral& peripheral, bool* connected, bool* services_resolved,
-                            size_t* service_count) {
-    if (!peripheral.initialized()) {
-        return false;
-    }
-
-    void* raw_device = peripheral.underlying();
-    if (raw_device == nullptr) {
-        return false;
-    }
-
-    if (::OrbBle::Config::OrbBluez::use_legacy_bluez_backend) {
-        return TryGetLinuxDeviceStateFrom(static_cast<OrbBluezLegacy::Device*>(raw_device), connected,
-                                          services_resolved, service_count);
-    }
-
-    return TryGetLinuxDeviceStateFrom(static_cast<OrbBluez::Device*>(raw_device), connected, services_resolved,
-                                      service_count);
-}
-
-template <typename ServicePtrT>
-bool ContainsLinuxServiceUuidFromServices(const std::vector<ServicePtrT>& services,
-                                          const std::string* required_service_uuid) {
-    if (required_service_uuid == nullptr || required_service_uuid->empty()) {
-        return !services.empty();
-    }
-
-    const std::string normalized_required = NormalizeLower(*required_service_uuid);
-    for (const auto& service : services) {
-        if (NormalizeLower(service->uuid()) == normalized_required) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-template <typename DeviceT>
-bool TryGetLinuxGattReadyFromDevice(DeviceT* device, const std::string* required_service_uuid, bool* connected,
-                                    bool* gatt_ready, size_t* service_count) {
-    if (device == nullptr) {
-        return false;
-    }
-
-    const bool direct_connected = device->connected();
-    if (connected != nullptr) {
-        *connected = direct_connected;
-    }
-
-    if (!direct_connected) {
-        if (gatt_ready != nullptr) {
-            *gatt_ready = false;
-        }
-        if (service_count != nullptr) {
-            *service_count = 0;
-        }
-        return true;
-    }
-
-    const auto services = device->services();
-    if (service_count != nullptr) {
-        *service_count = services.size();
-    }
-
-    if (gatt_ready != nullptr) {
-        *gatt_ready = ContainsLinuxServiceUuidFromServices(services, required_service_uuid);
-    }
-
-    return true;
-}
-
-bool TryGetLinuxGattReady(ApiPeripheral& peripheral, const std::string* required_service_uuid, bool* connected,
-                          bool* gatt_ready, size_t* service_count) {
-    if (!peripheral.initialized()) {
-        return false;
-    }
-
-    void* raw_device = peripheral.underlying();
-    if (raw_device == nullptr) {
-        return false;
-    }
-
-    try {
-        if (::OrbBle::Config::OrbBluez::use_legacy_bluez_backend) {
-            return TryGetLinuxGattReadyFromDevice(static_cast<OrbBluezLegacy::Device*>(raw_device),
-                                                  required_service_uuid, connected, gatt_ready, service_count);
-        }
-
-        return TryGetLinuxGattReadyFromDevice(static_cast<OrbBluez::Device*>(raw_device), required_service_uuid,
-                                              connected, gatt_ready, service_count);
-    } catch (...) {
-        return false;
-    }
-}
-
-std::string DescribePeripheralStateForLog(ApiPeripheral& peripheral) {
-    std::ostringstream stream;
-    stream << "initialized=" << (peripheral.initialized() ? 1 : 0);
-#if defined(__linux__) && !defined(__ANDROID__)
-    stream << ", backend=" << CurrentLinuxBackendName();
-#endif
-    if (!peripheral.initialized()) {
-        return stream.str();
-    }
-
-    try {
-        stream << ", name=" << peripheral.identifier();
-    } catch (const std::exception& ex) {
-        stream << ", name=<error:" << ex.what() << ">";
-    }
-
-    try {
-        stream << ", address=" << peripheral.address();
-    } catch (const std::exception& ex) {
-        stream << ", address=<error:" << ex.what() << ">";
-    }
-
-#if defined(__linux__) && !defined(__ANDROID__)
-    const auto state = CachedLinuxDeviceState(peripheral);
-    stream << ", bluez_state=cached, raw_connected=";
-    if (state.connected.has_value()) {
-        stream << (*state.connected ? 1 : 0);
-    } else {
-        stream << "unknown";
-    }
-    stream << ", services_resolved=";
-    if (state.services_resolved.has_value()) {
-        stream << (*state.services_resolved ? 1 : 0);
-    } else {
-        stream << "unknown";
-    }
-    stream << ", bluez_service_count=" << state.service_count;
-#else
-    try {
-        stream << ", orbble_is_connected=" << (peripheral.is_connected() ? 1 : 0);
-    } catch (const std::exception& ex) {
-        stream << ", orbble_is_connected=<error:" << ex.what() << ">";
-    }
-#endif
-
-    return stream.str();
-}
-
-bool WaitForLinuxGattReadyWithRetry(ApiPeripheral& peripheral, const std::string* required_service_uuid) {
-    DiagnosticLogLazy("linux-gatt", [&]() {
-        return std::string("wait-start required_service=") +
-               (required_service_uuid != nullptr ? *required_service_uuid : "<any>") + ", state=" +
-               DescribePeripheralStateForLog(peripheral);
-    });
-    for (int attempt = 0; attempt < kLinuxServiceDiscoveryRetryCount; ++attempt) {
-        bool connected = false;
-        bool gatt_ready = false;
-        if (TryGetLinuxGattReady(peripheral, required_service_uuid, &connected, &gatt_ready, nullptr)) {
-            if (!connected) {
-                DiagnosticLogLazy("linux-gatt", [&]() {
-                    return "wait-abort disconnected at attempt=" + std::to_string(attempt) + ", state=" +
-                           DescribePeripheralStateForLog(peripheral);
-                });
-                return false;
-            }
-            if (gatt_ready) {
-                DiagnosticLogLazy("linux-gatt", [&]() {
-                    return "wait-ready attempt=" + std::to_string(attempt) + ", state=" +
-                           DescribePeripheralStateForLog(peripheral);
-                });
-                return true;
-            }
-        }
-
-        DiagnosticLogLazy("linux-gatt", [&]() {
-            return "wait-retry attempt=" + std::to_string(attempt) + ", state=" +
-                   DescribePeripheralStateForLog(peripheral);
-        });
-        std::this_thread::sleep_for(std::chrono::milliseconds(kLinuxServiceDiscoveryRetryDelayMs));
-    }
-
-    bool connected = false;
-    bool gatt_ready = false;
-    const bool ready =
-        TryGetLinuxGattReady(peripheral, required_service_uuid, &connected, &gatt_ready, nullptr) && connected &&
-        gatt_ready;
-    DiagnosticLogLazy("linux-gatt", [&]() {
-        return std::string("wait-finish ready=") + (ready ? "1" : "0") + ", state=" +
-               DescribePeripheralStateForLog(peripheral);
-    });
-    return ready;
-}
-
-template <typename ServicePtrT>
-void AppendLinuxCharacteristicInfos(const ServicePtrT& service, std::vector<OrbBleCharacteristicInfo>* items) {
-    for (auto& characteristic : service->characteristics()) {
-        OrbBleCharacteristicInfo item{};
-        CopyStringToFixed(service->uuid(), item.service_uuid);
-        CopyStringToFixed(characteristic->uuid(), item.characteristic_uuid);
-
-        const std::vector<std::string> flags = characteristic->flags();
-        item.can_read = std::find(flags.begin(), flags.end(), "read") != flags.end() ? 1 : 0;
-        item.can_write_request = std::find(flags.begin(), flags.end(), "write") != flags.end() ? 1 : 0;
-        item.can_write_command =
-            std::find(flags.begin(), flags.end(), "write-without-response") != flags.end() ? 1 : 0;
-        item.can_notify = std::find(flags.begin(), flags.end(), "notify") != flags.end() ? 1 : 0;
-        item.can_indicate = std::find(flags.begin(), flags.end(), "indicate") != flags.end() ? 1 : 0;
-        items->push_back(item);
-    }
-}
-
-template <typename DeviceT>
-std::vector<OrbBleCharacteristicInfo> CollectLinuxCharacteristicsFromDevice(DeviceT* device) {
-    std::vector<OrbBleCharacteristicInfo> items;
-    if (device == nullptr) {
-        return items;
-    }
-
-    for (auto& service : device->services()) {
-        AppendLinuxCharacteristicInfos(service, &items);
-    }
-    return items;
-}
-
-std::vector<OrbBleCharacteristicInfo> CollectLinuxCharacteristics(ApiPeripheral& peripheral) {
-    if (!peripheral.initialized()) {
-        return {};
-    }
-
-    (void)WaitForLinuxGattReadyWithRetry(peripheral, nullptr);
-    DiagnosticLogLazy("linux-characteristics",
-                      [&]() { return "collect-start state=" + DescribePeripheralStateForLog(peripheral); });
-
-    void* raw_device = peripheral.underlying();
-    if (raw_device == nullptr) {
-        return {};
-    }
-
-    if (::OrbBle::Config::OrbBluez::use_legacy_bluez_backend) {
-        auto items = CollectLinuxCharacteristicsFromDevice(static_cast<OrbBluezLegacy::Device*>(raw_device));
-        DiagnosticLogLazy("linux-characteristics", [&]() {
-            return "collect-finish count=" + std::to_string(items.size()) + ", state=" +
-                   DescribePeripheralStateForLog(peripheral);
-        });
-        return items;
-    }
-
-    auto items = CollectLinuxCharacteristicsFromDevice(static_cast<OrbBluez::Device*>(raw_device));
-    DiagnosticLogLazy("linux-characteristics", [&]() {
-        return "collect-finish count=" + std::to_string(items.size()) + ", state=" +
-               DescribePeripheralStateForLog(peripheral);
-    });
-    return items;
-}
-
-template <typename DeviceT>
-uint16_t QueryLinuxMtuFromDevice(DeviceT* device) {
-    if (device == nullptr) {
-        return 0;
-    }
-
-    for (auto& service : device->services()) {
-        for (auto& characteristic : service->characteristics()) {
-            const uint16_t raw_mtu = characteristic->mtu();
-            return raw_mtu > 3 ? static_cast<uint16_t>(raw_mtu - 3) : 0;
-        }
-    }
-
-    return 0;
-}
-
-uint16_t QueryLinuxMtu(ApiPeripheral& peripheral) {
-    if (!peripheral.initialized()) {
-        return 0;
-    }
-
-    (void)WaitForLinuxGattReadyWithRetry(peripheral, nullptr);
-    DiagnosticLogLazy("linux-mtu", [&]() { return "query-start state=" + DescribePeripheralStateForLog(peripheral); });
-
-    void* raw_device = peripheral.underlying();
-    if (raw_device == nullptr) {
-        return 0;
-    }
-
-    if (::OrbBle::Config::OrbBluez::use_legacy_bluez_backend) {
-        const uint16_t mtu = QueryLinuxMtuFromDevice(static_cast<OrbBluezLegacy::Device*>(raw_device));
-        DiagnosticLogLazy("linux-mtu", [&]() {
-            return "query-finish mtu=" + std::to_string(mtu) + ", state=" + DescribePeripheralStateForLog(peripheral);
-        });
-        return mtu;
-    }
-
-    const uint16_t mtu = QueryLinuxMtuFromDevice(static_cast<OrbBluez::Device*>(raw_device));
-    DiagnosticLogLazy("linux-mtu", [&]() {
-        return "query-finish mtu=" + std::to_string(mtu) + ", state=" + DescribePeripheralStateForLog(peripheral);
-    });
-    return mtu;
-}
-
-template <typename DeviceT>
-std::vector<uint8_t> ReadLinuxPayloadFromDevice(DeviceT* device, const std::string& service_uuid,
-                                                const std::string& characteristic_uuid) {
-    auto characteristic = device->get_characteristic(service_uuid, characteristic_uuid);
-    const auto payload = characteristic->read();
-    return std::vector<uint8_t>(payload.begin(), payload.end());
-}
-
-template <typename DeviceT>
-void WriteLinuxPayloadToDevice(DeviceT* device, const std::string& service_uuid, const std::string& characteristic_uuid,
-                               const uint8_t* data, size_t data_size, bool with_response) {
-    auto characteristic = device->get_characteristic(service_uuid, characteristic_uuid);
-    const kvn::bytearray payload(data, data_size);
-    if (with_response) {
-        characteristic->write_request(payload);
-    } else {
-        characteristic->write_command(payload);
-    }
-}
-
-template <typename DeviceT>
-OrbBleStatus WaitForLinuxNotificationOnDevice(Session& session, DeviceT* device, const std::string& service_uuid,
-                                                 const std::string& characteristic_uuid, int timeout_ms,
-                                                 uint8_t** notify_data, size_t* notify_data_size) {
-    auto characteristic = device->get_characteristic(service_uuid, characteristic_uuid);
-    const std::vector<std::string> flags = characteristic->flags();
-    const bool supports_notify = std::find(flags.begin(), flags.end(), "notify") != flags.end();
-    const bool supports_indicate = std::find(flags.begin(), flags.end(), "indicate") != flags.end();
-    if (!supports_notify && !supports_indicate) {
-        SetError(session, "The notification characteristic does not support notifications or indications.");
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    }
-
-    auto wait_state = std::make_shared<NotificationWaitState>();
-    characteristic->set_on_value_changed([wait_state](const auto& payload) {
-        std::lock_guard<std::mutex> guard(wait_state->mutex);
-        if (wait_state->received) {
-            return;
-        }
-
-        wait_state->payload.assign(payload.begin(), payload.end());
-        wait_state->received = true;
-        wait_state->cv.notify_all();
-    });
-
-    bool notifying = false;
-    try {
-        characteristic->start_notify();
-        notifying = true;
-
-        std::unique_lock<std::mutex> state_guard(wait_state->mutex);
-        const bool received = wait_state->cv.wait_for(
-            state_guard, std::chrono::milliseconds(timeout_ms), [wait_state]() { return wait_state->received; });
-        state_guard.unlock();
-
-        characteristic->stop_notify();
-        notifying = false;
-        characteristic->clear_on_value_changed();
-
-        if (!received) {
-            SetError(session, "Timed out waiting for a BLE notification or indication.");
-            return ORBBLE_STATUS_OPERATION_FAILED;
-        }
-
-        if (!CopyBufferToOutput(session, wait_state->payload.data(), wait_state->payload.size(), notify_data,
-                                notify_data_size, "Memory allocation failed while returning BLE notification data.")) {
-            return ORBBLE_STATUS_OPERATION_FAILED;
-        }
-
-        ClearError(session);
-        return ORBBLE_STATUS_OK;
-    } catch (...) {
-        if (notifying) {
-            try {
-                characteristic->stop_notify();
-            } catch (...) {
-            }
-        }
-        try {
-            characteristic->clear_on_value_changed();
-        } catch (...) {
-        }
-        throw;
-    }
-}
-
-OrbBleStatus MapLinuxDirectException(Session& session, const std::exception& ex) {
-    DiagnosticLogLazy("linux-exception", [&]() {
-        return std::string("MapLinuxDirectException: ") + ex.what() + ", state=" +
-               DescribePeripheralStateForLog(session.peripheral);
-    });
-    SetError(session, ex.what());
-
-    if (dynamic_cast<const OrbBluez::Exception::ServiceNotFoundException*>(&ex) != nullptr ||
-        dynamic_cast<const OrbBluez::Exception::CharacteristicNotFoundException*>(&ex) != nullptr ||
-        dynamic_cast<const OrbBluezLegacy::Exception::ServiceNotFoundException*>(&ex) != nullptr ||
-        dynamic_cast<const OrbBluezLegacy::Exception::CharacteristicNotFoundException*>(&ex) != nullptr) {
-        return ORBBLE_STATUS_DEVICE_NOT_FOUND;
-    }
-
-    return ORBBLE_STATUS_OPERATION_FAILED;
-}
-
-OrbBleStatus TryLinuxReadFallback(Session& session, const std::string& service_uuid,
-                                     const std::string& characteristic_uuid, uint8_t** data, size_t* data_size) {
-    if (data == nullptr || data_size == nullptr) {
-        return ORBBLE_STATUS_INVALID_ARGUMENT;
-    }
-
-    *data = nullptr;
-    *data_size = 0;
-
-    try {
-        (void)WaitForLinuxGattReadyWithRetry(session.peripheral, &service_uuid);
-
-        std::vector<uint8_t> payload;
-        if (::OrbBle::Config::OrbBluez::use_legacy_bluez_backend) {
-            payload = ReadLinuxPayloadFromDevice(static_cast<OrbBluezLegacy::Device*>(session.peripheral.underlying()),
-                                                service_uuid, characteristic_uuid);
-        } else {
-            payload = ReadLinuxPayloadFromDevice(static_cast<OrbBluez::Device*>(session.peripheral.underlying()),
-                                                service_uuid, characteristic_uuid);
-        }
-
-        if (!CopyBufferToOutput(session, payload.data(), payload.size(), data, data_size,
-                                "Memory allocation failed while returning BLE read data.")) {
-            return ORBBLE_STATUS_OPERATION_FAILED;
-        }
-        ClearError(session);
-        return ORBBLE_STATUS_OK;
-    } catch (const std::exception& ex) {
-        return MapLinuxDirectException(session, ex);
-    }
-}
-
-OrbBleStatus TryLinuxWriteFallback(Session& session, const std::string& service_uuid,
-                                      const std::string& characteristic_uuid, const uint8_t* data, size_t data_size,
-                                      bool with_response) {
-    try {
-        (void)WaitForLinuxGattReadyWithRetry(session.peripheral, &service_uuid);
-
-        if (::OrbBle::Config::OrbBluez::use_legacy_bluez_backend) {
-            WriteLinuxPayloadToDevice(static_cast<OrbBluezLegacy::Device*>(session.peripheral.underlying()),
-                                      service_uuid, characteristic_uuid, data, data_size, with_response);
-        } else {
-            WriteLinuxPayloadToDevice(static_cast<OrbBluez::Device*>(session.peripheral.underlying()), service_uuid,
-                                      characteristic_uuid, data, data_size, with_response);
-        }
-
-        ClearError(session);
-        return ORBBLE_STATUS_OK;
-    } catch (const std::exception& ex) {
-        return MapLinuxDirectException(session, ex);
-    }
-}
-
-OrbBleStatus TryLinuxWaitForNotificationFallback(Session& session, const std::string& service_uuid,
-                                                    const std::string& characteristic_uuid, int timeout_ms,
-                                                    uint8_t** notify_data, size_t* notify_data_size) {
-    if (notify_data == nullptr || notify_data_size == nullptr) {
-        return ORBBLE_STATUS_INVALID_ARGUMENT;
-    }
-
-    *notify_data = nullptr;
-    *notify_data_size = 0;
-
-    try {
-        (void)WaitForLinuxGattReadyWithRetry(session.peripheral, &service_uuid);
-
-        if (::OrbBle::Config::OrbBluez::use_legacy_bluez_backend) {
-            return WaitForLinuxNotificationOnDevice(
-                session, static_cast<OrbBluezLegacy::Device*>(session.peripheral.underlying()), service_uuid,
-                characteristic_uuid, timeout_ms, notify_data, notify_data_size);
-        }
-
-        return WaitForLinuxNotificationOnDevice(session,
-                                                static_cast<OrbBluez::Device*>(session.peripheral.underlying()),
-                                                service_uuid, characteristic_uuid, timeout_ms, notify_data,
-                                                notify_data_size);
-    } catch (const std::exception& ex) {
-        return MapLinuxDirectException(session, ex);
-    }
-}
-
-bool HasLinuxDirectConnection(const Session& session) {
-    return session.linux_direct_connection != nullptr && session.linux_direct_connection->is_connected();
-}
-
-std::string DescribeLinuxDirectConnectionForLog(const Session& session) {
-    if (!HasLinuxDirectConnection(session)) {
-        return "direct_att=0";
-    }
-
-    std::ostringstream stream;
-    stream << "direct_att=1, address=" << session.linux_direct_connection->address()
-           << ", address_type="
-           << OrbBle::LinuxDirect::AddressTypeName(session.linux_direct_connection->address_type())
-           << ", att_mtu=" << session.linux_direct_connection->att_mtu()
-           << ", payload_mtu=" << session.linux_direct_connection->payload_mtu()
-           << ", characteristic_count=" << session.linux_direct_connection->characteristics().size();
-    return stream.str();
-}
-
-std::vector<OrbBle::LinuxDirect::AddressType> LinuxDirectAddressTypeCandidates(
-    ApiPeripheral& peripheral) {
-    try {
-        switch (peripheral.address_type()) {
-            case orb::ble::AddressType::Public:
-                return {OrbBle::LinuxDirect::AddressType::Public};
-            case orb::ble::AddressType::Random:
-                return {OrbBle::LinuxDirect::AddressType::Random};
-            case orb::ble::AddressType::Unknown:
-            default:
-                break;
-        }
-    } catch (...) {
-    }
-
-    return {OrbBle::LinuxDirect::AddressType::Public, OrbBle::LinuxDirect::AddressType::Random};
-}
-
-bool ConnectLinuxPeripheralWithDirectAtt(Session& session, ApiPeripheral& peripheral, std::string* error) {
-    if (error != nullptr) {
-        error->clear();
-    }
-    if (!peripheral.initialized()) {
-        if (error != nullptr) {
-            *error = "The BLE peripheral is not initialized.";
-        }
-        return false;
-    }
-
-    std::string address;
-    try {
-        address = peripheral.address();
-    } catch (const std::exception& ex) {
-        if (error != nullptr) {
-            *error = ex.what();
-        }
-        return false;
-    }
-
-    auto connection = std::make_unique<OrbBle::LinuxDirect::Connection>();
-    try {
-        const auto candidates = LinuxDirectAddressTypeCandidates(peripheral);
-        std::ostringstream candidate_text;
-        for (size_t index = 0; index < candidates.size(); ++index) {
-            if (index != 0) {
-                candidate_text << ',';
-            }
-            candidate_text << OrbBle::LinuxDirect::AddressTypeName(candidates[index]);
-        }
-        DiagnosticLog("linux-direct-att",
-                      "trying LE ATT socket address=" + address + ", address_types=" + candidate_text.str());
-        connection->connect(address, candidates, kLinuxDirectAttConnectTimeoutMs);
-        session.linux_direct_connection = std::move(connection);
-        DiagnosticLog("linux-direct-att",
-                      "connected via LE ATT socket, " + DescribeLinuxDirectConnectionForLog(session));
-        return true;
-    } catch (const std::exception& ex) {
-        if (error != nullptr) {
-            *error = ex.what();
-        }
-        DiagnosticLog("linux-direct-att", std::string("LE ATT socket connection failed: ") + ex.what());
-        return false;
-    }
-}
-
-std::vector<OrbBleCharacteristicInfo> CollectLinuxDirectCharacteristics(const Session& session) {
-    std::vector<OrbBleCharacteristicInfo> items;
-    if (!HasLinuxDirectConnection(session)) {
-        return items;
-    }
-
-    for (const auto& characteristic : session.linux_direct_connection->characteristics()) {
-        OrbBleCharacteristicInfo item{};
-        CopyStringToFixed(characteristic.service_uuid, item.service_uuid);
-        CopyStringToFixed(characteristic.characteristic_uuid, item.characteristic_uuid);
-        item.can_read = (characteristic.properties & 0x02) != 0 ? 1 : 0;
-        item.can_write_request = (characteristic.properties & 0x08) != 0 ? 1 : 0;
-        item.can_write_command = (characteristic.properties & 0x04) != 0 ? 1 : 0;
-        item.can_notify = (characteristic.properties & 0x10) != 0 ? 1 : 0;
-        item.can_indicate = (characteristic.properties & 0x20) != 0 ? 1 : 0;
-        items.push_back(item);
-    }
-    return items;
-}
-
-uint16_t QueryLinuxDirectMtu(const Session& session) {
-    if (!HasLinuxDirectConnection(session)) {
-        return 0;
-    }
-    return session.linux_direct_connection->payload_mtu();
-}
-
-OrbBleStatus TryLinuxDirectRead(Session& session, const std::string& service_uuid,
-                                   const std::string& characteristic_uuid, uint8_t** data, size_t* data_size,
-                                   int timeout_ms) {
-    if (data == nullptr || data_size == nullptr) {
-        return ORBBLE_STATUS_INVALID_ARGUMENT;
-    }
-
-    *data = nullptr;
-    *data_size = 0;
-    if (!HasLinuxDirectConnection(session)) {
-        SetError(session, "Direct LE ATT connection is not available.");
-        return ORBBLE_STATUS_NOT_CONNECTED;
-    }
-
-    try {
-        const std::vector<uint8_t> payload =
-            session.linux_direct_connection->read(service_uuid, characteristic_uuid,
-                                                  timeout_ms > 0 ? timeout_ms : kLinuxDirectAttTransactionTimeoutMs);
-        if (!CopyBufferToOutput(session, payload.data(), payload.size(), data, data_size,
-                                "Memory allocation failed while returning BLE read data.")) {
-            return ORBBLE_STATUS_OPERATION_FAILED;
-        }
-        ClearError(session);
-        return ORBBLE_STATUS_OK;
-    } catch (const std::exception& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    }
-}
-
-OrbBleStatus TryLinuxDirectWrite(Session& session, const std::string& service_uuid,
-                                    const std::string& characteristic_uuid, const uint8_t* data, size_t data_size,
-                                    bool with_response, int timeout_ms) {
-    if (data == nullptr && data_size != 0) {
-        return ORBBLE_STATUS_INVALID_ARGUMENT;
-    }
-    if (!HasLinuxDirectConnection(session)) {
-        SetError(session, "Direct LE ATT connection is not available.");
-        return ORBBLE_STATUS_NOT_CONNECTED;
-    }
-
-    try {
-        const int effective_timeout = timeout_ms > 0 ? timeout_ms : kLinuxDirectAttTransactionTimeoutMs;
-        if (with_response) {
-            session.linux_direct_connection->write_request(service_uuid, characteristic_uuid, data, data_size,
-                                                           effective_timeout);
-        } else {
-            session.linux_direct_connection->write_command(service_uuid, characteristic_uuid, data, data_size,
-                                                           effective_timeout);
-        }
-        ClearError(session);
-        return ORBBLE_STATUS_OK;
-    } catch (const std::exception& ex) {
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    }
-}
-
-OrbBleStatus TryLinuxDirectWriteRequestAndPollRead(Session& session, const std::string& write_service_uuid,
-                                                      const std::string& write_characteristic_uuid,
-                                                      const uint8_t* write_data, size_t write_data_size,
-                                                      const std::string& read_service_uuid,
-                                                      const std::string& read_characteristic_uuid, int timeout_ms,
-                                                      uint8_t** read_data, size_t* read_data_size) {
-    if (read_data == nullptr || read_data_size == nullptr || (write_data == nullptr && write_data_size != 0)) {
-        return ORBBLE_STATUS_INVALID_ARGUMENT;
-    }
-
-    *read_data = nullptr;
-    *read_data_size = 0;
-
-    const int effective_timeout = timeout_ms > 0 ? timeout_ms : kDefaultPollReadTimeoutMs;
-    const auto started_at = std::chrono::steady_clock::now();
-    const auto deadline = started_at + std::chrono::milliseconds(effective_timeout);
-    const char* command = "protocol";
-    if (write_data_size >= kProtocolCommandIdLength) {
-        if (std::memcmp(write_data, kWifiConfigCommandId, kProtocolCommandIdLength) == 0) {
-            command = kWifiConfigCommandId;
-        } else if (std::memcmp(write_data, kRequestIpCommandId, kProtocolCommandIdLength) == 0) {
-            command = kRequestIpCommandId;
-        }
-    }
-    auto remaining_timeout = [&]() {
-        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-            deadline - std::chrono::steady_clock::now()).count();
-        return static_cast<int>(std::max<int64_t>(1, std::min<int64_t>(remaining,
-                                                                     kLinuxDirectAttTransactionTimeoutMs)));
-    };
-    OrbBleStatus status = ORBBLE_STATUS_OK;
-    auto trace_phase = [&](const char* phase, const std::chrono::steady_clock::time_point& phase_started_at) {
-        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - phase_started_at).count();
-        DiagnosticTrace("linux-direct-att", std::string(command) + " " + phase +
-                                               ", elapsed_ms=" + std::to_string(elapsed) + ", " +
-                                               DescribeLinuxDirectConnectionForLog(session) +
-                                               (status != ORBBLE_STATUS_OK ? ", error=" + session.last_error : ""));
-    };
-    status =
-        TryLinuxDirectWrite(session, write_service_uuid, write_characteristic_uuid, write_data, write_data_size,
-                            true, remaining_timeout());
-    if (status != ORBBLE_STATUS_OK &&
-        session.last_error.find("does not support ATT Write Request") != std::string::npos) {
-        DiagnosticLog("linux-direct-att",
-                      "ATT Write Request is not supported; retrying protocol write as Write Command.");
-        status = TryLinuxDirectWrite(session, write_service_uuid, write_characteristic_uuid, write_data,
-                                     write_data_size, false, remaining_timeout());
-    }
-    trace_phase(status == ORBBLE_STATUS_OK ? "write complete" : "write failed", started_at);
-    if (status != ORBBLE_STATUS_OK) {
-        SetError(session, std::string(command) + " write failed: " + session.last_error);
-        return status;
-    }
-
-    uint32_t read_failure_count = 0;
-    while (std::chrono::steady_clock::now() < deadline) {
-        const auto read_started_at = std::chrono::steady_clock::now();
-        status = TryLinuxDirectRead(session, read_service_uuid, read_characteristic_uuid, read_data, read_data_size,
-                                   remaining_timeout());
-        trace_phase(status == ORBBLE_STATUS_OK ? "read complete" : "read failed", read_started_at);
-        if (status == ORBBLE_STATUS_OK) {
-            read_failure_count = 0;
-            if (*read_data_size > 0) {
-                DiagnosticTrace("linux-direct-att",
-                                "poll-read received bytes=" + std::to_string(*read_data_size) + ", " +
-                                    DescribeLinuxDirectConnectionForLog(session));
-                return ORBBLE_STATUS_OK;
-            }
-
-            std::free(*read_data);
-            *read_data = nullptr;
-            *read_data_size = 0;
-            ClearError(session);
-        } else {
-            // A link-level timeout (errno 110 ETIMEDOUT) is transient under
-            // airtime contention from sibling devices on the same adapter and
-            // clears on a later attempt. A dead link keeps returning errors and
-            // is reported immediately. Retry the read a bounded number of
-            // times within the deadline; every other socket failure fails fast.
-            const bool transient = HasLinuxDirectConnection(session) &&
-                                   session.last_error.find("Connection timed out") != std::string::npos;
-            ++read_failure_count;
-            if (!transient || read_failure_count > kLinuxDirectReadRetryCount) {
-                SetError(session, std::string(command) + " read failed: " + session.last_error);
-                return status;
-            }
-            DiagnosticTrace("linux-direct-att",
-                            std::string(command) + " transient read failure " +
-                                std::to_string(read_failure_count) + "/" +
-                                std::to_string(kLinuxDirectReadRetryCount) + ", retrying: " + session.last_error);
-            const auto now_after_failure = std::chrono::steady_clock::now();
-            if (now_after_failure + std::chrono::milliseconds(kLinuxDirectReadRetryDelayMs) >= deadline) {
-                SetError(session, std::string(command) + " read failed: " + session.last_error);
-                return status;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(kLinuxDirectReadRetryDelayMs));
-            ClearError(session);
-        }
-
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= deadline) {
-            break;
-        }
-
-        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
-        const auto sleep_duration = std::min(std::chrono::milliseconds(kReadPollIntervalMs), remaining);
-        if (sleep_duration.count() > 0) {
-            std::this_thread::sleep_for(sleep_duration);
-        }
-    }
-
-    SetError(session, std::string(command) + " timed out waiting for a non-empty direct LE ATT response.");
-    return ORBBLE_STATUS_OPERATION_FAILED;
-}
-
-OrbBleStatus TryLinuxDirectWaitForNotification(Session& session, const std::string& service_uuid,
-                                                   const std::string& characteristic_uuid, int timeout_ms,
-                                                   uint8_t** notify_data, size_t* notify_data_size) {
-    if (notify_data == nullptr || notify_data_size == nullptr) {
-        return ORBBLE_STATUS_INVALID_ARGUMENT;
-    }
-
-    *notify_data = nullptr;
-    *notify_data_size = 0;
-    if (!HasLinuxDirectConnection(session)) {
-        SetError(session, "Direct LE ATT connection is not available.");
-        return ORBBLE_STATUS_NOT_CONNECTED;
-    }
-
-    bool subscribed = false;
-    try {
-        session.linux_direct_connection->subscribe(service_uuid, characteristic_uuid,
-                                                   kLinuxDirectAttTransactionTimeoutMs);
-        subscribed = true;
-        const std::vector<uint8_t> payload =
-            session.linux_direct_connection->wait_for_notification(service_uuid, characteristic_uuid, timeout_ms);
-        session.linux_direct_connection->unsubscribe(service_uuid, characteristic_uuid,
-                                                     kLinuxDirectAttTransactionTimeoutMs);
-        subscribed = false;
-        if (!CopyBufferToOutput(session, payload.data(), payload.size(), notify_data, notify_data_size,
-                                "Memory allocation failed while returning BLE notification data.")) {
-            return ORBBLE_STATUS_OPERATION_FAILED;
-        }
-        ClearError(session);
-        return ORBBLE_STATUS_OK;
-    } catch (const std::exception& ex) {
-        if (subscribed) {
-            try {
-                session.linux_direct_connection->unsubscribe(service_uuid, characteristic_uuid,
-                                                             kLinuxDirectAttTransactionTimeoutMs);
-            } catch (...) {
-            }
-        }
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    }
-}
-
-OrbBleStatus TryLinuxDirectWriteAndWaitForNotification(
-    Session& session, const std::string& write_service_uuid, const std::string& write_characteristic_uuid,
-    const uint8_t* write_data, size_t write_data_size, const std::string& notify_service_uuid,
-    const std::string& notify_characteristic_uuid, int timeout_ms, uint8_t** notify_data, size_t* notify_data_size,
-    bool with_response) {
-    if (notify_data == nullptr || notify_data_size == nullptr || (write_data == nullptr && write_data_size != 0)) {
-        return ORBBLE_STATUS_INVALID_ARGUMENT;
-    }
-
-    *notify_data = nullptr;
-    *notify_data_size = 0;
-    if (!HasLinuxDirectConnection(session)) {
-        SetError(session, "Direct LE ATT connection is not available.");
-        return ORBBLE_STATUS_NOT_CONNECTED;
-    }
-
-    bool subscribed = false;
-    try {
-        session.linux_direct_connection->subscribe(notify_service_uuid, notify_characteristic_uuid,
-                                                   kLinuxDirectAttTransactionTimeoutMs);
-        subscribed = true;
-        if (with_response) {
-            session.linux_direct_connection->write_request(write_service_uuid, write_characteristic_uuid, write_data,
-                                                           write_data_size, kLinuxDirectAttTransactionTimeoutMs);
-        } else {
-            session.linux_direct_connection->write_command(write_service_uuid, write_characteristic_uuid, write_data,
-                                                           write_data_size, kLinuxDirectAttTransactionTimeoutMs);
-        }
-        const std::vector<uint8_t> payload = session.linux_direct_connection->wait_for_notification(
-            notify_service_uuid, notify_characteristic_uuid, timeout_ms);
-        session.linux_direct_connection->unsubscribe(notify_service_uuid, notify_characteristic_uuid,
-                                                     kLinuxDirectAttTransactionTimeoutMs);
-        subscribed = false;
-        if (!CopyBufferToOutput(session, payload.data(), payload.size(), notify_data, notify_data_size,
-                                "Memory allocation failed while returning BLE notification data.")) {
-            return ORBBLE_STATUS_OPERATION_FAILED;
-        }
-        ClearError(session);
-        return ORBBLE_STATUS_OK;
-    } catch (const std::exception& ex) {
-        if (subscribed) {
-            try {
-                session.linux_direct_connection->unsubscribe(notify_service_uuid, notify_characteristic_uuid,
-                                                             kLinuxDirectAttTransactionTimeoutMs);
-            } catch (...) {
-            }
-        }
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    }
-}
-
-OrbBleStatus TryLinuxDirectWriteAndCollectWifiNotifications(
-    Session& session, const std::string& write_service_uuid, const std::string& write_characteristic_uuid,
-    const uint8_t* write_data, size_t write_data_size, const std::string& notify_service_uuid,
-    const std::string& notify_characteristic_uuid, int first_timeout_ms, std::vector<std::vector<uint8_t>>* frames) {
-    if (frames == nullptr || (write_data == nullptr && write_data_size != 0)) {
-        return ORBBLE_STATUS_INVALID_ARGUMENT;
-    }
-
-    frames->clear();
-    if (!HasLinuxDirectConnection(session)) {
-        SetError(session, "Direct LE ATT connection is not available.");
-        return ORBBLE_STATUS_NOT_CONNECTED;
-    }
-
-    bool subscribed = false;
-    try {
-        session.linux_direct_connection->subscribe(notify_service_uuid, notify_characteristic_uuid,
-                                                   kLinuxDirectAttTransactionTimeoutMs);
-        subscribed = true;
-        session.linux_direct_connection->write_request(write_service_uuid, write_characteristic_uuid, write_data,
-                                                       write_data_size, kLinuxDirectAttTransactionTimeoutMs);
-
-        std::vector<uint8_t> first_frame = session.linux_direct_connection->wait_for_notification(
-            notify_service_uuid, notify_characteristic_uuid, first_timeout_ms);
-        frames->push_back(std::move(first_frame));
-
-        size_t expected_count = 1;
-        if (frames->front().size() >= kWifiScanFrameHeaderLength) {
-            expected_count = static_cast<size_t>(frames->front()[7]) |
-                             (static_cast<size_t>(frames->front()[8]) << 8u);
-        }
-        while (expected_count > 1 && frames->size() < expected_count) {
-            frames->push_back(session.linux_direct_connection->wait_for_notification(
-                notify_service_uuid, notify_characteristic_uuid, kWifiScanNextFragmentTimeoutMs));
-        }
-
-        session.linux_direct_connection->unsubscribe(notify_service_uuid, notify_characteristic_uuid,
-                                                     kLinuxDirectAttTransactionTimeoutMs);
-        subscribed = false;
-        ClearError(session);
-        return ORBBLE_STATUS_OK;
-    } catch (const std::exception& ex) {
-        if (subscribed) {
-            try {
-                session.linux_direct_connection->unsubscribe(notify_service_uuid, notify_characteristic_uuid,
-                                                             kLinuxDirectAttTransactionTimeoutMs);
-            } catch (...) {
-            }
-        }
-        frames->clear();
-        SetError(session, ex.what());
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    }
-}
-#else
 std::string DescribePeripheralStateForLog(ApiPeripheral& peripheral) {
     std::ostringstream stream;
     stream << "initialized=" << (peripheral.initialized() ? 1 : 0);
@@ -2694,51 +905,6 @@ std::string DescribePeripheralStateForLog(ApiPeripheral& peripheral) {
 
     return stream.str();
 }
-
-std::vector<OrbBleCharacteristicInfo> CollectLinuxCharacteristics(ApiPeripheral& peripheral) {
-    (void)peripheral;
-    return {};
-}
-
-uint16_t QueryLinuxMtu(ApiPeripheral& peripheral) {
-    (void)peripheral;
-    return 0;
-}
-
-OrbBleStatus TryLinuxReadFallback(Session& session, const std::string& service_uuid,
-                                     const std::string& characteristic_uuid, uint8_t** data, size_t* data_size) {
-    (void)session;
-    (void)service_uuid;
-    (void)characteristic_uuid;
-    (void)data;
-    (void)data_size;
-    return ORBBLE_STATUS_OPERATION_FAILED;
-}
-
-OrbBleStatus TryLinuxWriteFallback(Session& session, const std::string& service_uuid,
-                                      const std::string& characteristic_uuid, const uint8_t* data, size_t data_size,
-                                      bool with_response) {
-    (void)session;
-    (void)service_uuid;
-    (void)characteristic_uuid;
-    (void)data;
-    (void)data_size;
-    (void)with_response;
-    return ORBBLE_STATUS_OPERATION_FAILED;
-}
-
-OrbBleStatus TryLinuxWaitForNotificationFallback(Session& session, const std::string& service_uuid,
-                                                    const std::string& characteristic_uuid, int timeout_ms,
-                                                    uint8_t** notify_data, size_t* notify_data_size) {
-    (void)session;
-    (void)service_uuid;
-    (void)characteristic_uuid;
-    (void)timeout_ms;
-    (void)notify_data;
-    (void)notify_data_size;
-    return ORBBLE_STATUS_OPERATION_FAILED;
-}
-#endif
 
 bool ContainsServiceUuid(std::vector<orb::ble::ServiceInfo>& services, const std::string* required_service_uuid) {
     if (required_service_uuid == nullptr || required_service_uuid->empty()) {
@@ -2761,41 +927,11 @@ bool IsPeripheralReadyWithRetry(ApiPeripheral& peripheral) {
         return false;
     }
 
-#if defined(__linux__) && !defined(__ANDROID__)
-    auto is_linux_ready = [&peripheral]() {
-        bool connected = false;
-        if (TryGetLinuxDeviceState(peripheral, &connected, nullptr, nullptr)) {
-            // Only gate on the underlying BlueZ link state here. GATT service discovery is
-            // handled separately, because the service tree can lag behind connection events.
-            return connected;
-        }
-
-        return peripheral.is_connected();
-    };
-
-    if (is_linux_ready()) {
-        DiagnosticLogLazy("ready-check",
-                          [&]() { return "linux-ready immediate, state=" + DescribePeripheralStateForLog(peripheral); });
-        return true;
-    }
-
-    for (int attempt = 0; attempt < kLinuxConnectedRetryCount; ++attempt) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(kLinuxConnectedRetryDelayMs));
-        if (is_linux_ready()) {
-            DiagnosticLogLazy("ready-check", [&]() {
-                return "linux-ready after retry attempt=" + std::to_string(attempt) + ", state=" +
-                       DescribePeripheralStateForLog(peripheral);
-            });
-            return true;
-        }
-    }
-#else
     if (peripheral.is_connected()) {
         DiagnosticLogLazy("ready-check",
                           [&]() { return "connected immediate, state=" + DescribePeripheralStateForLog(peripheral); });
         return true;
     }
-#endif
 
     DiagnosticLogLazy("ready-check",
                       [&]() { return "not ready, state=" + DescribePeripheralStateForLog(peripheral); });
@@ -2809,7 +945,9 @@ bool IsPeripheralStableAfterConnect(ApiPeripheral& peripheral) {
         return false;
     }
 
-    for (int attempt = 0; attempt < kWindowsConnectionStabilityCheckCount; ++attempt) {
+    // Fast probe: a healthy peripheral answers is_connected() immediately, so the
+    // first two checks reject a link that never came up with only one short delay.
+    for (int attempt = 0; attempt < kWindowsConnectionStabilityFastChecks; ++attempt) {
         if (!peripheral.is_connected()) {
             DiagnosticLogLazy("connect-stability", [&]() {
                 return "disconnected at check=" + std::to_string(attempt + 1) + ", state=" +
@@ -2817,9 +955,21 @@ bool IsPeripheralStableAfterConnect(ApiPeripheral& peripheral) {
             });
             return false;
         }
-
-        if (attempt + 1 < kWindowsConnectionStabilityCheckCount) {
+        if (attempt + 1 < kWindowsConnectionStabilityFastChecks) {
             std::this_thread::sleep_for(std::chrono::milliseconds(kWindowsConnectionStabilityCheckDelayMs));
+        }
+    }
+    // Fallback window: the fast probe drops a link that dies within a few
+    // milliseconds; the remaining checks keep the original tolerance for devices
+    // that drop a moment later, at the original 100 ms cadence.
+    for (int attempt = kWindowsConnectionStabilityFastChecks; attempt < kWindowsConnectionStabilitySlowChecks; ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(kWindowsConnectionStabilitySlowDelayMs));
+        if (!peripheral.is_connected()) {
+            DiagnosticLogLazy("connect-stability", [&]() {
+                return "disconnected at check=" + std::to_string(attempt + 1) + ", state=" +
+                       DescribePeripheralStateForLog(peripheral);
+            });
+            return false;
         }
     }
 
@@ -2828,673 +978,6 @@ bool IsPeripheralStableAfterConnect(ApiPeripheral& peripheral) {
     return true;
 #else
     return IsPeripheralReadyWithRetry(peripheral);
-#endif
-}
-
-bool WaitForLinuxDiscoveryToStop(ApiAdapter& adapter) {
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (!adapter.initialized() || adapter.underlying() == nullptr) {
-        DiagnosticTrace("linux-connect", "adapter is not initialized while waiting for discovery to stop");
-        return false;
-    }
-
-    const auto started_at = std::chrono::steady_clock::now();
-    bool stopped = false;
-    try {
-        void* raw_adapter = adapter.underlying();
-        const auto timeout = std::chrono::milliseconds(kLinuxDiscoveryStopTimeoutMs);
-        const auto interval = std::chrono::milliseconds(kLinuxConnectedRetryDelayMs);
-        stopped = ::OrbBle::Config::OrbBluez::use_legacy_bluez_backend
-                      ? OrbBle::LinuxBluez::WaitForDiscoveryStop(
-                            static_cast<OrbBluezLegacy::Adapter*>(raw_adapter), timeout, interval)
-                      : OrbBle::LinuxBluez::WaitForDiscoveryStop(
-                            static_cast<OrbBluez::Adapter*>(raw_adapter), timeout, interval);
-    } catch (const std::exception& ex) {
-        DiagnosticTrace("linux-connect", std::string("failed to read cached Adapter1.Discovering: ") + ex.what());
-        return false;
-    }
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() - started_at).count();
-    DiagnosticTrace("linux-connect", std::string(stopped ? "Adapter1.Discovering is false" :
-                                                           "Adapter1.Discovering remained true or unknown") +
-                                         ", cached_state=1, elapsed_ms=" + std::to_string(elapsed));
-    return stopped;
-#else
-    (void)adapter;
-    return true;
-#endif
-}
-
-template <typename DeviceT>
-void DisconnectLinuxDeviceDirect(DeviceT* device) {
-    if (device != nullptr) {
-        device->disconnect();
-    }
-}
-
-bool PrepareFreshLinuxConnection(ApiPeripheral& peripheral) {
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (!peripheral.initialized()) {
-        return false;
-    }
-
-    auto state = CachedLinuxDeviceState(peripheral);
-    if (!state.connected.has_value()) {
-        DiagnosticTrace("linux-connect", "cached BlueZ connection state is unavailable before connect");
-        return true;
-    }
-    if (!*state.connected) {
-        return true;
-    }
-
-    DiagnosticLogLazy("linux-connect", [&]() {
-        return "existing BlueZ connection detected; forcing a fresh connection, state=" +
-               DescribePeripheralStateForLog(peripheral);
-    });
-
-    try {
-        // The direct ATT path has no OrbBle characteristic subscriptions to
-        // clean up. Avoid its synchronous is_connected() check before disconnect.
-        void* device = peripheral.underlying();
-        if (::OrbBle::Config::OrbBluez::use_legacy_bluez_backend) {
-            DisconnectLinuxDeviceDirect(static_cast<OrbBluezLegacy::Device*>(device));
-        } else {
-            DisconnectLinuxDeviceDirect(static_cast<OrbBluez::Device*>(device));
-        }
-    } catch (const std::exception& ex) {
-        DiagnosticLogLazy("linux-connect", [&]() {
-            return std::string("BlueZ disconnect failed=") + ex.what() + ", state=" +
-                   DescribePeripheralStateForLog(peripheral);
-        });
-    }
-
-    for (int attempt = 0; attempt < kLinuxConnectedRetryCount; ++attempt) {
-        state = CachedLinuxDeviceState(peripheral);
-        if (state.connected.has_value() && !*state.connected) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(kLinuxConnectedRetryDelayMs));
-            DiagnosticLogLazy("linux-connect", [&]() {
-                return "existing connection cleared, state=" + DescribePeripheralStateForLog(peripheral);
-            });
-            return true;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(kLinuxConnectedRetryDelayMs));
-    }
-
-    DiagnosticLogLazy("linux-connect", [&]() {
-        return "existing connection did not disconnect, state=" + DescribePeripheralStateForLog(peripheral);
-    });
-    return false;
-#else
-    (void)peripheral;
-    return true;
-#endif
-}
-
-/* A direct ATT connect that times out races the controller: the peer may have
- * accepted the link in the instant between the poll deadline and close(2),
- * leaving an ACL link the peer believes is live (it then stops advertising and
- * every later attempt times out against an invisible device). Best effort: two
- * BlueZ disconnect passes bracket the window in which the kernel can still
- * surface the completed link. A device without a link answers
- * Error.NotConnected, which is expected here and only costs a D-Bus round trip. */
-void ClearStaleLinuxLinkAfterDirectAttTimeout(ApiPeripheral& peripheral, const std::string& direct_att_error) {
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (direct_att_error.find("Timed out waiting for the Bluetooth socket") == std::string::npos) {
-        return;
-    }
-    std::string address;
-    try {
-        address = peripheral.address();
-    } catch (...) {
-    }
-    if (address.empty()) {
-        address = "<unknown>";
-    }
-    DiagnosticTrace("linux-connect",
-                    "direct ATT connect timed out; sweeping for a stale controller-side link, address=" + address);
-    void* device = peripheral.underlying();
-    if (device == nullptr) {
-        DiagnosticTrace("linux-connect",
-                        "post-timeout link sweep skipped: no underlying BlueZ device, address=" + address);
-        return;
-    }
-    const auto disconnect_pass = [device, &address](const char* pass) {
-        try {
-            if (::OrbBle::Config::OrbBluez::use_legacy_bluez_backend) {
-                DisconnectLinuxDeviceDirect(static_cast<OrbBluezLegacy::Device*>(device));
-            } else {
-                DisconnectLinuxDeviceDirect(static_cast<OrbBluez::Device*>(device));
-            }
-            DiagnosticTrace("linux-connect",
-                            std::string("post-timeout disconnect pass ") + pass + " completed, address=" + address);
-        } catch (const std::exception& ex) {
-            DiagnosticTrace("linux-connect", std::string("post-timeout disconnect pass ") + pass +
-                                                 " found no link or failed: " + ex.what() + ", address=" + address);
-        }
-    };
-    disconnect_pass("1");
-    std::this_thread::sleep_for(std::chrono::milliseconds(kLinuxPostTimeoutLinkSweepDelayMs));
-    disconnect_pass("2");
-#else
-    (void)peripheral;
-    (void)direct_att_error;
-#endif
-}
-
-template <typename DeviceT>
-void ConnectLinuxDeviceDirect(DeviceT* device) {
-    if (device == nullptr) {
-        throw std::runtime_error("The underlying BlueZ device is null.");
-    }
-    if (!device->prefer_low_energy_bearer()) {
-        DiagnosticTrace("linux-connect",
-                        "BlueZ did not accept optional Device1.PreferredBearer=le; relying on the LE-only scan as the latest seen bearer.");
-    }
-    device->connect();
-}
-
-bool ConnectLinuxPeripheralWithBluetoothctl(ApiPeripheral& peripheral, std::string* error) {
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (error != nullptr) {
-        error->clear();
-    }
-
-    std::string address;
-    try {
-        address = peripheral.address();
-    } catch (const std::exception& ex) {
-        if (error != nullptr) {
-            *error = ex.what();
-        }
-        return false;
-    }
-
-    DiagnosticTrace("linux-bluetoothctl", "starting interactive bluetoothctl for address=" + address);
-    int command_pipe[2] = {-1, -1};
-    if (pipe(command_pipe) != 0) {
-        if (error != nullptr) {
-            *error = std::string("pipe() failed: ") + std::strerror(errno);
-        }
-        return false;
-    }
-
-    const pid_t child_pid = fork();
-    if (child_pid < 0) {
-        close(command_pipe[0]);
-        close(command_pipe[1]);
-        if (error != nullptr) {
-            *error = std::string("fork() failed: ") + std::strerror(errno);
-        }
-        return false;
-    }
-    if (child_pid == 0) {
-        close(command_pipe[1]);
-        if (dup2(command_pipe[0], STDIN_FILENO) < 0) {
-            _exit(126);
-        }
-        close(command_pipe[0]);
-        const long max_fd = sysconf(_SC_OPEN_MAX);
-        for (long fd = 3; fd < max_fd; ++fd) {
-            close(static_cast<int>(fd));
-        }
-        execlp("bluetoothctl", "bluetoothctl", static_cast<char*>(nullptr));
-        _exit(127);
-    }
-    close(command_pipe[0]);
-
-    bool child_running = true;
-    int child_status = 0;
-    std::string child_result = "still running";
-    const std::string connect_command = "connect " + address + "\n";
-    int command_attempt = 0;
-    auto next_command_time =
-        std::chrono::steady_clock::now() + std::chrono::milliseconds(kLinuxBluetoothctlAgentSettleMs);
-    const auto deadline =
-        std::chrono::steady_clock::now() + std::chrono::milliseconds(kLinuxBluetoothctlTimeoutMs);
-    int poll_count = 0;
-
-    while (std::chrono::steady_clock::now() < deadline) {
-        if (child_running) {
-            const pid_t wait_result = waitpid(child_pid, &child_status, WNOHANG);
-            if (wait_result == child_pid) {
-                child_running = false;
-                if (WIFEXITED(child_status)) {
-                    child_result = "exit_code=" + std::to_string(WEXITSTATUS(child_status));
-                } else if (WIFSIGNALED(child_status)) {
-                    child_result = "signal=" + std::to_string(WTERMSIG(child_status));
-                } else {
-                    child_result = "finished";
-                }
-            } else if (wait_result < 0 && errno != EINTR) {
-                child_running = false;
-                child_result = std::string("waitpid failed: ") + std::strerror(errno);
-            }
-        }
-
-        const auto now = std::chrono::steady_clock::now();
-        if (child_running && command_attempt < kLinuxBluetoothctlCommandAttemptCount && now >= next_command_time) {
-            const ssize_t written = write(command_pipe[1], connect_command.data(), connect_command.size());
-            if (written == static_cast<ssize_t>(connect_command.size())) {
-                ++command_attempt;
-                DiagnosticTrace("linux-bluetoothctl",
-                                "sent connect command attempt=" + std::to_string(command_attempt));
-                next_command_time = now + std::chrono::milliseconds(kLinuxBluetoothctlCommandRetryMs);
-            } else {
-                child_result = written < 0 ? std::string("write failed: ") + std::strerror(errno)
-                                           : "partial command write";
-                break;
-            }
-        }
-
-        bool connected = false;
-        bool gatt_ready = false;
-        if (TryGetLinuxGattReady(peripheral, nullptr, &connected, &gatt_ready, nullptr) && connected && gatt_ready &&
-            poll_count % 5 == 0 && ProbeLinuxGattConnection(peripheral)) {
-            if (command_pipe[1] >= 0) {
-                close(command_pipe[1]);
-                command_pipe[1] = -1;
-            }
-            if (child_running) {
-                kill(child_pid, SIGTERM);
-                (void)waitpid(child_pid, &child_status, 0);
-            }
-            DiagnosticLogLazy("linux-bluetoothctl", [&]() {
-                return "bluetoothctl connection became GATT-ready, state=" +
-                       DescribePeripheralStateForLog(peripheral);
-            });
-            return true;
-        }
-
-        if (!child_running && WIFEXITED(child_status) && WEXITSTATUS(child_status) == 127) {
-            break;
-        }
-        ++poll_count;
-        std::this_thread::sleep_for(std::chrono::milliseconds(kLinuxServiceDiscoveryRetryDelayMs));
-    }
-
-    if (command_pipe[1] >= 0) {
-        close(command_pipe[1]);
-    }
-    if (child_running) {
-        kill(child_pid, SIGTERM);
-        (void)waitpid(child_pid, &child_status, 0);
-        child_result = "timed out";
-    }
-
-    if (error != nullptr) {
-        *error = "bluetoothctl did not produce a GATT-ready connection (" + child_result + ").";
-    }
-    DiagnosticLogLazy("linux-bluetoothctl", [&]() {
-        return "bluetoothctl fallback failed result=" + child_result +
-               ", state=" + DescribePeripheralStateForLog(peripheral);
-    });
-    return false;
-#else
-    (void)peripheral;
-    if (error != nullptr) {
-        *error = "bluetoothctl fallback is only available on Linux.";
-    }
-    return false;
-#endif
-}
-
-std::vector<std::string> LinuxAddressTypeCandidates(ApiPeripheral& peripheral) {
-    try {
-        switch (peripheral.address_type()) {
-            case orb::ble::AddressType::Public:
-                return {"public"};
-            case orb::ble::AddressType::Random:
-                return {"random"};
-            case orb::ble::AddressType::Unknown:
-            default:
-                break;
-        }
-    } catch (...) {
-    }
-
-    return {"public", "random"};
-}
-
-bool ConnectLinuxPeripheralWithAdapterConnectDevice(ApiPeripheral& peripheral, ApiAdapter* adapter,
-                                                    std::string* error) {
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (error != nullptr) {
-        error->clear();
-    }
-    if (adapter == nullptr || !adapter->initialized() || adapter->underlying() == nullptr) {
-        if (error != nullptr) {
-            *error = "No initialized adapter is available for BlueZ Adapter1.ConnectDevice.";
-        }
-        return false;
-    }
-    if (::OrbBle::Config::OrbBluez::use_legacy_bluez_backend) {
-        if (error != nullptr) {
-            *error = "Adapter1.ConnectDevice is only implemented for the orbbluez backend.";
-        }
-        return false;
-    }
-
-    std::string address;
-    try {
-        address = peripheral.address();
-    } catch (const std::exception& ex) {
-        if (error != nullptr) {
-            *error = ex.what();
-        }
-        return false;
-    }
-
-    std::string last_error;
-    auto* raw_adapter = static_cast<OrbBluez::Adapter*>(adapter->underlying());
-    for (const auto& address_type : LinuxAddressTypeCandidates(peripheral)) {
-        try {
-            DiagnosticTrace("linux-connect",
-                            "trying Adapter1.ConnectDevice address=" + address + ", address_type=" + address_type);
-            const std::string device_path = raw_adapter->connect_device(address, address_type);
-            DiagnosticTrace("linux-connect", "Adapter1.ConnectDevice returned path=" + device_path);
-            return true;
-        } catch (const std::exception& ex) {
-            last_error = ex.what();
-            DiagnosticTrace("linux-connect", "Adapter1.ConnectDevice failed address_type=" + address_type +
-                                                 ", error=" + last_error);
-        }
-    }
-
-    if (error != nullptr) {
-        *error = last_error.empty() ? "Adapter1.ConnectDevice failed for all LE address types." : last_error;
-    }
-    return false;
-#else
-    (void)peripheral;
-    (void)adapter;
-    if (error != nullptr) {
-        *error = "Adapter1.ConnectDevice is only available on Linux.";
-    }
-    return false;
-#endif
-}
-
-bool ConnectLinuxPeripheralWithRetry(ApiPeripheral& peripheral, std::string* error, ApiAdapter* adapter) {
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (error != nullptr) {
-        error->clear();
-    }
-    if (!peripheral.initialized() || peripheral.underlying() == nullptr) {
-        if (error != nullptr) {
-            *error = "The BLE peripheral is not initialized.";
-        }
-        return false;
-    }
-
-    std::string connect_device_error;
-    if (ConnectLinuxPeripheralWithAdapterConnectDevice(peripheral, adapter, &connect_device_error)) {
-        for (int state_attempt = 0; state_attempt < kLinuxServiceDiscoveryRetryCount; ++state_attempt) {
-            bool connected = false;
-            bool gatt_ready = false;
-            if (TryGetLinuxGattReady(peripheral, nullptr, &connected, &gatt_ready, nullptr) && gatt_ready &&
-                ProbeLinuxGattConnection(peripheral)) {
-                DiagnosticLogLazy("linux-connect", [&]() {
-                    return "Adapter1.ConnectDevice produced a GATT-ready connection, state=" +
-                           DescribePeripheralStateForLog(peripheral);
-                });
-                return true;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(kLinuxServiceDiscoveryRetryDelayMs));
-        }
-        connect_device_error = "Adapter1.ConnectDevice returned but no usable GATT tree became available.";
-        DiagnosticLogLazy("linux-connect", [&]() {
-            return "Adapter1.ConnectDevice did not become GATT-ready, state=" +
-                   DescribePeripheralStateForLog(peripheral);
-        });
-        (void)PrepareFreshLinuxConnection(peripheral);
-    }
-
-    DiagnosticTrace("linux-connect", "trying direct Device1.Connect with PreferredBearer=le");
-    std::string last_error = connect_device_error.empty()
-                                 ? "BlueZ Device1.Connect was not attempted."
-                                 : "Adapter1.ConnectDevice failed: " + connect_device_error;
-    for (int attempt = 0; attempt < kLinuxDirectConnectAttemptCount; ++attempt) {
-        bool connect_call_succeeded = false;
-        bool connect_in_progress = false;
-        try {
-            void* raw_device = peripheral.underlying();
-            if (::OrbBle::Config::OrbBluez::use_legacy_bluez_backend) {
-                ConnectLinuxDeviceDirect(static_cast<OrbBluezLegacy::Device*>(raw_device));
-            } else {
-                ConnectLinuxDeviceDirect(static_cast<OrbBluez::Device*>(raw_device));
-            }
-            connect_call_succeeded = true;
-            last_error = "BlueZ Device1.Connect returned, but no GATT services became available.";
-        } catch (const std::exception& ex) {
-            last_error = ex.what();
-            connect_in_progress = last_error.find("org.bluez.Error.InProgress") != std::string::npos;
-            DiagnosticLogLazy("linux-connect", [&]() {
-                return "Device1.Connect attempt=" + std::to_string(attempt + 1) + " failed=" + last_error +
-                       ", state=" + DescribePeripheralStateForLog(peripheral);
-            });
-        }
-
-        bool saw_connected = false;
-        for (int state_attempt = 0; state_attempt < kLinuxServiceDiscoveryRetryCount; ++state_attempt) {
-            bool connected = false;
-            bool gatt_ready = false;
-            if (TryGetLinuxGattReady(peripheral, nullptr, &connected, &gatt_ready, nullptr)) {
-                if (gatt_ready) {
-                    saw_connected = connected;
-                    if (ProbeLinuxGattConnection(peripheral)) {
-                        DiagnosticLogLazy("linux-connect", [&]() {
-                            return "Device1.Connect passed active GATT probe at attempt=" +
-                                   std::to_string(attempt + 1) + ", state=" +
-                                   DescribePeripheralStateForLog(peripheral);
-                        });
-                        return true;
-                    }
-                    last_error = "BlueZ exposed cached GATT services, but ReadValue reported Not connected.";
-                    break;
-                }
-
-                if (connected) {
-                    saw_connected = true;
-                    if (connect_in_progress && state_attempt + 1 >= kLinuxInProgressGattGraceCount) {
-                        break;
-                    }
-                } else if (saw_connected || state_attempt + 1 >= kLinuxConnectedRetryCount) {
-                    break;
-                }
-            } else if (state_attempt + 1 >= kLinuxConnectedRetryCount) {
-                break;
-            }
-
-            std::this_thread::sleep_for(std::chrono::milliseconds(kLinuxServiceDiscoveryRetryDelayMs));
-        }
-
-        if (saw_connected) {
-            last_error = "BlueZ Connected became true, but no GATT services appeared before the link disconnected.";
-        } else if (connect_call_succeeded) {
-            last_error = "BlueZ Device1.Connect returned, but Connected remained false.";
-        }
-
-        bool raw_connected = false;
-        if (TryGetLinuxDeviceState(peripheral, &raw_connected, nullptr, nullptr) && raw_connected) {
-            DiagnosticLogLazy("linux-connect", [&]() {
-                return "clearing non-GATT connection after attempt=" + std::to_string(attempt + 1) +
-                       ", state=" + DescribePeripheralStateForLog(peripheral);
-            });
-            if (!PrepareFreshLinuxConnection(peripheral)) {
-                DiagnosticLogLazy("linux-connect", [&]() {
-                    return "failed to clear non-GATT connection after attempt=" + std::to_string(attempt + 1) +
-                           ", state=" + DescribePeripheralStateForLog(peripheral);
-                });
-                break;
-            }
-        }
-
-        if (attempt + 1 < kLinuxDirectConnectAttemptCount) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(kLinuxPostScanSettleDelayMs));
-        }
-    }
-
-    DiagnosticLogLazy("linux-connect", [&]() {
-        return "Device1.Connect exhausted retries, last_error=" + last_error +
-               ", state=" + DescribePeripheralStateForLog(peripheral);
-    });
-
-    if (IsTruthyEnvValue(std::getenv("ORBBLE_LINUX_ALLOW_BLUETOOTHCTL_FALLBACK"))) {
-        std::string bluetoothctl_error;
-        if (ConnectLinuxPeripheralWithBluetoothctl(peripheral, &bluetoothctl_error)) {
-            return true;
-        }
-        last_error += "; bluetoothctl fallback failed: " + bluetoothctl_error;
-    } else {
-        last_error +=
-            "; bluetoothctl fallback skipped because bluetoothctl connect cannot force the LE bearer on dual-mode devices";
-    }
-
-    DiagnosticLogLazy("linux-connect", [&]() {
-        return "all Linux connection paths failed, last_error=" + last_error +
-               ", state=" + DescribePeripheralStateForLog(peripheral);
-    });
-
-    if (error != nullptr) {
-        *error = last_error;
-    }
-    return false;
-#else
-    (void)peripheral;
-    (void)adapter;
-    if (error != nullptr) {
-        *error = "Direct BlueZ connection is only available on Linux.";
-    }
-    return false;
-#endif
-}
-
-bool TryReconnectLinuxPeripheral(ApiPeripheral& peripheral) {
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (!peripheral.initialized()) {
-        return false;
-    }
-
-    DiagnosticLogLazy("linux-reconnect", [&]() {
-        return "reconnect-start state=" + DescribePeripheralStateForLog(peripheral);
-    });
-
-    if (!PrepareFreshLinuxConnection(peripheral)) {
-        DiagnosticLogLazy("linux-reconnect", [&]() {
-            return "reconnect-prepare-failed state=" + DescribePeripheralStateForLog(peripheral);
-        });
-        return false;
-    }
-
-    std::string connect_error;
-    if (!ConnectLinuxPeripheralWithRetry(peripheral, &connect_error)) {
-        DiagnosticLogLazy("linux-reconnect", [&]() {
-            return "reconnect-error=" + connect_error + ", state=" +
-                   DescribePeripheralStateForLog(peripheral);
-        });
-        return false;
-    }
-
-    const bool ready = WaitForLinuxGattReadyWithRetry(peripheral, nullptr);
-    DiagnosticLogLazy("linux-reconnect", [&]() {
-        return std::string("reconnect-finish ready=") + (ready ? "1" : "0") + ", state=" +
-               DescribePeripheralStateForLog(peripheral);
-    });
-    return ready;
-#else
-    (void)peripheral;
-    return false;
-#endif
-}
-
-bool TryRecoverLinuxGattReadyAfterConnect(ApiPeripheral& peripheral) {
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (!peripheral.initialized()) {
-        return false;
-    }
-
-    DiagnosticLogLazy("linux-gatt",
-                      [&]() { return "recover-start state=" + DescribePeripheralStateForLog(peripheral); });
-
-    if (!PrepareFreshLinuxConnection(peripheral)) {
-        DiagnosticLogLazy("linux-gatt", [&]() {
-            return "recover-disconnect-failed state=" + DescribePeripheralStateForLog(peripheral);
-        });
-        return false;
-    }
-
-    std::string connect_error;
-    if (!ConnectLinuxPeripheralWithRetry(peripheral, &connect_error)) {
-        DiagnosticLogLazy("linux-gatt", [&]() {
-            return "recover-connect-error=" + connect_error + ", state=" +
-                   DescribePeripheralStateForLog(peripheral);
-        });
-        return false;
-    }
-
-    const bool ready = WaitForLinuxGattReadyWithRetry(peripheral, nullptr);
-    DiagnosticLogLazy("linux-gatt", [&]() {
-        return std::string("recover-finish ready=") + (ready ? "1" : "0") + ", state=" +
-               DescribePeripheralStateForLog(peripheral);
-    });
-    return ready;
-#else
-    (void)peripheral;
-    return false;
-#endif
-}
-
-bool ProbeLinuxGattConnection(ApiPeripheral& peripheral) {
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (!peripheral.initialized()) {
-        return false;
-    }
-
-    try {
-        const std::string expected_service = NormalizeLower(kFixedProtocolServiceUuid);
-        const std::string expected_characteristic = NormalizeLower(kFixedProtocolCharacteristicUuid);
-        auto services = peripheral.services();
-        for (auto& service : services) {
-            if (NormalizeLower(service.uuid) != expected_service) {
-                continue;
-            }
-
-            for (auto& characteristic : service.characteristics) {
-                if (NormalizeLower(characteristic.id.characteristic_uuid) != expected_characteristic) {
-                    continue;
-                }
-                if (!characteristic.can_read) {
-                    DiagnosticTrace("linux-gatt-probe", "protocol characteristic is not readable");
-                    return false;
-                }
-
-                const orb::ble::Bytes payload =
-                    peripheral.read(kFixedProtocolServiceUuid, kFixedProtocolCharacteristicUuid);
-                DiagnosticLogLazy("linux-gatt-probe", [&]() {
-                    return "ReadValue succeeded bytes=" + std::to_string(payload.size()) + ", state=" +
-                           DescribePeripheralStateForLog(peripheral);
-                });
-                return true;
-            }
-
-            DiagnosticTrace("linux-gatt-probe", "protocol service is present but the write characteristic was not found");
-            return false;
-        }
-
-        // ConnectByName/Address remains usable for non-Orb peripherals. For Orb devices,
-        // FF03 is present and the ReadValue call above proves that ATT traffic works.
-        DiagnosticTrace("linux-gatt-probe", "protocol service not present; active probe skipped");
-        return true;
-    } catch (const std::exception& ex) {
-        DiagnosticLogLazy("linux-gatt-probe", [&]() {
-            return std::string("ReadValue failed=") + ex.what() + ", state=" +
-                   DescribePeripheralStateForLog(peripheral);
-        });
-        return false;
-    }
-#else
-    (void)peripheral;
-    return true;
 #endif
 }
 
@@ -3508,29 +991,31 @@ std::vector<orb::ble::ServiceInfo> QueryServicesWithRetry(ApiPeripheral& periphe
                DescribePeripheralStateForLog(peripheral);
     });
 
-#if defined(__linux__) && !defined(__ANDROID__)
-    for (int attempt = 0; !ContainsServiceUuid(services, required_service_uuid) && peripheral.initialized() &&
-                          IsPeripheralReadyWithRetry(peripheral) &&
-                          attempt < kLinuxServiceDiscoveryRetryCount;
-         ++attempt) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(kLinuxServiceDiscoveryRetryDelayMs));
-        services = peripheral.services();
-        DiagnosticLogLazy("query-services", [&]() {
-            return std::string("retry attempt=") + std::to_string(attempt) + ", count=" +
-                   std::to_string(services.size()) + ", required_service=" +
-                   (required_service_uuid != nullptr ? *required_service_uuid : "<any>") + ", state=" +
-                   DescribePeripheralStateForLog(peripheral);
-        });
-    }
-#else
     (void)required_service_uuid;
-#endif
 
     DiagnosticLogLazy("query-services", [&]() {
         return std::string("finish count=") + std::to_string(services.size()) + ", state=" +
                DescribePeripheralStateForLog(peripheral);
     });
     return services;
+}
+
+// Session-level accessor used by the steady-state read/write/notify paths. The
+// first call enumerates through the backend; every later call reuses the cached
+// snapshot, which removes the repeated `initial`/`finish` service round trips
+// that showed up as two ~250 ms MTA stalls per operation in the stress log.
+const std::vector<orb::ble::ServiceInfo>& CachedSessionServices(Session& session,
+                                                              const std::string* required_service_uuid) {
+    if (!session.cached_services_valid) {
+        session.cached_services = QueryServicesWithRetry(session.peripheral, required_service_uuid);
+        session.cached_services_valid = true;
+    }
+    return session.cached_services;
+}
+
+void InvalidateSessionServices(Session& session) {
+    session.cached_services.clear();
+    session.cached_services_valid = false;
 }
 
 bool CopyTextToProtocolField(const std::string& text, uint8_t* destination, size_t destination_size) {
@@ -4029,18 +1514,8 @@ uint16_t AllocateProtocolRequestId(Session& session) {
 }
 
 uint16_t QueryCurrentMtu(Session& session) {
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (HasLinuxDirectConnection(session)) {
-        return QueryLinuxDirectMtu(session);
-    }
-#endif
 
     uint16_t mtu = session.peripheral.mtu();
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (mtu == 0) {
-        mtu = QueryLinuxMtu(session.peripheral);
-    }
-#endif
     return mtu;
 }
 
@@ -4056,18 +1531,8 @@ OrbBleStatus WriteCharacteristic(Session& session, const std::string& service, c
         return ORBBLE_STATUS_INVALID_ARGUMENT;
     }
 
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (HasLinuxDirectConnection(session)) {
-        return TryLinuxDirectWrite(session, service, characteristic, data, data_size, with_response);
-    }
-#endif
 
-    (void)QueryServicesWithRetry(session.peripheral, &service);
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (!session.peripheral.is_connected()) {
-        return TryLinuxWriteFallback(session, service, characteristic, data, data_size, with_response);
-    }
-#endif
+    (void)CachedSessionServices(session, &service);
 
     if (with_response) {
         session.peripheral.write_request(service, characteristic, MakeByteArray(data, data_size));
@@ -4133,26 +1598,11 @@ std::string FormatRemoteError(uint16_t opcode, uint16_t request_id, uint16_t err
 OrbBleStatus WriteRequestUnlocked(Session& session, const std::string& service, const std::string& characteristic,
                                      const uint8_t* data, size_t data_size) {
     try {
-#if defined(__linux__) && !defined(__ANDROID__)
-        if (HasLinuxDirectConnection(session)) {
-            return TryLinuxDirectWrite(session, service, characteristic, data, data_size, true);
-        }
-#endif
-        (void)QueryServicesWithRetry(session.peripheral, &service);
-#if defined(__linux__) && !defined(__ANDROID__)
-        if (!session.peripheral.is_connected()) {
-            return TryLinuxWriteFallback(session, service, characteristic, data, data_size, true);
-        }
-#endif
+        (void)CachedSessionServices(session, &service);
         session.peripheral.write_request(service, characteristic, MakeByteArray(data, data_size));
         ClearError(session);
         return ORBBLE_STATUS_OK;
     } catch (const std::exception& ex) {
-#if defined(_WIN32)
-        if (IsUnexpectedTimeWinRtErrorText(ex.what())) {
-            return TryWindowsWriteFallback(session, service, characteristic, data, data_size, true);
-        }
-#endif
         return MapException(session, ex);
     }
 }
@@ -4167,17 +1617,7 @@ OrbBleStatus ReadCharacteristicUnlocked(Session& session, const std::string& ser
     *data_size = 0;
 
     try {
-#if defined(__linux__) && !defined(__ANDROID__)
-        if (HasLinuxDirectConnection(session)) {
-            return TryLinuxDirectRead(session, service, characteristic, data, data_size);
-        }
-#endif
-        (void)QueryServicesWithRetry(session.peripheral, &service);
-#if defined(__linux__) && !defined(__ANDROID__)
-        if (!session.peripheral.is_connected()) {
-            return TryLinuxReadFallback(session, service, characteristic, data, data_size);
-        }
-#endif
+        (void)CachedSessionServices(session, &service);
         const orb::ble::Bytes payload = session.peripheral.read(service, characteristic);
         if (!CopyBufferToOutput(session, payload.data(), payload.size(), data, data_size,
                                 "Memory allocation failed while returning BLE read data.")) {
@@ -4187,11 +1627,6 @@ OrbBleStatus ReadCharacteristicUnlocked(Session& session, const std::string& ser
         ClearError(session);
         return ORBBLE_STATUS_OK;
     } catch (const std::exception& ex) {
-#if defined(_WIN32)
-        if (IsUnexpectedTimeWinRtErrorText(ex.what())) {
-            return TryWindowsReadFallback(session, service, characteristic, data, data_size);
-        }
-#endif
         return MapException(session, ex);
     }
 }
@@ -4219,23 +1654,10 @@ OrbBleStatus WaitForNotificationImpl(Session& session, const char* notify_servic
         return ORBBLE_STATUS_INVALID_ARGUMENT;
     }
 
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (HasLinuxDirectConnection(session)) {
-        const int effective_timeout = timeout_ms > 0 ? timeout_ms : kDefaultNotificationTimeoutMs;
-        return TryLinuxDirectWaitForNotification(session, notify_service, notify_characteristic, effective_timeout,
-                                                 notify_data, notify_data_size);
-    }
-#endif
 
-    (void)QueryServicesWithRetry(session.peripheral, &notify_service);
+    (void)CachedSessionServices(session, &notify_service);
     const int effective_timeout = timeout_ms > 0 ? timeout_ms : kDefaultNotificationTimeoutMs;
 
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (!session.peripheral.is_connected()) {
-        return TryLinuxWaitForNotificationFallback(session, notify_service, notify_characteristic, effective_timeout,
-                                                   notify_data, notify_data_size);
-    }
-#endif
 
     auto wait_state = std::make_shared<NotificationWaitState>();
     const auto callback = [wait_state](orb::ble::Bytes payload) {
@@ -4342,15 +1764,6 @@ OrbBleStatus WriteAndWaitForNotificationImpl(Session& session, const char* write
         return ORBBLE_STATUS_INVALID_ARGUMENT;
     }
 
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (HasLinuxDirectConnection(session)) {
-        const int effective_timeout = timeout_ms > 0 ? timeout_ms : kDefaultNotificationTimeoutMs;
-        return TryLinuxDirectWriteAndWaitForNotification(
-            session, write_service, write_characteristic, write_data, write_data_size, notify_service,
-            notify_characteristic, effective_timeout, notify_data, notify_data_size,
-            write_with_response);
-    }
-#endif
 
     // Only the Linux direct-ATT path distinguishes a write request from a write
     // command by this parameter; every other backend receives the distinction
@@ -4358,18 +1771,10 @@ OrbBleStatus WriteAndWaitForNotificationImpl(Session& session, const char* write
     // trip -Wunused-parameter (C4100) on the platforms that do not read it.
     (void)write_with_response;
 
-    (void)QueryServicesWithRetry(session.peripheral, &write_service);
-    (void)QueryServicesWithRetry(session.peripheral, &notify_service);
+    (void)CachedSessionServices(session, &write_service);
+    (void)CachedSessionServices(session, &notify_service);
 
     const int effective_timeout = timeout_ms > 0 ? timeout_ms : kDefaultNotificationTimeoutMs;
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (!session.peripheral.is_connected()) {
-        SetError(session,
-                 "The Linux GATT peripheral is not connected and no direct ATT connection is available for this "
-                 "notification workflow. Use the poll-read workflow or connect through a Notify-capable GATT backend.");
-        return ORBBLE_STATUS_OPERATION_FAILED;
-    }
-#endif
 
     auto wait_state = std::make_shared<NotificationWaitState>();
     const auto callback = [wait_state](orb::ble::Bytes payload) {
@@ -4484,17 +1889,9 @@ OrbBleStatus WriteAndCollectWifiNotificationsImpl(
         return ORBBLE_STATUS_INVALID_ARGUMENT;
     }
 
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (HasLinuxDirectConnection(session)) {
-        const int first_timeout = timeout_ms > 0 ? timeout_ms : kDefaultWifiScanTimeoutMs;
-        return TryLinuxDirectWriteAndCollectWifiNotifications(
-            session, write_service, write_characteristic, write_data, write_data_size, notify_service,
-            notify_characteristic, first_timeout, frames);
-    }
-#endif
 
-    (void)QueryServicesWithRetry(session.peripheral, &write_service);
-    (void)QueryServicesWithRetry(session.peripheral, &notify_service);
+    (void)CachedSessionServices(session, &write_service);
+    (void)CachedSessionServices(session, &notify_service);
     const int first_timeout = timeout_ms > 0 ? timeout_ms : kDefaultWifiScanTimeoutMs;
     auto wait_state = std::make_shared<NotificationWaitState>();
     const auto callback = [wait_state](orb::ble::Bytes payload) {
@@ -4615,46 +2012,15 @@ OrbBleStatus WriteRequestAndPollReadCore(Session& session, const char* write_ser
         return ORBBLE_STATUS_INVALID_ARGUMENT;
     }
 
-#if defined(__linux__) && !defined(__ANDROID__)
-    if (HasLinuxDirectConnection(session)) {
-        return TryLinuxDirectWriteRequestAndPollRead(session, write_service, write_characteristic, write_data,
-                                                     write_data_size, read_service, read_characteristic, timeout_ms,
-                                                     read_data, read_data_size);
-    }
-#endif
-
-    (void)QueryServicesWithRetry(session.peripheral, &write_service);
-    (void)QueryServicesWithRetry(session.peripheral, &read_service);
 
     trace.WriteStarted();
     try {
-#if defined(__linux__) && !defined(__ANDROID__)
-        if (!session.peripheral.is_connected()) {
-            status = TryLinuxWriteFallback(session, write_service, write_characteristic, write_data, write_data_size,
-                                           true);
-            if (status != ORBBLE_STATUS_OK) {
-                return status;
-            }
-        } else
-#endif
         {
             session.peripheral.write_request(write_service, write_characteristic, MakeByteArray(write_data, write_data_size));
             ClearError(session);
         }
     } catch (const std::exception& ex) {
-#if defined(_WIN32)
-        if (IsUnexpectedTimeWinRtErrorText(ex.what())) {
-            trace.Fallback("write", ex.what());
-            status = TryWindowsWriteFallback(session, write_service, write_characteristic, write_data, write_data_size,
-                                             true);
-            if (status != ORBBLE_STATUS_OK && !IsUnexpectedTimeWinRtErrorText(session.last_error)) {
-                return status;
-            }
-        } else
-#endif
-        {
-            return MapException(session, ex);
-        }
+        return MapException(session, ex);
     }
 
     trace.WriteFinished();
@@ -4664,28 +2030,6 @@ OrbBleStatus WriteRequestAndPollReadCore(Session& session, const char* write_ser
     while (std::chrono::steady_clock::now() < deadline) {
         trace.ReadStarted();
         try {
-#if defined(__linux__) && !defined(__ANDROID__)
-            if (!session.peripheral.is_connected()) {
-                status = TryLinuxReadFallback(session, read_service, read_characteristic, read_data, read_data_size);
-                if (status == ORBBLE_STATUS_OK) {
-                    if (*read_data_size > 0) {
-                        return ORBBLE_STATUS_OK;
-                    }
-
-                    std::free(*read_data);
-                    *read_data = nullptr;
-                    *read_data_size = 0;
-                    saw_empty_read = true;
-                    last_read_error.clear();
-                    ClearError(session);
-                } else if (status == ORBBLE_STATUS_INVALID_ARGUMENT || status == ORBBLE_STATUS_NOT_CONNECTED ||
-                           status == ORBBLE_STATUS_DEVICE_NOT_FOUND) {
-                    return status;
-                } else {
-                    last_read_error = session.last_error;
-                }
-            } else
-#endif
             {
                 const orb::ble::Bytes payload = session.peripheral.read(read_service, read_characteristic);
                 if (std::chrono::steady_clock::now() >= deadline) break;
@@ -4705,38 +2049,12 @@ OrbBleStatus WriteRequestAndPollReadCore(Session& session, const char* write_ser
                 ClearError(session);
             }
         } catch (const std::exception& ex) {
-#if defined(_WIN32)
-            if (IsUnexpectedTimeWinRtErrorText(ex.what())) {
-                trace.Fallback("read", ex.what());
-                status = TryWindowsReadFallback(session, read_service, read_characteristic, read_data, read_data_size);
-                if (status == ORBBLE_STATUS_OK) {
-                    if (*read_data_size > 0) {
-                        return ORBBLE_STATUS_OK;
-                    }
-
-                    std::free(*read_data);
-                    *read_data = nullptr;
-                    *read_data_size = 0;
-                    saw_empty_read = true;
-                    last_read_error.clear();
-                    ClearError(session);
-                } else {
-                    if (status == ORBBLE_STATUS_INVALID_ARGUMENT || status == ORBBLE_STATUS_NOT_CONNECTED ||
-                        status == ORBBLE_STATUS_DEVICE_NOT_FOUND) {
-                        return status;
-                    }
-                    last_read_error = session.last_error;
-                }
-            } else
-#endif
-            {
-                status = MapException(session, ex);
-                if (status == ORBBLE_STATUS_INVALID_ARGUMENT || status == ORBBLE_STATUS_NOT_CONNECTED ||
-                    status == ORBBLE_STATUS_DEVICE_NOT_FOUND) {
-                    return status;
-                }
-                last_read_error = session.last_error;
+            status = MapException(session, ex);
+            if (status == ORBBLE_STATUS_INVALID_ARGUMENT || status == ORBBLE_STATUS_NOT_CONNECTED ||
+                status == ORBBLE_STATUS_DEVICE_NOT_FOUND) {
+                return status;
             }
+            last_read_error = session.last_error;
         }
 
         const auto now = std::chrono::steady_clock::now();
@@ -4795,7 +2113,7 @@ std::vector<DiscoveredPeripheral> ScanPeripheralsInternal(Session& session, int 
     }
 
 #if defined(_WIN32)
-    std::unique_lock<std::shared_timed_mutex> scan_guard(g_windows_scan_connect_mutex, std::defer_lock);
+    std::unique_lock<orb::ble::SharedMutex> scan_guard(g_windows_scan_connect_mutex, std::defer_lock);
     const auto scan_budget = orb::ble::OperationBudget::Current();
     if (scan_budget == orb::ble::BudgetTimePoint::max()) scan_guard.lock();
     else if (!scan_guard.try_lock_until(scan_budget)) throw orb::ble::BleError(orb::ble::ErrorCode::Timeout,
@@ -4961,11 +2279,10 @@ OrbBleStatus ConnectImpl(Session& session, const char* key, int scan_timeout_ms,
 
         for (auto& entry : discovered) {
             auto& peripheral = entry.peripheral;
-#if !defined(_WIN32) && !(defined(__linux__) && !defined(__ANDROID__))
+
             if (!peripheral.is_connectable()) {
                 continue;
             }
-#endif
 
             if (!matcher(peripheral, target)) {
                 continue;
@@ -4989,63 +2306,14 @@ OrbBleStatus ConnectImpl(Session& session, const char* key, int scan_timeout_ms,
             return std::string("selected device key=") + target + ", match_field=" + key_name +
                    ", state_before_connect=" + DescribePeripheralStateForLog(best_peripheral);
         });
-#if defined(__linux__) && !defined(__ANDROID__)
-        DiagnosticTrace("linux-connect", "waiting for Adapter1.Discovering=false");
-        if (!WaitForLinuxDiscoveryToStop(best_adapter)) {
-            SetError(session, "BlueZ discovery did not stop before the connection attempt.");
-            return ORBBLE_STATUS_OPERATION_FAILED;
-        }
-        if (!PrepareFreshLinuxConnection(best_peripheral)) {
-            const std::string detail = DescribePeripheralStateForLog(best_peripheral);
-            SetError(session, "Unable to clear an existing BlueZ connection before connect(). State: " + detail);
-            return ORBBLE_STATUS_OPERATION_FAILED;
-        }
-
-        std::string direct_att_error;
-        if (ConnectLinuxPeripheralWithDirectAtt(session, best_peripheral, &direct_att_error)) {
-            session.adapter = std::move(best_adapter);
-            session.peripheral = std::move(best_peripheral);
-                DiagnosticTrace("connect", "session-updated via direct LE ATT, " +
-                                               DescribeLinuxDirectConnectionForLog(session));
-            ClearError(session);
-            return ORBBLE_STATUS_OK;
-        }
-
-        ClearStaleLinuxLinkAfterDirectAttTimeout(best_peripheral, direct_att_error);
-
-        if (!IsTruthyEnvValue(std::getenv("ORBBLE_LINUX_ALLOW_BLUEZ_CONNECT_FALLBACK"))) {
-            const std::string detail = DescribePeripheralStateForLog(best_peripheral);
-            SetError(session,
-                     "Direct LE ATT connection failed: " + direct_att_error +
-                         "; BlueZ D-Bus connect fallback skipped because it may select BR/EDR on dual-mode devices. "
-                         "Set ORBBLE_LINUX_ALLOW_BLUEZ_CONNECT_FALLBACK=1 to allow the old fallback. State: " +
-                         detail);
-            return ORBBLE_STATUS_NOT_CONNECTED;
-        }
-
-        DiagnosticLog("linux-connect",
-                      "direct LE ATT failed; ORBBLE_LINUX_ALLOW_BLUEZ_CONNECT_FALLBACK is enabled, trying BlueZ "
-                      "D-Bus connect fallback.");
-        std::string connect_error;
-        pending_connection.reset(&best_peripheral);
-        if (!ConnectLinuxPeripheralWithRetry(best_peripheral, &connect_error, &best_adapter)) {
-            const std::string detail = DescribePeripheralStateForLog(best_peripheral);
-            SetError(session, "Direct LE ATT connection failed: " + direct_att_error +
-                                  "; BlueZ Device1.Connect fallback failed: " + connect_error + ". State: " + detail);
-            return ORBBLE_STATUS_NOT_CONNECTED;
-        }
-#else
 #if defined(_WIN32)
-        std::shared_lock<std::shared_timed_mutex> connect_guard(g_windows_scan_connect_mutex, std::defer_lock);
-        const auto connect_budget = orb::ble::OperationBudget::Current();
-        if (connect_budget == orb::ble::BudgetTimePoint::max()) connect_guard.lock();
-        else if (!connect_guard.try_lock_until(connect_budget)) throw orb::ble::BleError(orb::ble::ErrorCode::Timeout,
+        orb::ble::ReaderLock connect_guard(g_windows_scan_connect_mutex, orb::ble::OperationBudget::Current());
+        if (!connect_guard.locked()) throw orb::ble::BleError(orb::ble::ErrorCode::Timeout,
             "BLE operation deadline expired while waiting for the Windows adapter connection lock.");
         CheckApiOperationBudget();
 #endif
         pending_connection.reset(&best_peripheral);
         best_peripheral.connect();
-#endif
         DiagnosticLogLazy("connect",
                           [&]() { return "connect-returned state=" + DescribePeripheralStateForLog(best_peripheral); });
         if (!IsPeripheralStableAfterConnect(best_peripheral)) {
@@ -5054,32 +2322,6 @@ OrbBleStatus ConnectImpl(Session& session, const char* key, int scan_timeout_ms,
             SetError(session, "BLE peripheral disconnected during connection setup. State: " + detail);
             return ORBBLE_STATUS_NOT_CONNECTED;
         }
-#if defined(__linux__) && !defined(__ANDROID__)
-        if (!WaitForLinuxGattReadyWithRetry(best_peripheral, nullptr)) {
-            DiagnosticLogLazy("connect", [&]() {
-                return "linux-gatt-not-ready; retrying with disconnect/connect recovery, state=" +
-                       DescribePeripheralStateForLog(best_peripheral);
-            });
-            if (!TryRecoverLinuxGattReadyAfterConnect(best_peripheral)) {
-                const std::string detail = DescribePeripheralStateForLog(best_peripheral);
-                DiagnosticLogLazy("connect", [&]() { return "linux-gatt-not-ready state=" + detail; });
-                SetError(session, "BLE connection did not become GATT-ready after connect(). State: " + detail);
-                return ORBBLE_STATUS_NOT_CONNECTED;
-            }
-        }
-        if (!ProbeLinuxGattConnection(best_peripheral)) {
-            DiagnosticLogLazy("connect", [&]() {
-                return "linux-gatt-probe-failed; retrying with disconnect/connect recovery, state=" +
-                       DescribePeripheralStateForLog(best_peripheral);
-            });
-            if (!TryRecoverLinuxGattReadyAfterConnect(best_peripheral) ||
-                !ProbeLinuxGattConnection(best_peripheral)) {
-                const std::string detail = DescribePeripheralStateForLog(best_peripheral);
-                SetError(session, "BLE connection did not pass an active GATT ReadValue probe. State: " + detail);
-                return ORBBLE_STATUS_NOT_CONNECTED;
-            }
-        }
-#endif
         if (!IsPeripheralReadyWithRetry(best_peripheral)) {
             const std::string detail = DescribePeripheralStateForLog(best_peripheral);
             DiagnosticLogLazy("connect", [&]() { return "disconnected-after-service-query state=" + detail; });
@@ -5114,12 +2356,6 @@ OrbBleStatus ConnectImpl(Session& session, const char* key, int scan_timeout_ms,
 }
 
 std::vector<OrbBleCharacteristicInfo> CollectCharacteristics(ApiPeripheral& peripheral) {
-#if defined(__linux__) && !defined(__ANDROID__)
-    auto linux_items = CollectLinuxCharacteristics(peripheral);
-    if (!linux_items.empty()) {
-        return linux_items;
-    }
-#endif
 
     std::vector<OrbBleCharacteristicInfo> items;
     auto services = QueryServicesWithRetry(peripheral);
@@ -5149,37 +2385,28 @@ OrbBleStatus OrbBle_Android_InitializeJavaVM(void* java_vm) {
         return ORBBLE_STATUS_INVALID_ARGUMENT;
     }
 
-    try {
-        JavaVM* vm = static_cast<JavaVM*>(java_vm);
-        // OrbBle's Android backend resolves JNIEnv through OrbJNI::VM.
-        // Preload alone is not enough; the shared JavaVM must be registered first.
-        OrbJNI::VM::jvm(vm);
-        JNIEnv* env = nullptr;
-        const jint get_env_result = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
-        if (get_env_result == JNI_EDETACHED) {
-            if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
-                return ORBBLE_STATUS_OPERATION_FAILED;
-            }
-        } else if (get_env_result != JNI_OK) {
+    // Native Android: the self-developed bridge keeps its own JavaVM, minted
+    // from the JNIEnv passed to RegisterAndroidBridge(). Storing the JVM here
+    // keeps OrbBle_Android_InitializeJavaVM() meaningful before the wrapper's
+    // context-based registration runs (JNI_OnLoad has no Context yet).
+    JavaVM* vm = static_cast<JavaVM*>(java_vm);
+    JNIEnv* env = nullptr;
+    const jint get_env_result = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    if (get_env_result == JNI_EDETACHED) {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
             return ORBBLE_STATUS_OPERATION_FAILED;
         }
-
-        OrbJNI::Registrar::get().preload(env);
-        return ORBBLE_STATUS_OK;
-    } catch (...) {
-        // JNI_OnLoad can run before application classes are visible to the
-        // loader. Clear any pending lookup exception so Java can retry from a
-        // regular native method after the wrapper class has been initialized.
-        JavaVM* vm = static_cast<JavaVM*>(java_vm);
-        JNIEnv* env = nullptr;
-        if (vm != nullptr && vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK &&
-            env != nullptr && env->ExceptionCheck()) {
-            env->ExceptionClear();
-        }
+    } else if (get_env_result != JNI_OK) {
         return ORBBLE_STATUS_OPERATION_FAILED;
     }
+    if (env != nullptr && env->ExceptionCheck()) {
+        // JNI_OnLoad can run before application classes are visible to the
+        // loader; a pending lookup exception here must not poison later calls.
+        env->ExceptionClear();
+    }
+    return ORBBLE_STATUS_OK;
 }
-#endif
+#endif  // defined(__ANDROID__)
 
 OrbBleStatus OrbBle_Create(OrbBleHandle* out_handle) {
     if (out_handle == nullptr) {
@@ -5253,13 +2480,13 @@ OrbBleStatus OrbBle_ConnectFromScanSnapshot(OrbBleHandle handle, OrbBleScanSnaps
         std::shared_ptr<ScanSnapshot> snapshot;
         size_t index;
         std::string address;
-        bool owns = false;
+        bool owns;
         ~Reservation() {
             if (!owns) return;
             { std::lock_guard<std::mutex> guard(snapshot->mutex); snapshot->leased[index] = false; }
             { std::lock_guard<std::mutex> guard(g_snapshot_address_mutex); g_snapshot_active_addresses.erase(address); }
         }
-    } reservation{shared_snapshot, device_index, {}, false};
+    } reservation{shared_snapshot, device_index, std::string(), false};
     try {
         // Release a previous session lease before reserving the new identity.
         const auto disconnected = DisconnectUnlocked(*session);
@@ -5352,14 +2579,6 @@ OrbBleStatus OrbBle_GetMtu(OrbBleHandle handle, uint16_t* mtu) {
             return status;
         }
         *mtu = QueryCurrentMtu(*session);
-#if defined(__linux__) && !defined(__ANDROID__)
-        if (HasLinuxDirectConnection(*session)) {
-            DiagnosticTrace("get-mtu", "success via direct LE ATT mtu=" + std::to_string(*mtu) + ", " +
-                                           DescribeLinuxDirectConnectionForLog(*session));
-            ClearError(*session);
-            return ORBBLE_STATUS_OK;
-        }
-#endif
         DiagnosticLogLazy("get-mtu", [&]() {
             return "success mtu=" + std::to_string(*mtu) + ", state=" +
                    DescribePeripheralStateForLog(session->peripheral);
@@ -6029,12 +3248,15 @@ OrbBleStatus OrbBle_ProvisionWifiBatch(
             auto device_status = OrbBle_Create(&handle);
             owned.reset(AsSession(handle));
             if (owned) owned->diagnostic_batch_id = batch_id;
-            // Stagger concurrent direct-connect attempts so the Android BLE
-            // stack does not silently drop a connection beyond its concurrent
-            // ceiling. The first worker starts immediately; each subsequent
-            // worker waits one step. This runs inside the per-device budget so
-            // it does not extend the overall batch wall time meaningfully.
-            if constexpr (kBatchConnectStaggerBaseMs > 0) {
+            // Stagger concurrent direct-connect attempts so the platform BLE
+            // stack is not asked for more simultaneous connections than it can
+            // hand out at once. Android drops connections beyond its ceiling;
+            // Windows serializes them on one MTA thread and one controller, so
+            // a small step lets each device clear its acquire/discovery hand-off
+            // first. The first worker starts immediately; each subsequent worker
+            // waits one step. This runs inside the per-device budget so it does
+            // not extend the overall batch wall time meaningfully.
+            if (kBatchConnectStaggerBaseMs > 0) {
                 if (queue_position > 0) {
                 const auto stagger_ms = kBatchConnectStaggerBaseMs *
                     static_cast<uint32_t>(std::min(queue_position, static_cast<size_t>(7)));
@@ -6305,12 +3527,7 @@ OrbBleStatus OrbBle_ListCharacteristics(OrbBleHandle handle, OrbBleCharacteristi
             return status;
         }
 
-#if defined(__linux__) && !defined(__ANDROID__)
-        auto collected = HasLinuxDirectConnection(*session) ? CollectLinuxDirectCharacteristics(*session)
-                                                            : CollectCharacteristics(session->peripheral);
-#else
         auto collected = CollectCharacteristics(session->peripheral);
-#endif
         const size_t required = collected.size();
         DiagnosticLogLazy("list-characteristics", [&]() {
             return "collected required=" + std::to_string(required) + ", state=" +
@@ -6371,18 +3588,8 @@ OrbBleStatus OrbBle_Read(OrbBleHandle handle, const char* service_uuid, const ch
             return ORBBLE_STATUS_INVALID_ARGUMENT;
         }
 
-#if defined(__linux__) && !defined(__ANDROID__)
-        if (HasLinuxDirectConnection(*session)) {
-            return TryLinuxDirectRead(*session, service, characteristic, data, data_size);
-        }
-#endif
 
-        (void)QueryServicesWithRetry(session->peripheral, &service);
-#if defined(__linux__) && !defined(__ANDROID__)
-        if (!session->peripheral.is_connected()) {
-            return TryLinuxReadFallback(*session, service, characteristic, data, data_size);
-        }
-#endif
+        (void)CachedSessionServices(*session, &service);
         const orb::ble::Bytes payload = session->peripheral.read(service, characteristic);
         if (!CopyBufferToOutput(*session, payload.data(), payload.size(), data, data_size,
                                 "Memory allocation failed while returning BLE read data.")) {
@@ -6397,12 +3604,7 @@ OrbBleStatus OrbBle_Read(OrbBleHandle handle, const char* service_uuid, const ch
             *data = nullptr;
         }
         *data_size = 0;
-#if defined(_WIN32)
-        if (IsUnexpectedTimeWinRtErrorText(ex.what())) {
-            return TryWindowsReadFallback(*session, TrimCopy(service_uuid), TrimCopy(characteristic_uuid), data,
-                                          data_size);
-        }
-#endif
+
         return MapException(*session, ex);
     }
 }
@@ -6421,12 +3623,7 @@ OrbBleStatus OrbBle_WriteRequest(OrbBleHandle handle, const char* service_uuid,
         const std::string characteristic = TrimCopy(characteristic_uuid);
         return WriteCharacteristic(*session, service, characteristic, data, data_size, true);
     } catch (const std::exception& ex) {
-#if defined(_WIN32)
-        if (IsUnexpectedTimeWinRtErrorText(ex.what())) {
-            return TryWindowsWriteFallback(*session, TrimCopy(service_uuid), TrimCopy(characteristic_uuid), data,
-                                           data_size, true);
-        }
-#endif
+
         return MapException(*session, ex);
     }
 }
@@ -6445,12 +3642,7 @@ OrbBleStatus OrbBle_WriteCommand(OrbBleHandle handle, const char* service_uuid,
         const std::string characteristic = TrimCopy(characteristic_uuid);
         return WriteCharacteristic(*session, service, characteristic, data, data_size, false);
     } catch (const std::exception& ex) {
-#if defined(_WIN32)
-        if (IsUnexpectedTimeWinRtErrorText(ex.what())) {
-            return TryWindowsWriteFallback(*session, TrimCopy(service_uuid), TrimCopy(characteristic_uuid), data,
-                                           data_size, false);
-        }
-#endif
+
         return MapException(*session, ex);
     }
 }
@@ -6676,28 +3868,14 @@ OrbBleStatus OrbBle_WaitForNotification(OrbBleHandle handle, const char* notify_
     std::lock_guard<std::mutex> guard(session->mutex);
     try {
         OrbBleStatus status = WaitForNotificationImpl(*session, notify_service_uuid, notify_characteristic_uuid,
-                                                         timeout_ms, notify_data, notify_data_size);
-#if defined(_WIN32)
-        if (status != ORBBLE_STATUS_OK && IsUnexpectedTimeWinRtErrorText(session->last_error)) {
-            return TryWindowsWaitForNotificationFallback(*session, notify_service_uuid, notify_characteristic_uuid,
-                                                         timeout_ms, notify_data, notify_data_size);
-        }
-#endif
-        return status;
+                                                         timeout_ms, notify_data, notify_data_size);        return status;
     } catch (const std::exception& ex) {
         if (notify_data != nullptr) {
             *notify_data = nullptr;
         }
         if (notify_data_size != nullptr) {
             *notify_data_size = 0;
-        }
-#if defined(_WIN32)
-        if (IsUnexpectedTimeWinRtErrorText(ex.what())) {
-            return TryWindowsWaitForNotificationFallback(*session, notify_service_uuid, notify_characteristic_uuid,
-                                                         timeout_ms, notify_data, notify_data_size);
-        }
-#endif
-        return MapException(*session, ex);
+        }        return MapException(*session, ex);
     }
 }
 
@@ -6718,13 +3896,6 @@ OrbBleStatus OrbBle_WriteRequestAndWaitForNotification(
             [&session, write_data, write_data_size](const std::string& service, const std::string& characteristic) {
                 session->peripheral.write_request(service, characteristic, MakeByteArray(write_data, write_data_size));
             });
- #if defined(_WIN32)
-        if (status != ORBBLE_STATUS_OK && IsUnexpectedTimeWinRtErrorText(session->last_error)) {
-            return TryWindowsWriteAndWaitForNotificationFallback(
-                *session, write_service_uuid, write_characteristic_uuid, write_data, write_data_size,
-                notify_service_uuid, notify_characteristic_uuid, timeout_ms, notify_data, notify_data_size, true);
-        }
- #endif
         return status;
     } catch (const std::exception& ex) {
         if (notify_data != nullptr) {
@@ -6732,15 +3903,7 @@ OrbBleStatus OrbBle_WriteRequestAndWaitForNotification(
         }
         if (notify_data_size != nullptr) {
             *notify_data_size = 0;
-        }
-#if defined(_WIN32)
-        if (IsUnexpectedTimeWinRtErrorText(ex.what())) {
-            return TryWindowsWriteAndWaitForNotificationFallback(
-                *session, write_service_uuid, write_characteristic_uuid, write_data, write_data_size,
-                notify_service_uuid, notify_characteristic_uuid, timeout_ms, notify_data, notify_data_size, true);
-        }
-#endif
-        return MapException(*session, ex);
+        }        return MapException(*session, ex);
     }
 }
 
@@ -6761,13 +3924,6 @@ OrbBleStatus OrbBle_WriteCommandAndWaitForNotification(
             [&session, write_data, write_data_size](const std::string& service, const std::string& characteristic) {
                 session->peripheral.write_command(service, characteristic, MakeByteArray(write_data, write_data_size));
             });
- #if defined(_WIN32)
-        if (status != ORBBLE_STATUS_OK && IsUnexpectedTimeWinRtErrorText(session->last_error)) {
-            return TryWindowsWriteAndWaitForNotificationFallback(
-                *session, write_service_uuid, write_characteristic_uuid, write_data, write_data_size,
-                notify_service_uuid, notify_characteristic_uuid, timeout_ms, notify_data, notify_data_size, false);
-        }
- #endif
         return status;
     } catch (const std::exception& ex) {
         if (notify_data != nullptr) {
@@ -6776,13 +3932,6 @@ OrbBleStatus OrbBle_WriteCommandAndWaitForNotification(
         if (notify_data_size != nullptr) {
             *notify_data_size = 0;
         }
-#if defined(_WIN32)
-        if (IsUnexpectedTimeWinRtErrorText(ex.what())) {
-            return TryWindowsWriteAndWaitForNotificationFallback(
-                *session, write_service_uuid, write_characteristic_uuid, write_data, write_data_size,
-                notify_service_uuid, notify_characteristic_uuid, timeout_ms, notify_data, notify_data_size, false);
-        }
-#endif
         return MapException(*session, ex);
     }
 }
@@ -7058,8 +4207,6 @@ OrbBleStatus OrbBle_ScanWifi(
     }
 
     std::vector<std::vector<uint8_t>> frames;
-    uint8_t* fallback_response = nullptr;
-    size_t fallback_response_size = 0;
     std::lock_guard<std::mutex> guard(session->mutex);
     try {
         const int effective_timeout = timeout_ms > 0 ? timeout_ms :
@@ -7070,51 +4217,17 @@ OrbBleStatus OrbBle_ScanWifi(
             [&session, &request](const std::string& service, const std::string& characteristic) {
                 session->peripheral.write_request(service, characteristic, MakeByteArray(request.data(), request.size()));
             });
-#if defined(_WIN32)
-        if (status != ORBBLE_STATUS_OK && IsUnexpectedTimeWinRtErrorText(session->last_error)) {
-            status = TryWindowsWriteAndWaitForNotificationFallback(
-                *session, kFixedProtocolServiceUuid, kFixedProtocolCharacteristicUuid, request.data(), request.size(),
-                kFixedProtocolServiceUuid, kA003NotifyCharacteristicUuid, effective_timeout, &fallback_response,
-                &fallback_response_size, true);
-            if (status == ORBBLE_STATUS_OK) {
-                frames.emplace_back(fallback_response, fallback_response + fallback_response_size);
-                std::free(fallback_response);
-                fallback_response = nullptr;
-            }
-        }
-#endif
         if (status != ORBBLE_STATUS_OK) {
             return status;
         }
 
         return ParseWifiScanResponse(*session, frames, results, result_count, device_status_code);
     } catch (const std::exception& ex) {
-        if (fallback_response != nullptr) {
-            std::free(fallback_response);
-            fallback_response = nullptr;
-        }
         if (*results != nullptr) {
             std::free(*results);
             *results = nullptr;
         }
         *result_count = 0;
-#if defined(_WIN32)
-        if (IsUnexpectedTimeWinRtErrorText(ex.what())) {
-            const int effective_timeout = timeout_ms > 0 ? timeout_ms :
-                                                            (static_cast<int>(scan_time_seconds) + 10) * 1000;
-            const OrbBleStatus fallback_status = TryWindowsWriteAndWaitForNotificationFallback(
-                *session, kFixedProtocolServiceUuid, kFixedProtocolCharacteristicUuid, request.data(), request.size(),
-                kFixedProtocolServiceUuid, kA003NotifyCharacteristicUuid, effective_timeout, &fallback_response,
-                &fallback_response_size, true);
-            if (fallback_status == ORBBLE_STATUS_OK) {
-                frames.emplace_back(fallback_response, fallback_response + fallback_response_size);
-                std::free(fallback_response);
-                fallback_response = nullptr;
-                return ParseWifiScanResponse(*session, frames, results, result_count, device_status_code);
-            }
-            return fallback_status;
-        }
-#endif
         return MapExceptionWithContext(*session, ex, "Wi-Fi scan failed: ");
     }
 }
@@ -7155,12 +4268,6 @@ OrbBleStatus OrbBle_SyncWristBluetoothNames(
         return WriteCharacteristic(*session, kFixedProtocolServiceUuid, kA004CharacteristicUuid, request.data(),
                                    request.size(), true);
     } catch (const std::exception& ex) {
-#if defined(_WIN32)
-        if (IsUnexpectedTimeWinRtErrorText(ex.what())) {
-            return TryWindowsWriteFallback(*session, kFixedProtocolServiceUuid, kA004CharacteristicUuid, request.data(),
-                                           request.size(), true);
-        }
-#endif
         return MapExceptionWithContext(*session, ex, "Wrist Bluetooth sync failed: ");
     }
 }

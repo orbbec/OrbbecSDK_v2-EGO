@@ -1,7 +1,7 @@
 #include "session/BleSession.h"
 #include <set>
 
-namespace orb::ble {
+namespace orb { namespace ble {
 namespace {
 struct LeaseRegistry {
     std::mutex mutex;
@@ -90,4 +90,4 @@ void BleSession::WriteCommand(const CharacteristicId& id, const Bytes& data, con
     context.Check();
     Connected().WriteCommand(id, data, context);
 }
-}  // namespace orb::ble
+} }  // namespace orb::ble

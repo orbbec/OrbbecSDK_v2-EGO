@@ -1,40 +1,35 @@
-﻿#include "platform/BackendFactory.h"
+#include "platform/BackendFactory.h"
 
-#if defined(ORBBLE_HAS_VENDOR_BACKEND) && defined(ORBBLE_HAS_NATIVE_BACKEND)
-#error "A product compiles exactly one BLE backend: vendor or native, never both."
+#if defined(ORBBLE_HAS_NATIVE_BACKEND) && defined(_WIN32)
+#include "platform/windows/WindowsBackend.h"
 #endif
-
-#if defined(ORBBLE_HAS_VENDOR_BACKEND)
-#include "platform/vendor/VendorBackend.h"
-#elif defined(ORBBLE_NATIVE_PLATFORM_WINDOWS)
-#include "platform/windows/WinRtBackend.h"
-#elif defined(ORBBLE_NATIVE_PLATFORM_LINUX)
+#if defined(ORBBLE_HAS_NATIVE_BACKEND) && defined(__linux__) && !defined(__ANDROID__)
 #include "platform/linux/LinuxBackend.h"
-#elif defined(ORBBLE_NATIVE_PLATFORM_ANDROID)
+#endif
+#if defined(ORBBLE_HAS_NATIVE_BACKEND) && defined(__ANDROID__)
 #include "platform/android/AndroidBackend.h"
-#elif defined(ORBBLE_NATIVE_PLATFORM_APPLE)
-#include "platform/apple/AppleBackend.h"
+#endif
+#if defined(ORBBLE_HAS_NATIVE_BACKEND) && defined(__APPLE__)
+#include "platform/apple/CoreBluetoothBackend.h"
 #endif
 
-namespace orb::ble {
+namespace orb { namespace ble {
 // The backend is chosen at compile time from the platform target that CMake
 // selected. There is no run-time probe and no fallback to another implementation:
 // a product that was configured for a backend without an implementation fails the
 // configure instead of silently degrading.
 BackendPtr CreateBackend() {
-#if defined(ORBBLE_HAS_VENDOR_BACKEND)
-    return CreateVendorBackend();
-#elif defined(ORBBLE_NATIVE_PLATFORM_WINDOWS)
+#if defined(ORBBLE_HAS_NATIVE_BACKEND) && defined(_WIN32)
     return CreateWindowsBackend();
-#elif defined(ORBBLE_NATIVE_PLATFORM_LINUX)
+#elif defined(ORBBLE_HAS_NATIVE_BACKEND) && defined(__linux__) && !defined(__ANDROID__)
     return CreateLinuxBackend();
-#elif defined(ORBBLE_NATIVE_PLATFORM_ANDROID)
+#elif defined(ORBBLE_HAS_NATIVE_BACKEND) && defined(__ANDROID__)
     return CreateAndroidBackend();
-#elif defined(ORBBLE_NATIVE_PLATFORM_APPLE)
+#elif defined(ORBBLE_HAS_NATIVE_BACKEND) && defined(__APPLE__)
     return CreateAppleBackend();
 #else
     throw BleError(ErrorCode::NotSupported,
                    "No production BLE backend compiled; inject a backend for offline checks.");
 #endif
 }
-}  // namespace orb::ble
+} }  // namespace orb::ble

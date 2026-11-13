@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$Version,
     [ValidateSet("all", "windows", "linux", "android", "ios", "macos")]
     [string]$Platform = "all",
@@ -221,12 +221,6 @@ $macosPackage = Join-Path $releaseRootPath "OrbBle-macos-$(if ($MacosArch) { $Ma
 
 $headerFile = Join-Path $projectRoot "include\OrbBle\orbble.h"
 $readmeFile = Join-Path $projectRoot "README.md"
-$vendorRoot = Join-Path $projectRoot "src\vendor\orbble"
-$vendorVersionFile = Join-Path $vendorRoot "VERSION"
-$vendorVersion = "unknown"
-if (Test-Path -LiteralPath $vendorVersionFile) {
-    $vendorVersion = (Get-Content -LiteralPath $vendorVersionFile -Raw).Trim()
-}
 
 $windowsBuildPath = Join-Path $projectRoot $WindowsBuildDir
 
@@ -296,8 +290,7 @@ function Assert-WindowsBuildArtifacts {
 
 function Get-LinuxReleaseReadme {
     param(
-        [Parameter(Mandatory = $true)][string]$Version,
-        [Parameter(Mandatory = $true)][string]$VendorVersion
+        [Parameter(Mandatory = $true)][string]$Version
     )
 
     return (Join-Lines @(
@@ -329,7 +322,6 @@ function Get-LinuxReleaseReadme {
         '构建基线：',
         '',
         '- OrbBle __VERSION__',
-        '- vendored OrbBle __VENDOR_VERSION__',
         '',
         '随包 demo 当前支持：',
         '',
@@ -342,21 +334,20 @@ function Get-LinuxReleaseReadme {
         '',
         '只有在打包前已经构建过 demo 的情况下，才会携带 `bin/OrbBleDemo`。',
         '源码构建、发布打包和 demo 运行方法见 `docs/LINUX_GUIDE.md`。'
-    )).Replace('__VERSION__', $Version).Replace('__VENDOR_VERSION__', $VendorVersion)
+    )).Replace('__VERSION__', $Version)
 }
 
 function Get-LinuxReleaseGuide {
     param(
         [Parameter(Mandatory = $true)][string]$Version,
-        [Parameter(Mandatory = $true)][string]$LinuxArch,
-        [Parameter(Mandatory = $true)][string]$VendorVersion
+        [Parameter(Mandatory = $true)][string]$LinuxArch
     )
 
     return (Join-Lines @(
         '# OrbBle Linux __VERSION__ 使用指引',
         '',
         '本文档对应发布包 `OrbBle-linux-__LINUX_ARCH__-__VERSION__`。',
-        '本次 Linux 发布基于仓库当前 `OrbBle __VERSION__` 和 vendored `OrbBle __VENDOR_VERSION__` 生成。',
+        '本次 Linux 发布基于仓库当前 `OrbBle __VERSION__`（native 后端）生成。',
         '',
         '## 发布包内容',
         '',
@@ -423,7 +414,7 @@ function Get-LinuxReleaseGuide {
         '',
         '- Ubuntu 20.04+ 或其他使用 BlueZ 的 Linux 发行版',
         '- CMake 3.21+',
-        '- 支持 C++17 的 `g++`',
+        '- 支持 C++11 的 `g++`（自研源码不依赖 C++17）',
         '- `libdbus-1-dev`（libbluetooth-dev 可选）',
         '- 可用的系统 D-Bus / Bluetooth / BlueZ 服务',
         '',
@@ -512,7 +503,7 @@ function Get-LinuxReleaseGuide {
         '',
         '- demo 连接成功后会输出当前 MTU 和 characteristic 列表，便于确认服务 UUID / 特征 UUID',
         '- 如果扫描或连接失败，优先检查宿主机蓝牙状态、D-Bus / BlueZ 服务以及适配器权限'
-    )).Replace('__VERSION__', $Version).Replace('__LINUX_ARCH__', $LinuxArch).Replace('__VENDOR_VERSION__', $VendorVersion)
+    )).Replace('__VERSION__', $Version).Replace('__LINUX_ARCH__', $LinuxArch)
 }
 
 function Get-AndroidReleaseReadme {
@@ -566,7 +557,7 @@ function Get-WindowsExampleBuildScript {
         '',
         'if not exist "%SCRIPT_DIR%build" mkdir "%SCRIPT_DIR%build"',
         '',
-        'cl /nologo /EHsc /std:c++17 /I"%PACKAGE_ROOT%\include" "%SCRIPT_DIR%OrbBleDemo.cpp" /link /OUT:"%SCRIPT_DIR%build\OrbBleDemo.exe" /LIBPATH:"%PACKAGE_ROOT%\lib" OrbBle.lib',
+        'cl /nologo /EHsc /std:c++14 /I"%PACKAGE_ROOT%\include" "%SCRIPT_DIR%OrbBleDemo.cpp" /link /OUT:"%SCRIPT_DIR%build\OrbBleDemo.exe" /LIBPATH:"%PACKAGE_ROOT%\lib" OrbBle.lib',
         'if errorlevel 1 exit /b 1',
         '',
         'copy /Y "%PACKAGE_ROOT%\bin\OrbBle.dll" "%SCRIPT_DIR%build\OrbBle.dll" >nul',
@@ -586,7 +577,7 @@ function Get-LinuxExampleBuildScript {
         'mkdir -p "${OUTPUT_DIR}"',
         '',
         'g++ "${SCRIPT_DIR}/OrbBleDemo.cpp" \\',
-        '  -std=c++17 \\',
+        '  -std=c++11 \\',
         '  -I"${PACKAGE_ROOT}/include" \\',
         '  -L"${PACKAGE_ROOT}/lib" \\',
         '  -Wl,-rpath,''$ORIGIN/../../lib'' \\',
@@ -594,7 +585,7 @@ function Get-LinuxExampleBuildScript {
         '  -o "${OUTPUT_DIR}/OrbBleDemo"',
         '',
         'g++ "${SCRIPT_DIR}/OrbBleScanDemo.cpp" \\',
-        '  -std=c++17 \\',
+        '  -std=c++11 \\',
         '  -I"${PACKAGE_ROOT}/include" \\',
         '  -L"${PACKAGE_ROOT}/lib" \\',
         '  -Wl,-rpath,''$ORIGIN/../../lib'' \\',
@@ -602,7 +593,7 @@ function Get-LinuxExampleBuildScript {
         '  -o "${OUTPUT_DIR}/OrbBleScanDemo"',
         '',
         'g++ "${SCRIPT_DIR}/MultiDeviceWifiConfigDemo.cpp" \\',
-        '  -std=c++17 \\',
+        '  -std=c++11 \\',
         '  -pthread \\',
         '  -I"${PACKAGE_ROOT}/include" \\',
         '  -L"${PACKAGE_ROOT}/lib" \\',
@@ -714,7 +705,7 @@ function Package-LinuxRelease {
     $linuxExamplesRoot = Join-Path $linuxPackage "examples"
 
     Copy-File -Source $headerFile -Destination (Join-Path $linuxIncludeRoot "orbble.h")
-    Write-TextFile -Path (Join-Path $linuxDocsRoot "README.md") -Content (Get-LinuxReleaseReadme -Version $Version -VendorVersion $vendorVersion)
+    Write-TextFile -Path (Join-Path $linuxDocsRoot "README.md") -Content (Get-LinuxReleaseReadme -Version $Version)
     Copy-File -Source $readmeFile -Destination (Join-Path $linuxDocsRoot "PROJECT_README.md")
     Copy-FileOptional -Source $linuxGuideFile -Destination (Join-Path $linuxDocsRoot "OrbBleLinux开发指引.md")
     Copy-File -Source $linuxSharedLib -Destination (Join-Path $linuxPackage "lib\libOrbBle.so")
@@ -737,7 +728,7 @@ function Package-LinuxRelease {
     Write-TextFile -Path (Join-Path $linuxExamplesRoot "run_scan_demo.sh") -Content (Get-LinuxScanDemoRunScript)
     Write-TextFile -Path (Join-Path $linuxExamplesRoot "run_multi_device_wifi_config_demo.sh") -Content (Get-LinuxMultiDeviceWifiConfigDemoRunScript)
 
-    Write-TextFile -Path (Join-Path $linuxDocsRoot 'LINUX_GUIDE.md') -Content (Get-LinuxReleaseGuide -Version $Version -LinuxArch $LinuxArch -VendorVersion $vendorVersion)
+    Write-TextFile -Path (Join-Path $linuxDocsRoot 'LINUX_GUIDE.md') -Content (Get-LinuxReleaseGuide -Version $Version -LinuxArch $LinuxArch)
 
     Write-TextFile -Path (Join-Path $linuxPackage "meta\VERSION.txt") -Content $Version
 

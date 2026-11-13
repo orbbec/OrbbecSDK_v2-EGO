@@ -3,7 +3,7 @@
 #include "platform/IBleAdapter.h"
 #include <memory>
 
-namespace orb::ble {
+namespace orb { namespace ble {
 
 class IBleBackend {
 public:
@@ -15,4 +15,4 @@ public:
 
 using BackendPtr = std::shared_ptr<IBleBackend>;
 
-}  // namespace orb::ble
+} }  // namespace orb::ble

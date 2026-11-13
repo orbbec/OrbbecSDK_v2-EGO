@@ -12,7 +12,7 @@
 #include <mutex>
 #endif
 
-namespace OrbBle::Diagnostics {
+namespace OrbBle { namespace Diagnostics {
 
 // One append operation per line, shared by the demo and DLL. FILE_APPEND_DATA
 // avoids the separate file-position/write race of multiple Windows CRT streams.
@@ -41,4 +41,4 @@ inline bool AppendLogLine(const std::string& path, const std::string& line) {
 #endif
 }
 
-}  // namespace OrbBle::Diagnostics
+} }  // namespace OrbBle::Diagnostics

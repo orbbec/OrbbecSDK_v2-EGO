@@ -9,7 +9,6 @@ IOS_DEPLOYMENT_TARGET="${2:-13.0}"
 DEVICE_ARCHS="${3:-arm64}"
 SIMULATOR_ARCHS="${4:-arm64;x86_64}"
 BUILD_DIR_PREFIX="${5:-build/ios}"
-VENDOR_ROOT="${ORBBLE_VENDOR_ROOT:-${PROJECT_ROOT}/src/vendor/orbble}"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "iOS builds must be run on macOS." >&2
@@ -23,11 +22,6 @@ fi
 
 if ! xcodebuild -version >/dev/null 2>&1; then
   echo "Xcode command-line tools were not found. Run xcode-select --install first." >&2
-  exit 1
-fi
-
-if [[ ! -f "${VENDOR_ROOT}/orbble/CMakeLists.txt" ]]; then
-  echo "Vendor source tree was not found: ${VENDOR_ROOT}" >&2
   exit 1
 fi
 
@@ -45,10 +39,9 @@ configure_and_build() {
     -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
     -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
     -DCMAKE_XCODE_ATTRIBUTE_ONLY_ACTIVE_ARCH=NO \
-    -DORBBLE_BACKEND=vendor \
+    -DORBBLE_BACKEND=native \
     -DORBBLE_BUILD_CHECKS=OFF \
-    -DORBBLE_BUILD_DEMO=OFF \
-    -DORBBLE_VENDOR_ROOT="${VENDOR_ROOT}"
+    -DORBBLE_BUILD_DEMO=OFF
 
   cmake --build "${build_dir}" --config "${BUILD_TYPE}"
 

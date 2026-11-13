@@ -2,7 +2,7 @@
 #include "session/ScanSnapshot.h"
 #include <mutex>
 
-namespace orb::ble {
+namespace orb { namespace ble {
 
 // One serialized connection session. User callbacks must not reenter this session.
 // Device leases are process-wide, including separate snapshots of the same address.
@@ -28,4 +28,4 @@ private:
     std::string lease_key_;
 };
 
-}  // namespace orb::ble
+} }  // namespace orb::ble

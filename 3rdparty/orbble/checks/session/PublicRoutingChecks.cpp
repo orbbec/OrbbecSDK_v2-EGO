@@ -1,9 +1,8 @@
-﻿// Backend-agnostic public contract check.
+// Backend-agnostic public contract check.
 //
 // Compiles the production C API into this offline executable and drives it with
 // fake IBleBackend / IBleAdapter / IBlePeripheral implementations. No third-party
-// fixture and no vendor builder is involved, so the same contract runs for the
-// vendor and the native backends.
+// third-party fixture is involved, so the same contract runs for every backend.
 #include "../../src/bindings/c/OrbBleApi.cpp"
 #include "PublicPlatformRoutingChecks.h"
 

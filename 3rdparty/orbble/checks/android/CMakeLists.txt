@@ -1,0 +1,5 @@
+add_executable(AndroidSupportChecks AndroidSupportChecks.cpp)
+target_link_libraries(AndroidSupportChecks PRIVATE orbble_platform)
+orbble_configure_target(AndroidSupportChecks STANDARD ${ORBBLE_CXX_STANDARD})
+add_test(NAME AndroidSupportChecks COMMAND AndroidSupportChecks)
+set_tests_properties(AndroidSupportChecks PROPERTIES TIMEOUT 30)

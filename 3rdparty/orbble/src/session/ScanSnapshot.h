@@ -2,7 +2,7 @@
 #include "platform/IBlePeripheral.h"
 #include <vector>
 
-namespace orb::ble {
+namespace orb { namespace ble {
 
 struct SnapshotEntry {
     DeviceInfo device;
@@ -23,4 +23,4 @@ private:
 // MAC addresses are case-insensitive. Opaque platform identifiers are unchanged.
 std::string DeviceKey(const DeviceInfo& info);
 
-}  // namespace orb::ble
+} }  // namespace orb::ble

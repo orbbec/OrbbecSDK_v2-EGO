@@ -1,4 +1,4 @@
-﻿#include "OrbBle/orbble.h"
+#include "OrbBle/orbble.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1605,8 +1605,9 @@ public:
         std::lock_guard<std::mutex> guard(mutex_);
         std::vector<ParallelScanEntry> result;
         result.reserve(devices_.size());
-        for (const auto& [_, entry] : devices_) {
-            result.push_back(entry);
+        for (std::map<std::string, ParallelScanEntry>::const_iterator it = devices_.begin();
+             it != devices_.end(); ++it) {
+            result.push_back(it->second);
         }
         return result;
     }

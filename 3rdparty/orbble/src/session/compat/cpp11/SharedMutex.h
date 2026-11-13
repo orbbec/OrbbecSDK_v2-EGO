@@ -1,0 +1,81 @@
+#pragma once
+
+// Language level: C++11. Hand-rolled reader/writer lock because the standard
+// shared mutex is unavailable before C++17.
+
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+
+namespace orb { namespace ble {
+
+class SharedMutex {
+public:
+    SharedMutex() : writer_(false), readers_(0) {}
+    SharedMutex(const SharedMutex&) = delete;
+    SharedMutex& operator=(const SharedMutex&) = delete;
+
+    void lock() {
+        std::unique_lock<std::mutex> guard(mutex_);
+        while (writer_) ready_.wait(guard);
+        writer_ = true;
+        while (readers_ != 0) ready_.wait(guard);
+    }
+
+    void unlock() {
+        {
+            std::lock_guard<std::mutex> guard(mutex_);
+            writer_ = false;
+        }
+        ready_.notify_all();
+    }
+
+    bool try_lock_until(std::chrono::steady_clock::time_point deadline) {
+        std::unique_lock<std::mutex> guard(mutex_);
+        while (writer_ || readers_ != 0) {
+            if (deadline == std::chrono::steady_clock::time_point::max()) {
+                ready_.wait(guard);
+            } else if (ready_.wait_until(guard, deadline) == std::cv_status::timeout) {
+                return false;
+            }
+        }
+        writer_ = true;
+        return true;
+    }
+
+    void lock_shared() {
+        std::unique_lock<std::mutex> guard(mutex_);
+        while (writer_) ready_.wait(guard);
+        ++readers_;
+    }
+
+    void unlock_shared() {
+        bool last = false;
+        {
+            std::lock_guard<std::mutex> guard(mutex_);
+            last = --readers_ == 0;
+        }
+        if (last) ready_.notify_all();
+    }
+
+    bool try_lock_shared_until(std::chrono::steady_clock::time_point deadline) {
+        std::unique_lock<std::mutex> guard(mutex_);
+        while (writer_) {
+            if (deadline == std::chrono::steady_clock::time_point::max()) {
+                ready_.wait(guard);
+            } else if (ready_.wait_until(guard, deadline) == std::cv_status::timeout) {
+                return false;
+            }
+        }
+        ++readers_;
+        return true;
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable ready_;
+    bool writer_;
+    int readers_;
+};
+
+} }  // namespace orb::ble

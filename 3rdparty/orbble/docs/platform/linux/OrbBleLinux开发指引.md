@@ -39,8 +39,8 @@ Linux 版连接链路分为两层：
 ```text
 应用 / demo
   -> OrbBle C API
-    -> OrbBle / BlueZ：扫描、获取设备地址、名称、RSSI、connectable 和 address type
-    -> LinuxDirectGatt：直接打开 LE ATT L2CAP socket，执行固定 FFE0/FF03 协议
+    -> native Linux backend / BlueZ D-Bus：扫描、获取设备地址、名称、RSSI、connectable 和 address type
+    -> AttChannel：通过 LE ATT L2CAP socket 执行固定 FFE0/FF03 协议
 ```
 
 这样设计的原因是双模设备同时支持 BR/EDR 和 LE。BlueZ 的 `Device1.Connect()` 或 `bluetoothctl connect` 在双模设备上不能稳定保证选择 LE bearer，可能创建经典蓝牙连接，导致没有可用 GATT 服务。当前 Linux 主路径绕开 `Device1.Connect()`，直接连接 ATT CID，从而让本程序走低功耗蓝牙链路。
@@ -95,18 +95,27 @@ rfkill list bluetooth
 
 ## 4. 从源码构建
 
-vendor 实现直接位于仓库内 `src/vendor/orbble`，无需额外初始化步骤。
-
-默认 vendor 实现路径：
-
-```text
-src/vendor/orbble
-```
+原生 Linux 后端位于仓库内 `src/platform/linux`，无需额外初始化步骤。
 
 构建命令：
 
 ```bash
 ./scripts/build_linux.sh build/linux Release
+```
+
+需要 C++17 时给脚本加 `--cxx17`（等价于 `ORBBLE_CXX_STANDARD=17`），会默认落到独立目录 `build/linux-native-cpp17`，避免复用默认标准的 CMake 缓存：
+
+```bash
+./scripts/build_linux.sh --cxx17
+./scripts/build_linux.sh --cxx17 build/linux-cpp17 Release
+# 或显式指定标准：--cxx-standard=11|14|17
+```
+
+等价的 CMake / 预设方式：
+
+```bash
+cmake --preset linux-cpp17
+cmake --build --preset linux-cpp17
 ```
 
 等价 CMake 命令：
@@ -122,15 +131,6 @@ cmake --build build/linux --config Release
 build/linux/libOrbBle.so
 build/linux/OrbBleDemo
 build/linux/OrbBleScanDemo
-```
-
-如果 `src/vendor/orbble` 不在默认位置，可传入 CMake 选项：
-
-```bash
-cmake -S . -B build/linux \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DORBBLE_VENDOR_ROOT=/path/to/orbble
-cmake --build build/linux --config Release
 ```
 
 ## 5. 发布包集成和部署

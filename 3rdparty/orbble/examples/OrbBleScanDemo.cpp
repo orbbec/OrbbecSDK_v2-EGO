@@ -14,7 +14,6 @@
 #include <iostream>
 #include <limits>
 #include <mutex>
-#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -43,6 +42,23 @@ constexpr char kWifiConfigCommandId[] = "A001";
 constexpr size_t kProtocolCommandIdLength = 4;
 constexpr size_t kWifiConfigResponseLength = kProtocolCommandIdLength + 1 + ORBBLE_WIFI_REASON_FIELD_LENGTH;
 
+// Language level: C++11. The standard optional type is C++17, so the CLI keeps
+// presence wrapper; every use site only needs has-a-value plus read access.
+template <typename T>
+class Maybe {
+public:
+    Maybe() : valid_(false), value_() {}
+    // Implicit on purpose: the call sites return a plain value on success, just
+    // a minimal presence wrapper that only needs a presence check and a read.
+    Maybe(const T& value) : valid_(true), value_(value) {}
+    bool valid() const { return valid_; }
+    const T& value() const { return value_; }
+    const T& operator*() const { return value_; }
+    const T* operator->() const { return &value_; }
+private:
+    bool valid_;
+    T value_;
+};
 enum class WifiConfigState {
     Pending,
     Success,
@@ -189,19 +205,19 @@ void PrintUsage() {
               << "  5. Test Wi-Fi scanning, Wi-Fi helpers, and wrist Bluetooth sync from the action menu\n";
 }
 
-std::optional<int> ParseScanTimeout(int argc, char** argv) {
+Maybe<int> ParseScanTimeout(int argc, char** argv) {
     if (argc == 1) {
         return kDefaultScanTimeoutMs;
     }
 
     if (argc != 2) {
-        return std::nullopt;
+        return Maybe<int>();
     }
 
     char* end_ptr = nullptr;
     const long value = std::strtol(argv[1], &end_ptr, 10);
     if (end_ptr == nullptr || *end_ptr != '\0' || value <= 0 || value > std::numeric_limits<int>::max()) {
-        return std::nullopt;
+        return Maybe<int>();
     }
 
     return static_cast<int>(value);
@@ -268,7 +284,7 @@ const char* CapabilityText(uint8_t enabled) {
     return enabled ? "yes" : "no";
 }
 
-std::optional<std::size_t> ReadSelection(const std::string& prompt, std::size_t max_index) {
+Maybe<std::size_t> ReadSelection(const std::string& prompt, std::size_t max_index) {
     while (!std::cin.eof()) {
         std::cout << prompt << " (0-" << max_index << "): ";
 
@@ -276,7 +292,7 @@ std::optional<std::size_t> ReadSelection(const std::string& prompt, std::size_t 
         std::cin >> selection;
         if (!std::cin) {
             LogWarning("Input stream closed while waiting for selection for prompt: " + prompt + ".", false);
-            return std::nullopt;
+            return Maybe<std::size_t>();
         }
 
         std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
@@ -290,15 +306,15 @@ std::optional<std::size_t> ReadSelection(const std::string& prompt, std::size_t 
     }
 
     LogWarning("EOF reached while waiting for selection for prompt: " + prompt + ".", false);
-    return std::nullopt;
+    return Maybe<std::size_t>();
 }
 
-std::optional<std::string> ReadLine(const std::string& prompt) {
+Maybe<std::string> ReadLine(const std::string& prompt) {
     std::cout << prompt << ": ";
     std::string value;
     if (!std::getline(std::cin, value)) {
         LogWarning("Input stream closed while waiting for line input for prompt: " + prompt + ".", false);
-        return std::nullopt;
+        return Maybe<std::string>();
     }
 
     LogInfo(prompt + " input length=" + std::to_string(value.size()) + ".", false);
@@ -690,7 +706,7 @@ std::vector<uint8_t> BuildA004PayloadForDemo(const std::vector<std::string>& dev
     return payload;
 }
 
-std::optional<std::vector<std::string>> ReadWristBluetoothNamesForSync(
+Maybe<std::vector<std::string>> ReadWristBluetoothNamesForSync(
     const std::vector<OrbBleDeviceInfo>& scanned_devices) {
     if (scanned_devices.empty()) {
         std::cout << "No scanned devices are available for wrist sync selection.\n";
@@ -709,8 +725,8 @@ std::optional<std::vector<std::string>> ReadWristBluetoothNamesForSync(
         }
 
         auto raw_indices = ReadLine("Enter scan indices for wrist sync (leave empty to cancel)");
-        if (!raw_indices.has_value()) {
-            return std::nullopt;
+        if (!raw_indices.valid()) {
+            return Maybe<std::vector<std::string>>();
         }
 
         std::istringstream stream(raw_indices.value());
@@ -775,7 +791,7 @@ std::optional<std::vector<std::string>> ReadWristBluetoothNamesForSync(
 bool SyncWristBluetoothNamesAndPrintResponse(OrbBleHandle handle,
                                              const std::vector<OrbBleDeviceInfo>& scanned_devices) {
     auto device_names = ReadWristBluetoothNamesForSync(scanned_devices);
-    if (!device_names.has_value()) {
+    if (!device_names.valid()) {
         return false;
     }
 
@@ -837,7 +853,7 @@ bool RunInteractiveMenu(OrbBleHandle handle, const std::vector<OrbBleDeviceInfo>
     while (true) {
         PrintActionMenu();
         auto selection = ReadSelection("Select action", 6);
-        if (!selection.has_value()) {
+        if (!selection.valid()) {
             return false;
         }
 
@@ -847,12 +863,12 @@ bool RunInteractiveMenu(OrbBleHandle handle, const std::vector<OrbBleDeviceInfo>
 
         if (selection.value() == 1) {
             auto ssid = ReadLine("Enter Wi-Fi SSID");
-            if (!ssid.has_value()) {
+            if (!ssid.valid()) {
                 return false;
             }
 
             auto password = ReadLine("Enter Wi-Fi password (leave empty for open network)");
-            if (!password.has_value()) {
+            if (!password.valid()) {
                 return false;
             }
 
@@ -881,12 +897,12 @@ bool RunInteractiveMenu(OrbBleHandle handle, const std::vector<OrbBleDeviceInfo>
         }
 
         auto ssid_prefix = ReadLine("Enter SSID prefix (leave empty for all SSIDs)");
-        if (!ssid_prefix.has_value()) {
+        if (!ssid_prefix.valid()) {
             return false;
         }
 
         auto scan_time_text = ReadLine("Enter scan time in seconds (leave empty for 2)");
-        if (!scan_time_text.has_value()) {
+        if (!scan_time_text.valid()) {
             return false;
         }
 
@@ -902,7 +918,7 @@ bool RunInteractiveMenu(OrbBleHandle handle, const std::vector<OrbBleDeviceInfo>
         }
 
         auto fragment_size_text = ReadLine("Enter fragment size in bytes (leave empty for 64)");
-        if (!fragment_size_text.has_value()) {
+        if (!fragment_size_text.valid()) {
             return false;
         }
 
@@ -918,7 +934,7 @@ bool RunInteractiveMenu(OrbBleHandle handle, const std::vector<OrbBleDeviceInfo>
         }
 
         auto timeout_text = ReadLine("Enter timeout_ms (leave empty for scan time + 10000)");
-        if (!timeout_text.has_value()) {
+        if (!timeout_text.valid()) {
             return false;
         }
 
@@ -952,7 +968,9 @@ std::string WideToUtf8(const std::wstring& value) {
 
     std::string utf8(static_cast<std::size_t>(size), '\0');
     const int written =
-        WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), utf8.data(), size, nullptr,
+        // std::string::data() is writable only from C++17; take the first element
+        // address so the demo keeps compiling at C++11.
+        WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), &utf8[0], size, nullptr,
                             nullptr);
     if (written <= 0) {
         return {};
@@ -1076,7 +1094,7 @@ int main(int argc, char** argv) {
     LogInfo("Log file path: " + g_log_path + ".");
 
     const auto scan_timeout_ms = ParseScanTimeout(argc, argv);
-    if (!scan_timeout_ms.has_value()) {
+    if (!scan_timeout_ms.valid()) {
         LogError("Failed to parse scan timeout from command line.");
         PrintUsage();
         return EXIT_FAILURE;
@@ -1152,7 +1170,7 @@ int main(int argc, char** argv) {
         }
 
         auto selection = ReadSelection("Select BLE device", selectable_ble_devices.size() - 1);
-        if (!selection.has_value()) {
+        if (!selection.valid()) {
             LogWarning("No BLE selection received; exiting.");
             cleanup();
             return EXIT_FAILURE;

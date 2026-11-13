@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace orb::ble {
+namespace orb { namespace ble {
 
 using Bytes = std::vector<std::uint8_t>;
 enum class AddressType { Public, Random, Opaque, Unknown };
@@ -54,4 +54,4 @@ using PeripheralPtr = std::shared_ptr<IBlePeripheral>;
 using ScanCallback = std::function<void(DeviceInfo, PeripheralPtr, ScanEvent)>;
 using ValueCallback = std::function<void(Bytes)>;
 
-}  // namespace orb::ble
+} }  // namespace orb::ble

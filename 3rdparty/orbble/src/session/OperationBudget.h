@@ -2,7 +2,7 @@
 
 #include <chrono>
 
-namespace orb::ble {
+namespace orb { namespace ble {
 
 // One absolute deadline shared by every stage of a single public call: adapter
 // enumeration, scan, connect, service discovery, read, write and subscribe all
@@ -54,4 +54,4 @@ private:
     BudgetTimePoint previous_;
 };
 
-}  // namespace orb::ble
+} }  // namespace orb::ble

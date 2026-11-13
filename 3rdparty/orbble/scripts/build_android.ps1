@@ -12,7 +12,10 @@ param(
     [switch]$Offline,
     [string]$Aapt2 = "",
     [string[]]$ExtraGradleArgs = @(),
-    [string]$VendorRoot = "src/vendor/orbble",
+    [ValidateSet("native")]
+    [string]$Backend = "native",
+    [ValidateSet("11", "14", "17")]
+    [string]$CxxStandard = "11",
     [string]$AndroidBuildRoot = "build/android",
     [string]$BuildDirPrefix = ""
 )
@@ -211,15 +214,13 @@ function Invoke-AndroidCMakeBuild {
         "-DCMAKE_BUILD_TYPE=$BuildType",
         "-DANDROID_PLATFORM=android-$Api",
         "-DANDROID_ABI=$CurrentAbi",
-        "-DCMAKE_ANDROID_ARCH_ABI=$CurrentAbi",
         "-DANDROID_NDK=$Ndk",
-        "-DCMAKE_ANDROID_NDK=$Ndk",
         "-DCMAKE_TOOLCHAIN_FILE=$toolchain",
         "-DCMAKE_MAKE_PROGRAM=$Ninja",
         # One configure builds OrbBle and OrbBleJni together; the checks
         # and demos are host-side concerns and would break the offline build.
-        "-DORBBLE_BACKEND=vendor",
-        "-DORBBLE_VENDOR_ROOT=$VendorRoot",
+        "-DORBBLE_BACKEND=$Backend",
+        "-DORBBLE_CXX_STANDARD=$CxxStandard",
         "-DORBBLE_BUILD_CHECKS=OFF",
         "-DORBBLE_BUILD_DEMO=OFF"
     )
@@ -269,16 +270,6 @@ if (-not (Test-Path $Ndk)) {
 $toolchain = Join-Path $Ndk "build/cmake/android.toolchain.cmake"
 if (-not (Test-Path $toolchain)) {
     throw "Android toolchain file not found: $toolchain"
-}
-
-if ([string]::IsNullOrWhiteSpace($VendorRoot)) {
-    $VendorRoot = Resolve-RepoPath -Path "src/vendor/orbble"
-} else {
-    $VendorRoot = Resolve-RepoPath -Path $VendorRoot
-}
-
-if (-not (Test-Path (Join-Path $VendorRoot "orbble/CMakeLists.txt"))) {
-    throw "Vendor source tree was not found: $VendorRoot"
 }
 
 if ($BuildAar) {
@@ -416,6 +407,10 @@ if ($BuildAar) {
             $gradleArguments += $ExtraGradleArgs
         }
 
+        # The Gradle module selects the backend independently of the standalone
+        # CMake loop above.
+        $gradleArguments += "-PorbbleBackend=$Backend"
+        $gradleArguments += "-PorbbleCxxStandard=$CxxStandard"
         $gradleArguments += ":orbble:assembleRelease"
         Invoke-External -FilePath $Gradle -Arguments $gradleArguments `
             -StepName "Android AAR build (:orbble:assembleRelease)" `
@@ -459,7 +454,7 @@ if ($BuildAar) {
         $demoSplat = @{
             Gradle      = $Gradle
             Offline     = [bool]$Offline
-            GradleTasks = @("assembleDebug") + $ExtraGradleArgs
+            GradleTasks = @("assembleDebug", "-PorbbleBackend=$Backend", "-PorbbleCxxStandard=$CxxStandard") + $ExtraGradleArgs
         }
         Write-Host "Building Android demo app: $demoScript"
         & $demoScript @demoSplat

@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace orb::ble {
+namespace orb { namespace ble {
 namespace {
 thread_local BudgetTimePoint g_operation_deadline = BudgetTimePoint::max();
 }  // namespace
@@ -37,4 +37,4 @@ ScopedCleanupBudget::ScopedCleanupBudget() noexcept : previous_(g_operation_dead
 
 ScopedCleanupBudget::~ScopedCleanupBudget() noexcept { g_operation_deadline = previous_; }
 
-}  // namespace orb::ble
+} }  // namespace orb::ble

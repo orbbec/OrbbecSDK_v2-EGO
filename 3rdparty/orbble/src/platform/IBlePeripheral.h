@@ -3,7 +3,7 @@
 #include "platform/BleTypes.h"
 #include "platform/OperationContext.h"
 
-namespace orb::ble {
+namespace orb { namespace ble {
 
 class IBlePeripheral {
 public:
@@ -24,4 +24,4 @@ public:
     virtual void Unsubscribe(const CharacteristicId& id) = 0;
 };
 
-}  // namespace orb::ble
+} }  // namespace orb::ble

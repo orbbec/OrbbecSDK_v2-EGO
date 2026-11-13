@@ -31,7 +31,6 @@ fi
 PUBLIC_HEADER_DIR="${PROJECT_ROOT}/include/OrbBle"
 HEADER_FILE="${PUBLIC_HEADER_DIR}/orbble.h"
 OBJC_HEADER_FILE="${PUBLIC_HEADER_DIR}/OrbBleObjC.h"
-VENDOR_ROOT="${PROJECT_ROOT}/src/vendor/orbble"
 PACKAGE_DIR="${RELEASE_ROOT}/OrbBle-ios-${VERSION}"
 IOS_SWIFT_EXAMPLE_DIR="${PROJECT_ROOT}/examples/ios-swift"
 PLATFORM_DOC_DIR="${PROJECT_ROOT}/docs/platform"
@@ -80,7 +79,6 @@ fi
 
 ensure_file "${HEADER_FILE}"
 ensure_file "${OBJC_HEADER_FILE}"
-ensure_file "${VENDOR_ROOT}/orbble/CMakeLists.txt"
 
 # Build both SDKs from the root CMake project and stage the install output.
 # The merge list is the actual target set of the current CMake option set: the
@@ -105,8 +103,7 @@ merge_and_install_sdk() {
     -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
     -DCMAKE_XCODE_ATTRIBUTE_ONLY_ACTIVE_ARCH=NO \
     -DCMAKE_BUILD_TYPE="${BUILD_TYPE}" \
-    -DORBBLE_BACKEND=vendor \
-    -DORBBLE_VENDOR_ROOT="${VENDOR_ROOT}" \
+    -DORBBLE_BACKEND=native \
     -DORBBLE_BUILD_CHECKS=OFF \
     -DORBBLE_BUILD_DEMO=OFF >&2
   cmake --build "${build_dir}" --config "${BUILD_TYPE}" --target OrbBle >&2
@@ -114,21 +111,13 @@ merge_and_install_sdk() {
 
   # All private static dependencies that OrbBle links must enter the merged
   # archive; the install rule stages exactly this set for iOS.
-  local vendor_config_suffix=""
-  case "${BUILD_TYPE}" in
-    Debug) vendor_config_suffix="-debug" ;;
-    RelWithDebInfo) vendor_config_suffix="-relwithdebinfo" ;;
-    MinSizeRel) vendor_config_suffix="-minsizerel" ;;
-  esac
-  local vendor_lib="${build_dir}/stage/lib/liborbble_vendor${vendor_config_suffix}.a"
   local merged_lib="${build_dir}/libOrbBle-${sdk_name}.a"
   local staged_lib
   for staged_lib in \
     "${build_dir}/stage/lib/libOrbBle.a" \
     "${build_dir}/stage/lib/liborbble_session.a" \
     "${build_dir}/stage/lib/liborbble_protocol.a" \
-    "${build_dir}/stage/lib/liborbble_platform.a" \
-    "${vendor_lib}"; do
+    "${build_dir}/stage/lib/liborbble_platform.a"; do
     ensure_file "${staged_lib}"
   done
 
@@ -137,8 +126,7 @@ merge_and_install_sdk() {
     "${build_dir}/stage/lib/libOrbBle.a" \
     "${build_dir}/stage/lib/liborbble_session.a" \
     "${build_dir}/stage/lib/liborbble_protocol.a" \
-    "${build_dir}/stage/lib/liborbble_platform.a" \
-    "${vendor_lib}"
+    "${build_dir}/stage/lib/liborbble_platform.a"
   ensure_file "${merged_lib}"
   printf '%s\n' "${merged_lib}"
 }
@@ -165,7 +153,7 @@ module OrbBle {
 EOF
 
 rm -rf "${PACKAGE_DIR}"
-mkdir -p "${PACKAGE_DIR}/xcframework"
+- XCFramework 由合并后的静态库构成：OrbBle 公共库与自研的 session / protocol / platform 内部静态依赖。
 
 xcodebuild -create-xcframework \
   -library "${DEVICE_COMBINED_LIB}" -headers "${HEADERS_ROOT}" \
@@ -227,7 +215,7 @@ write_text_file "${PACKAGE_DIR}/docs/IOS_GUIDE.md" <<'EOF'
 
 ## 说明
 
-- XCFramework 由合并后的静态库构成：OrbBle + vendor 后端（协议 / 平台 / vendored 库）。
+- XCFramework 由合并后的静态库构成：OrbBle 公共库与自研的 session / protocol / platform 内部静态依赖。
 - 打包后的 C 头文件与 Windows、Linux、Android 发布版本使用同一套公共 API。
 - Objective-C 封装是 iOS 专用薄包装，不改变公共 C ABI。
 - 构建与打包入口：`scripts/package_release_ios.sh`（在 macOS 上执行）。

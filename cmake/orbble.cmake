@@ -21,19 +21,27 @@
 # C++ standard is not handled here: OrbBle sets cxx_std_17 per target, which is
 # target-scoped and does not leak into the SDK's own C++11 targets.
 
+# OrbBle needs C++17. Older toolchains (for example the GCC 4.9.3 used for
+# linux_arm32) have no -std= flag for it, so CMake aborts while probing the
+# compiler with "requires the language dialect CXX17". Skip the subproject
+# instead; the SDK itself builds fine without BLE provisioning.
+if(NOT "cxx_std_17" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
+    message(STATUS
+        "OrbBle requires C++17, which ${CMAKE_CXX_COMPILER_ID} "
+        "${CMAKE_CXX_COMPILER_VERSION} does not support. Skipping OrbBle; "
+        "BLE provisioning will be unavailable.")
+    set(OB_BUILD_ORBBLE OFF)
+    return()
+endif()
+
 set(ORBBLE_BUILD_DEMO OFF CACHE BOOL "" FORCE)
 set(ORBBLE_BUILD_CHECKS OFF CACHE BOOL "" FORCE)
-set(ORBBLE_BUILD_WINDOWS_CHECKS OFF CACHE BOOL "" FORCE)
-set(ORBBLE_BUILD_LINUX_CHECKS OFF CACHE BOOL "" FORCE)
 
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../3rdparty/orbble" "${CMAKE_BINARY_DIR}/orbble")
 
-# orbble_vendor is the upstream backend target; it was renamed from orbble in
-# OrbBle 2.0.3 to avoid clashing with the public OrbBle target on Xcode (whose
-# intermediate directories are case-insensitive).
-set(_ob_orbble_targets OrbBle orbble_protocol orbble_platform orbble_session orbble_vendor)
+set(_ob_orbble_targets OrbBle orbble_protocol orbble_platform orbble_session)
 if(ANDROID)
-    list(APPEND _ob_orbble_targets OrbBleJni)
+    list(APPEND _ob_orbble_targets OrbBleAndroidBridge OrbBleJni)
 endif()
 
 foreach(_ob_orbble_target IN LISTS _ob_orbble_targets)

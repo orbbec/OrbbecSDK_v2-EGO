@@ -139,6 +139,18 @@ data class DemoUiState(
         )
     )
 
+    /**
+     * True when [key] advertised during the most recently started scan.
+     *
+     * The device list deliberately outlives a scan — an entry that is not seen
+     * again keeps its selection and business results and is only sorted below
+     * the fresh ones — so mere presence in [devices] says nothing about whether
+     * the peripheral is on the air right now. Callers that need a live
+     * advertisement (rather than a remembered one) have to ask this instead.
+     */
+    fun advertisedInCurrentScan(key: String): Boolean =
+        devices.any { it.key == key && it.seenInScan == scanGeneration }
+
     fun replaceDevice(device: SharedDevice): DemoUiState = copy(
         devices = if (devices.any { it.key == device.key }) {
             devices.map { if (it.key == device.key) device else it }

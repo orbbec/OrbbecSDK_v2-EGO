@@ -3,11 +3,8 @@
 #include "platform/BackendFactory.h"
 #include "platform/IBlePeripheral.h"
 #include "session/OperationBudget.h"
-#if defined(__linux__) && !defined(__ANDROID__)
-#include "platform/vendor/LegacyAccess.h"
-#endif
 
-namespace orb::vendor {
+namespace orb { namespace vendor {
 
 // Transitional bridge that keeps the baseline business code's vocabulary while
 // routing every portable BLE operation through the internal interfaces. It holds
@@ -56,11 +53,6 @@ public:
     void unsubscribe(const std::string& service, const std::string& characteristic) {
         Get().Unsubscribe({service, characteristic});
     }
-#if defined(__linux__) && !defined(__ANDROID__)
-    // Transitional access for the existing BlueZ cached-state/ATT fallbacks.
-    // Native backends must move those fallbacks behind IBlePeripheral first.
-    void* underlying() const { return ble::VendorPeripheralUnderlying(peripheral_); }
-#endif
 private:
     ble::IBlePeripheral& Get() const {
         if (!peripheral_) throw ble::BleError(ble::ErrorCode::NotConnected, "BLE peripheral is not initialized.");
@@ -74,11 +66,8 @@ public:
     Adapter() = default;
     explicit Adapter(ble::AdapterPtr adapter) : adapter_(std::move(adapter)) {}
     bool initialized() const noexcept { return static_cast<bool>(adapter_); }
-#if defined(__linux__) && !defined(__ANDROID__)
-    void* underlying() const { return ble::VendorAdapterUnderlying(adapter_); }
-#endif
 private:
     ble::AdapterPtr adapter_;
 };
 
-}  // namespace orb::vendor
+} }  // namespace orb::vendor

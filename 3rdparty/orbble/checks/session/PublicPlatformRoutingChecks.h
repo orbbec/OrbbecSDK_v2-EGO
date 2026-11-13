@@ -1,7 +1,6 @@
-﻿// Included after the production C API. Drives the real public C API with fake
+// Included after the production C API. Drives the real public C API with fake
 // IBleBackend / IBleAdapter / IBlePeripheral implementations, so the same public
-// contract is verified for every backend. It deliberately references no
-// third-party fixture and no vendor builder.
+// contract is verified for every backend.
 #pragma once
 
 #include "CheckHarness.h"
@@ -16,11 +15,22 @@
 
 namespace PublicPlatformRoutingChecks {
 using namespace orb::ble;
-using namespace std::chrono_literals;
+// No chrono literals: they are a C++14 feature and this header is compiled at
+// C++11 for the native backends. Durations are spelled out below.
 
 class Peripheral final : public IBlePeripheral {
 public:
-    DeviceInfo info{"route-device", "route-test", "12:34:56:78:90:AB", AddressType::Public, -30, true};
+    // DeviceInfo carries default member initializers, so it is not an aggregate
+    // under C++11: the fake device fills it field by field.
+    Peripheral() {
+        info.id = "route-device";
+        info.name = "route-test";
+        info.address = "12:34:56:78:90:AB";
+        info.address_type = AddressType::Public;
+        info.rssi = -30;
+        info.connectable = true;
+    }
+    DeviceInfo info;
     bool connected = false, fail_connect = false, fail_disconnect = false, fail_write = false;
     bool indications_only = false, emit_on_subscribe = true;
     int connects = 0, disconnects = 0, reads = 0, requests = 0, commands = 0, unsubscribes = 0;
@@ -44,8 +54,20 @@ public:
     bool IsConnected() const override { return connected; }
     std::vector<ServiceInfo> Services(const OperationContext& context) override {
         context.Check(); last_context = context;
-        return {{kFixedProtocolServiceUuid, {{{kFixedProtocolServiceUuid, kFixedProtocolCharacteristicUuid},
-            true, true, true, true, true}}}};
+        // CharacteristicInfo also carries default member initializers, so the
+        // descriptor is assembled explicitly instead of by nested braces.
+        CharacteristicInfo characteristic;
+        characteristic.id.service_uuid = kFixedProtocolServiceUuid;
+        characteristic.id.characteristic_uuid = kFixedProtocolCharacteristicUuid;
+        characteristic.can_read = true;
+        characteristic.can_write_request = true;
+        characteristic.can_write_command = true;
+        characteristic.can_notify = true;
+        characteristic.can_indicate = true;
+        ServiceInfo service;
+        service.uuid = kFixedProtocolServiceUuid;
+        service.characteristics.push_back(characteristic);
+        return std::vector<ServiceInfo>(1, service);
     }
     std::uint16_t GetMtu(const OperationContext& context) override { context.Check(); return 247; }
     Bytes Read(const CharacteristicId& id, const OperationContext& context) override {
@@ -134,7 +156,7 @@ static void Run() {
     snapshot->snapshot->discovered = scanner.recent_scan_results;
     snapshot->snapshot->leased.resize(1, false);
     Session session;
-    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     {
         // The enclosing budget reaches the backend unchanged: the public call must
         // not restart the operation's deadline at the interface boundary.
@@ -215,10 +237,10 @@ static void Run() {
     {
         // A short enclosing budget must cut a much longer scan short, and stopping
         // the scan still has to happen through the interface.
-        ScopedOperationBudget budget(std::chrono::steady_clock::now() + 30ms);
+        ScopedOperationBudget budget(std::chrono::steady_clock::now() + std::chrono::milliseconds(30));
         const auto started = std::chrono::steady_clock::now();
         Require(OrbBle_ScanDevices(&scanner, 1000, nullptr, &count) == ORBBLE_STATUS_TIMEOUT && !adapter->scanning
-                && std::chrono::steady_clock::now() - started < 500ms, "scan ignored enclosing absolute deadline");
+                && std::chrono::steady_clock::now() - started < std::chrono::milliseconds(500), "scan ignored enclosing absolute deadline");
     }
     Require(g_snapshot_active_addresses.empty(), "routing checks leaked address leases");
     std::cout << "PASS public C API with interface-only backend: scan, connection, ownership, GATT, indication, errors and cleanup"

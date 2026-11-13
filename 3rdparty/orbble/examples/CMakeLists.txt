@@ -4,7 +4,9 @@
 foreach(_orb_demo IN ITEMS OrbBleDemo MultiDeviceWifiConfigDemo OrbBleScanDemo)
     add_executable(${_orb_demo} ${_orb_demo}.cpp)
     target_link_libraries(${_orb_demo} PRIVATE OrbBle::OrbBle Threads::Threads)
-    orbble_configure_target(${_orb_demo})
+    # consumer for that guarantee.
+    # Public C API consumers compile at C++11; the demos are the reference
+    orbble_configure_target(${_orb_demo} STANDARD ${ORBBLE_CXX_STANDARD})
 endforeach()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")

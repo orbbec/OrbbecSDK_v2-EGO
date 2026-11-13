@@ -3,7 +3,7 @@
 #include "platform/BleTypes.h"
 #include "platform/OperationContext.h"
 
-namespace orb::ble {
+namespace orb { namespace ble {
 
 class IBleAdapter {
 public:
@@ -19,4 +19,4 @@ public:
 
 using AdapterPtr = std::shared_ptr<IBleAdapter>;
 
-}  // namespace orb::ble
+} }  // namespace orb::ble

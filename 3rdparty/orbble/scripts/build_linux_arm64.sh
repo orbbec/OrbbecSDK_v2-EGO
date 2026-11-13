@@ -7,7 +7,7 @@ PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 BUILD_DIR="${1:-build/linux-arm64}"
 BUILD_TYPE="${2:-Release}"
 TOOLCHAIN_FILE="${3:-${ORBBLE_LINUX_ARM64_TOOLCHAIN_FILE:-}}"
-VENDOR_ROOT="${ORBBLE_VENDOR_ROOT:-}"
+BACKEND="${ORBBLE_LINUX_BACKEND:-native}"
 
 if [[ "${BUILD_DIR}" != /* ]]; then
   BUILD_DIR="${PROJECT_ROOT}/${BUILD_DIR}"
@@ -33,19 +33,13 @@ fi
 
 cmake_args=(
   -DCMAKE_BUILD_TYPE="${BUILD_TYPE}"
-  -DORBBLE_BACKEND=vendor
+  -DORBBLE_BACKEND="${BACKEND}"
 )
 
 if [[ -n "${TOOLCHAIN_FILE}" ]]; then
   cmake_args+=(
     -DCMAKE_TOOLCHAIN_FILE="${TOOLCHAIN_FILE}"
     -DCMAKE_SYSTEM_PROCESSOR=aarch64
-  )
-fi
-
-if [[ -n "${VENDOR_ROOT}" ]]; then
-  cmake_args+=(
-    -DORBBLE_VENDOR_ROOT="${VENDOR_ROOT}"
   )
 fi
 

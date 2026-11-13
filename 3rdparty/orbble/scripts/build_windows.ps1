@@ -1,10 +1,11 @@
 [CmdletBinding()]
 param(
-    [string]$BuildDir = "build/windows",
+    [string]$BuildDir = "",
     [string]$Config = "Release",
+    [ValidateSet("11", "14", "17")]
+    [string]$CxxStandard = "11",
     [string]$Generator = "Ninja",
     [string]$Platform = "x64",
-    [string]$VendorRoot = "src/vendor/orbble",
     [string]$CMakePath = "",
     [string]$VsInstallation = "D:\Program Files (x86)\Microsoft Visual Studio\2019\Community",
     [switch]$Reconfigure,
@@ -71,6 +72,15 @@ function Get-CMakeCacheValue {
     foreach ($line in Get-Content -LiteralPath $CachePath) {
         if ($line.StartsWith($prefix, [System.StringComparison]::Ordinal)) {
             return $line.Substring($prefix.Length)
+        }
+
+        # Cache entries are normally written as "<Key>:<TYPE>=<value>"; accept the
+        # typed form as well so callers can pass the bare variable name.
+        if ($line.StartsWith($Key + ":", [System.StringComparison]::Ordinal)) {
+            $equalsIndex = $line.IndexOf('=')
+            if ($equalsIndex -gt 0) {
+                return $line.Substring($equalsIndex + 1)
+            }
         }
     }
 
@@ -164,14 +174,27 @@ function Import-VisualStudioEnvironment {
         [Parameter(Mandatory = $true)][string]$Architecture
     )
 
-    $environmentLines = & cmd.exe /d /s /c "call `"$VcVarsAll`" $Architecture >nul && set"
-    if ($LASTEXITCODE -ne 0) {
-        throw "vcvarsall.bat failed with exit code ${LASTEXITCODE}: $VcVarsAll"
+    # vcvarsall.bat legitimately writes warnings to stderr (for example when
+    # vswhere.exe is not installed). Merge stderr into the captured stream and
+    # temporarily allow non-terminating errors so those warnings cannot abort
+    # the import; the exit code is what reports failure.
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $environmentLines = @(& cmd.exe /d /s /c "call `"$VcVarsAll`" $Architecture >nul && set" 2>&1)
+        $vcVarsExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousPreference
+    }
+    if ($vcVarsExitCode -ne 0) {
+        throw "vcvarsall.bat failed with exit code ${vcVarsExitCode}: $VcVarsAll"
     }
 
     foreach ($line in $environmentLines) {
+        $line = [string]$line
         $separatorIndex = $line.IndexOf('=')
-        if ($separatorIndex -gt 0) {
+        if ($separatorIndex -gt 0 -and [System.Text.RegularExpressions.Regex]::IsMatch($line.Substring(0, $separatorIndex), '^[A-Za-z_][A-Za-z0-9_()]*$')) {
             [Environment]::SetEnvironmentVariable(
                 $line.Substring(0, $separatorIndex),
                 $line.Substring($separatorIndex + 1),
@@ -181,14 +204,14 @@ function Import-VisualStudioEnvironment {
 }
 
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if ([string]::IsNullOrWhiteSpace($BuildDir)) {
+    # Keep each language standard in its own directory so switching -CxxStandard
+    # never silently reuses a cache configured for a different standard.
+    $BuildDir = if ($CxxStandard -eq "11") { "build/windows" } else { "build/windows-cpp$CxxStandard" }
+}
 $buildPath = Get-FullPath -Path $BuildDir -BasePath $projectRoot
-$vendorPath = Get-FullPath -Path $VendorRoot -BasePath $projectRoot
 $cmakeExecutable = Get-CMakeExecutable -RequestedPath $CMakePath
 $isMultiConfigGenerator = Test-IsMultiConfigGenerator -GeneratorName $Generator
-
-if (-not (Test-Path -LiteralPath (Join-Path $vendorPath "orbble\CMakeLists.txt") -PathType Leaf)) {
-    throw "Vendor source tree was not found: $vendorPath"
-}
 
 $cachePath = Join-Path $buildPath "CMakeCache.txt"
 if (Test-Path -LiteralPath $cachePath -PathType Leaf) {
@@ -198,12 +221,20 @@ if (Test-Path -LiteralPath $cachePath -PathType Leaf) {
     else {
         $cachedGenerator = Get-CMakeCacheValue -CachePath $cachePath -Key "CMAKE_GENERATOR:INTERNAL"
         $cachedProjectRoot = Get-CMakeCacheValue -CachePath $cachePath -Key "CMAKE_HOME_DIRECTORY:INTERNAL"
-        $cachedVendorPath = Get-CMakeCacheValue -CachePath $cachePath -Key "ORBBLE_VENDOR_ROOT:PATH"
         $isGeneratorMismatch = $cachedGenerator -and -not [string]::Equals($cachedGenerator, $Generator, [System.StringComparison]::OrdinalIgnoreCase)
         $isProjectMismatch = $cachedProjectRoot -and -not (Test-IsSamePath -Left $cachedProjectRoot -Right $projectRoot)
-        $isDependencyMismatch = $cachedVendorPath -and -not (Test-IsSamePath -Left $cachedVendorPath -Right $vendorPath)
+        $cachedStandard = Get-CMakeCacheValue -CachePath $cachePath -Key "ORBBLE_CXX_STANDARD"
+        $isStandardMismatch = $cachedStandard -and -not [string]::Equals($cachedStandard, $CxxStandard, [System.StringComparison]::Ordinal)
 
-        if ($isGeneratorMismatch -or $isProjectMismatch -or $isDependencyMismatch) {
+        if ($isProjectMismatch) {
+            throw "Existing CMake configuration is incompatible with this build. Re-run with -Reconfigure to reset only CMake metadata, or use -BuildDir with a new directory."
+        }
+
+        if ($isStandardMismatch) {
+            throw "Existing CMake configuration uses ORBBLE_CXX_STANDARD=$cachedStandard but -CxxStandard $CxxStandard was requested. Re-run with -Reconfigure, or use a different -BuildDir."
+        }
+
+        if ($isGeneratorMismatch) {
             throw "Existing CMake configuration is incompatible with this build. Re-run with -Reconfigure to reset only CMake metadata, or use -BuildDir with a new directory."
         }
     }
@@ -225,14 +256,11 @@ $configureArguments = @(
     "-S", $projectRoot,
     "-B", $buildPath,
     "-G", $Generator,
-    "-DORBBLE_BACKEND=vendor",
-    "-DORBBLE_VENDOR_ROOT=$vendorPath",
+    "-DORBBLE_BACKEND=native",
     # The artifact assertions below require the demo executables; they are
     # opt-in in the current CMake option set.
     "-DORBBLE_BUILD_DEMO=ON",
-    # Match the windows preset so -RunChecks covers the Windows
-    # provisioning regression as well.
-    "-DORBBLE_BUILD_WINDOWS_CHECKS=ON"
+    "-DORBBLE_CXX_STANDARD=$CxxStandard"
 )
 if ($isMultiConfigGenerator) {
     $configureArguments += @("-A", $Platform)

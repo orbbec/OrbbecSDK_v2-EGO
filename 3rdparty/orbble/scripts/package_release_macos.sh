@@ -27,7 +27,6 @@ fi
 
 HEADER_DIR="${PROJECT_ROOT}/include/OrbBle"
 README_FILE="${PROJECT_ROOT}/README.md"
-VENDOR_ROOT="${PROJECT_ROOT}/src/vendor/orbble"
 PACKAGE_DIR="${RELEASE_ROOT}/OrbBle-macos-${MACOS_ARCH}-${VERSION}"
 STAGING_DIR="${PACKAGE_DIR}/.install-staging"
 PLATFORM_DOC_DIR="${PROJECT_ROOT}/docs/platform"
@@ -190,7 +189,7 @@ compile_demo() {
   write_bluetooth_plist "${plist_path}" "${executable_name}" "${bundle_identifier}"
 
   xcrun clang++ "${source_file}" \
-    -std=c++17 \
+    -std=c++11 \
     -I"${PACKAGE_ROOT}/include" \
     -L"${PACKAGE_ROOT}/lib" \
     -Wl,-rpath,@loader_path/../../lib \

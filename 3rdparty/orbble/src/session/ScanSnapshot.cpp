@@ -2,7 +2,7 @@
 #include <cctype>
 #include <map>
 
-namespace orb::ble {
+namespace orb { namespace ble {
 std::string DeviceKey(const DeviceInfo& info) {
     std::string key = info.address.empty() ? info.id : info.address;
     if (key.empty()) throw BleError(ErrorCode::InvalidArgument, "Peripheral has no stable identity.");
@@ -35,4 +35,4 @@ const SnapshotEntry& ScanSnapshot::At(std::size_t index) const {
     if (index >= entries_.size()) throw BleError(ErrorCode::InvalidArgument, "Scan snapshot index out of range.");
     return entries_[index];
 }
-}  // namespace orb::ble
+} }  // namespace orb::ble

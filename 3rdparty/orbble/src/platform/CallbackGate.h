@@ -4,7 +4,7 @@
 #include <functional>
 #include <mutex>
 
-namespace orb::ble {
+namespace orb { namespace ble {
 
 // Backend callbacks may run concurrently. Close() is called off the callback thread.
 // Exceptions from client callbacks must never unwind through the OS BLE stack.
@@ -35,4 +35,4 @@ private:
     bool closed_ = false;
 };
 
-}  // namespace orb::ble
+} }  // namespace orb::ble
