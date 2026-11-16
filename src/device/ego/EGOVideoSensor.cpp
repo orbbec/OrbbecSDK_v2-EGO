@@ -13,8 +13,9 @@
 namespace libobsensor {
 
 EGOVideoSensor::EGOVideoSensor(IDevice *owner, OBSensorType sensorType, const std::shared_ptr<ISourcePort> &backend, uint32_t stopStreamPropertyId,
-                               bool enableSeiMetadata)
-    : VideoSensor(owner, sensorType, backend), stopStreamPropertyId_(stopStreamPropertyId), enableSeiMetadata_(enableSeiMetadata) {
+                               bool enableSeiMetadata, bool checkSeiFirmwareVersion)
+    : VideoSensor(owner, sensorType, backend), stopStreamPropertyId_(stopStreamPropertyId), enableSeiMetadata_(enableSeiMetadata),
+      checkSeiFirmwareVersion_(checkSeiFirmwareVersion) {
     // The base VideoSensor constructor already called trySendStopStreamVendorCmd() to clear any stream
     // left over from a previous crash, but a virtual call during base construction does NOT reach a
     // derived override (the vtable still points to the base), so only the base (no-op for EGO) version
@@ -25,7 +26,7 @@ EGOVideoSensor::EGOVideoSensor(IDevice *owner, OBSensorType sensorType, const st
 
 void EGOVideoSensor::outputFrame(std::shared_ptr<Frame> frame) {
     if(enableSeiMetadata_ && !seiMetadataSupportChecked_) {
-        seiMetadataSupported_ = getOwner()->getFirmwareVersionInt() >= 10206;
+        seiMetadataSupported_ = !checkSeiFirmwareVersion_ || getOwner()->getFirmwareVersionInt() >= 10206;
         seiMetadataSupportChecked_ = true;
     }
     if(seiMetadataSupported_) {

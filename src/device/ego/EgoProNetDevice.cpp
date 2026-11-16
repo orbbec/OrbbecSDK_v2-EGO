@@ -4,6 +4,7 @@
 #include "EgoProNetDevice.hpp"
 #include "DataAcquisitionAlgParamManager.hpp"
 #include "EGOStreamStrategy.hpp"
+#include "EGONetVideoSensor.hpp"
 #include "environment/EnvConfig.hpp"
 #include "stream/StreamProfileFactory.hpp"
 #include "sensor/video/VideoSensor.hpp"
@@ -232,7 +233,8 @@ void EgoProNetDevice::initSensorList() {
             OB_DEV_COMPONENT_LEFT_COLOR_SENSOR,
             [this, leftColorPortInfo]() {
                 auto port   = getSourcePort(leftColorPortInfo);
-                auto sensor = std::make_shared<VideoSensor>(this, OB_SENSOR_COLOR_LEFT, port);
+                // EGO Pro delivers complete frames; do not wait for RTP marker bits to assemble them again.
+                auto sensor = std::make_shared<EGONetVideoSensor>(this, OB_SENSOR_COLOR_LEFT, port, false, false);
                 sensor->enableTimestampAnomalyDetection(false);
 
                 std::vector<FormatFilterConfig> formatFilterConfigs = {
@@ -274,7 +276,7 @@ void EgoProNetDevice::initSensorList() {
             OB_DEV_COMPONENT_RIGHT_COLOR_SENSOR,
             [this, rightColorPortInfo]() {
                 auto port   = getSourcePort(rightColorPortInfo);
-                auto sensor = std::make_shared<VideoSensor>(this, OB_SENSOR_COLOR_RIGHT, port);
+                auto sensor = std::make_shared<EGONetVideoSensor>(this, OB_SENSOR_COLOR_RIGHT, port, false, false);
                 sensor->enableTimestampAnomalyDetection(false);
 
                 std::vector<FormatFilterConfig> formatFilterConfigs = {
@@ -318,7 +320,7 @@ void EgoProNetDevice::initSensorList() {
             OB_DEV_COMPONENT_SIDE_LEFT_COLOR_SENSOR,
             [this, sideLeftColorPortInfo]() {
                 auto port   = getSourcePort(sideLeftColorPortInfo);
-                auto sensor = std::make_shared<VideoSensor>(this, OB_SENSOR_COLOR_SIDE_LEFT, port);
+                auto sensor = std::make_shared<EGONetVideoSensor>(this, OB_SENSOR_COLOR_SIDE_LEFT, port, false, false);
                 sensor->enableTimestampAnomalyDetection(false);
 
                 std::vector<FormatFilterConfig> formatFilterConfigs = {
@@ -362,7 +364,7 @@ void EgoProNetDevice::initSensorList() {
             OB_DEV_COMPONENT_SIDE_RIGHT_COLOR_SENSOR,
             [this, sideRightColorPortInfo]() {
                 auto port   = getSourcePort(sideRightColorPortInfo);
-                auto sensor = std::make_shared<VideoSensor>(this, OB_SENSOR_COLOR_SIDE_RIGHT, port);
+                auto sensor = std::make_shared<EGONetVideoSensor>(this, OB_SENSOR_COLOR_SIDE_RIGHT, port, false, false);
                 sensor->enableTimestampAnomalyDetection(false);
 
                 std::vector<FormatFilterConfig> formatFilterConfigs = {

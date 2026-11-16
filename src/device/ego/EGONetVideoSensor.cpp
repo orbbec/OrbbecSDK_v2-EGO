@@ -10,17 +10,18 @@
 
 namespace libobsensor {
 
-EGONetVideoSensor::EGONetVideoSensor(IDevice *owner, OBSensorType sensorType, const std::shared_ptr<ISourcePort> &backend)
-    : VideoSensor(owner, sensorType, backend) {}
+EGONetVideoSensor::EGONetVideoSensor(IDevice *owner, OBSensorType sensorType, const std::shared_ptr<ISourcePort> &backend, bool checkSeiFirmwareVersion,
+                                   bool assembleH26xAccessUnits)
+    : VideoSensor(owner, sensorType, backend), checkSeiFirmwareVersion_(checkSeiFirmwareVersion), assembleH26xAccessUnits_(assembleH26xAccessUnits) {}
 
 EGONetVideoSensor::~EGONetVideoSensor() noexcept = default;
 
 void EGONetVideoSensor::start(std::shared_ptr<const StreamProfile> sp, FrameCallback callback) {
-    seiMetadataSupported_ = getOwner()->getFirmwareVersionInt() >= 10206;
+    seiMetadataSupported_ = !checkSeiFirmwareVersion_ || getOwner()->getFirmwareVersionInt() >= 10206;
 #if defined(BUILD_NET_PAL)
     auto rtspPort = std::dynamic_pointer_cast<RTSPStreamPort>(backend_);
     if(rtspPort) {
-        rtspPort->setH26xAccessUnitAssemblyEnabled(seiMetadataSupported_);
+        rtspPort->setH26xAccessUnitAssemblyEnabled(seiMetadataSupported_ && assembleH26xAccessUnits_);
     }
 #endif
     VideoSensor::start(sp, callback);

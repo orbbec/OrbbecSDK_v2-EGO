@@ -15,8 +15,9 @@ namespace libobsensor {
 // sensor's own backend port instead.
 class EGOVideoSensor : public VideoSensor {
 public:
+    // EGO Pro uses SEI metadata without a firmware version gate.
     EGOVideoSensor(IDevice *owner, OBSensorType sensorType, const std::shared_ptr<ISourcePort> &backend, uint32_t stopStreamPropertyId,
-                   bool enableSeiMetadata = false);
+                   bool enableSeiMetadata = false, bool checkSeiFirmwareVersion = true);
     ~EGOVideoSensor() noexcept override;
 
 protected:
@@ -26,6 +27,7 @@ protected:
 private:
     uint32_t stopStreamPropertyId_;
     bool     enableSeiMetadata_;
+    bool     checkSeiFirmwareVersion_;
     bool     seiMetadataSupportChecked_ = false;
     bool     seiMetadataSupported_ = false;
 };

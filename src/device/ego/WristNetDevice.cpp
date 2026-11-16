@@ -265,7 +265,7 @@ void WristNetDevice::initSensorList() {
             OB_DEV_COMPONENT_COLOR_SENSOR,
             [this, colorPortInfo]() {
                 auto port   = getSourcePort(colorPortInfo);
-                auto sensor = std::make_shared<EGONetVideoSensor>(this, OB_SENSOR_COLOR, port);
+                auto sensor = std::make_shared<EGONetVideoSensor>(this, OB_SENSOR_COLOR, port, true, false);
                 sensor->enableTimestampAnomalyDetection(false);
 
                 std::vector<FormatFilterConfig> formatFilterConfigs = {

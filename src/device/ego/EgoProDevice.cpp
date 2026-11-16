@@ -247,7 +247,7 @@ void EgoProDevice::initSensorList() {
             [this, leftColorPortInfo]() {
                 auto demuxer = getComponentT<IEGOProColorDemuxer>(OB_DEV_COMPONENT_EGOPRO_COLOR_DEMUXER);
                 auto port    = demuxer->createVirtualPort(0);
-                auto sensor  = std::make_shared<EGOVideoSensor>(this, OB_SENSOR_COLOR_LEFT, port, OB_PROP_STOP_COLOR_STREAM_BOOL);
+                auto sensor  = std::make_shared<EGOVideoSensor>(this, OB_SENSOR_COLOR_LEFT, port, OB_PROP_STOP_COLOR_STREAM_BOOL, true, false);
 
                 sensor->enableTimestampAnomalyDetection(false);
 
@@ -301,7 +301,7 @@ void EgoProDevice::initSensorList() {
                 [this, sensorType, frameProcessorComponent, colorId]() {
                     auto demuxer = getComponentT<IEGOProColorDemuxer>(OB_DEV_COMPONENT_EGOPRO_COLOR_DEMUXER);
                     auto port    = demuxer->createVirtualPort(colorId);
-                    auto sensor  = std::make_shared<EGOVideoSensor>(this, sensorType, port, OB_PROP_STOP_COLOR_STREAM_BOOL);
+                    auto sensor  = std::make_shared<EGOVideoSensor>(this, sensorType, port, OB_PROP_STOP_COLOR_STREAM_BOOL, true, false);
 
                     sensor->enableTimestampAnomalyDetection(false);
 

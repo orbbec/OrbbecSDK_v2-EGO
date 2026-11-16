@@ -280,7 +280,7 @@ void EGONetDevice::initSensorList() {
             OB_DEV_COMPONENT_LEFT_COLOR_SENSOR,
             [this, leftColorPortInfo]() {
                 auto port   = getSourcePort(leftColorPortInfo);
-                auto sensor = std::make_shared<EGONetVideoSensor>(this, OB_SENSOR_COLOR_LEFT, port);
+                auto sensor = std::make_shared<EGONetVideoSensor>(this, OB_SENSOR_COLOR_LEFT, port, true, false);
                 sensor->enableTimestampAnomalyDetection(false);
 
                 std::vector<FormatFilterConfig> formatFilterConfigs = {
@@ -322,7 +322,7 @@ void EGONetDevice::initSensorList() {
             OB_DEV_COMPONENT_RIGHT_COLOR_SENSOR,
             [this, rightColorPortInfo]() {
                 auto port   = getSourcePort(rightColorPortInfo);
-                auto sensor = std::make_shared<EGONetVideoSensor>(this, OB_SENSOR_COLOR_RIGHT, port);
+                auto sensor = std::make_shared<EGONetVideoSensor>(this, OB_SENSOR_COLOR_RIGHT, port, true, false);
                 sensor->enableTimestampAnomalyDetection(false);
 
                 std::vector<FormatFilterConfig> formatFilterConfigs = {

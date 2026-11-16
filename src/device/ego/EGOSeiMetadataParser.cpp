@@ -4,24 +4,61 @@
 #include "EGOSeiMetadataParser.hpp"
 
 #include "frame/Frame.hpp"
+#include "logger/LoggerInterval.hpp"
 
+#include <atomic>
 #include <climits>
 #include <cstring>
+#include <limits>
 
 namespace libobsensor {
 namespace {
 
-constexpr uint8_t kEgoLeftSeiUuid[16] = {
-    'E', 'G', 'O', '0', '0', '0', '0', '0',
-    '0', '0', '0', '0', '0', '_', 'L', ',',
+constexpr size_t kEgoSeiUuidSize = 16;
+// The trailing comma belongs to the 16-byte UUID; the string terminator does not.
+constexpr char kEgoSeiUuids[][kEgoSeiUuidSize + 1] = {
+    "EGO0000000000_L,",
+    "EGO0000000000_R,",
+    "EGO-4B000000_0L,",
+    "EGO-4B000000_0R,",
+    "EGO-4B000000_LS,",
+    "EGO-4B000000_RS,",
 };
-constexpr uint8_t kEgoRightSeiUuid[16] = {
-    'E', 'G', 'O', '0', '0', '0', '0', '0',
-    '0', '0', '0', '0', '0', '_', 'R', ',',
-};
-constexpr size_t kEgoSeiUuidSize = sizeof(kEgoLeftSeiUuid);
+constexpr size_t kEgoSeiUuidCount = sizeof(kEgoSeiUuids) / sizeof(kEgoSeiUuids[0]);
+static_assert(kEgoSeiUuidCount <= 32, "UUID log mask supports at most 32 UUIDs");
 constexpr size_t  kMaxSeiPayloadSize = 1024;
-static_assert(sizeof(kEgoRightSeiUuid) == kEgoSeiUuidSize, "EGO SEI UUID sizes must match");
+
+void logSeiUuid(const uint8_t *uuid, size_t uuidIndex, size_t payloadSize) {
+    const bool matched = uuidIndex < kEgoSeiUuidCount;
+    if(matched) {
+        // Log each supported UUID once per process, including when streams run concurrently.
+        static std::atomic<uint32_t> loggedUuids{ 0 };
+        const uint32_t mask = uint32_t{ 1 } << uuidIndex;
+        if((loggedUuids.load(std::memory_order_relaxed) & mask) != 0
+           || (loggedUuids.fetch_or(mask, std::memory_order_relaxed) & mask) != 0) {
+            return;
+        }
+    }
+    char ascii[kEgoSeiUuidSize + 1] = {};
+    char hex[kEgoSeiUuidSize * 3]   = {};
+    constexpr char digits[] = "0123456789ABCDEF";
+    for(size_t i = 0; i < kEgoSeiUuidSize; ++i) {
+        ascii[i] = uuid[i] >= 0x20 && uuid[i] <= 0x7e ? static_cast<char>(uuid[i]) : '.';
+        hex[i * 3]     = digits[uuid[i] >> 4];
+        hex[i * 3 + 1] = digits[uuid[i] & 0x0f];
+        if(i + 1 < kEgoSeiUuidSize) {
+            hex[i * 3 + 2] = ' ';
+        }
+    }
+    if(matched) {
+        LOG_INFO("EGO SEI UUID: ascii='{}', hex=[{}], matched=true, payloadBytes={}", ascii, hex, payloadSize);
+    }
+    else {
+        const auto tag = std::string("EGO.SEI.UUID:") + hex;
+        LOG_INTVL(tag, DEF_MIN_LOG_INTVL, spdlog::level::warn,
+                  "EGO SEI UUID: ascii='{}', hex=[{}], matched=false, payloadBytes={}", ascii, hex, payloadSize);
+    }
+}
 
 class RbspReader {
 public:
@@ -51,7 +88,7 @@ bool readSeiValue(RbspReader &reader, size_t *value) {
     size_t result = 0;
     uint8_t byte = 0;
     do {
-        if(!reader.read(&byte) || result > kMaxSeiPayloadSize) {
+        if(!reader.read(&byte) || result > (std::numeric_limits<size_t>::max)() - byte) {
             return false;
         }
         result += byte;
@@ -114,20 +151,26 @@ bool parseEgoPayload(RbspReader &reader, size_t payloadSize, EGOSeiMetadata *met
         return false;
     }
 
-    uint8_t byte = 0;
-    bool    isLeftUuid  = true;
-    bool    isRightUuid = true;
+    uint8_t uuid[kEgoSeiUuidSize] = {};
     for(size_t i = 0; i < kEgoSeiUuidSize; ++i) {
-        if(!reader.read(&byte)) {
+        if(!reader.read(&uuid[i])) {
             return false;
         }
-        isLeftUuid  = isLeftUuid && byte == kEgoLeftSeiUuid[i];
-        isRightUuid = isRightUuid && byte == kEgoRightSeiUuid[i];
     }
-    if(!isLeftUuid && !isRightUuid) {
+    size_t uuidIndex = 0;
+    for(; uuidIndex < kEgoSeiUuidCount; ++uuidIndex) {
+        if(std::memcmp(uuid, kEgoSeiUuids[uuidIndex], kEgoSeiUuidSize) == 0) {
+            break;
+        }
+    }
+    logSeiUuid(uuid, uuidIndex, payloadSize);
+    if(uuidIndex == kEgoSeiUuidCount) {
         skipBytes(reader, payloadSize - kEgoSeiUuidSize);
         return false;
     }
+    // Commit fields only after the entire payload has been read successfully.
+    auto parsedMetadata = *metadata;
+    uint8_t byte = 0;
     char   key[32]   = {};
     char   value[32] = {};
     size_t keySize   = 0;
@@ -140,7 +183,7 @@ bool parseEgoPayload(RbspReader &reader, size_t payloadSize, EGOSeiMetadata *met
         }
         if(byte == ',' || byte == '\r' || byte == '\n') {
             if(readingValue) {
-                applyField(key, keySize, value, valueSize, metadata);
+                applyField(key, keySize, value, valueSize, &parsedMetadata);
             }
             keySize = valueSize = 0;
             readingValue = false;
@@ -160,8 +203,9 @@ bool parseEgoPayload(RbspReader &reader, size_t payloadSize, EGOSeiMetadata *met
         }
     }
     if(readingValue) {
-        applyField(key, keySize, value, valueSize, metadata);
+        applyField(key, keySize, value, valueSize, &parsedMetadata);
     }
+    *metadata = parsedMetadata;
     return true;
 }
 
