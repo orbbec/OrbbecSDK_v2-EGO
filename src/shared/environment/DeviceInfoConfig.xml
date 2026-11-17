@@ -246,6 +246,13 @@
             <Name>WristCam</Name>
             <Manufacturer>Orbbec</Manufacturer>
         </WristCam>
+        <WristHub-1>
+            <!-- Wrist derivative device; same capabilities as WristCam (PID 0x1203). -->
+            <VID>0x2BC5</VID>
+            <PID>0x1214</PID>
+            <Name>WristHub-1</Name>
+            <Manufacturer>Orbbec</Manufacturer>
+        </WristHub-1>
         <!-- More devices can be added here -->
     </DevList>
 
@@ -354,6 +361,7 @@
     <WristDeviceList>
         <!-- Wrist series devices -->
         <Device>WristCam</Device>
+        <Device>WristHub-1</Device>
         <!-- More devices can be added here -->
     </WristDeviceList>
 

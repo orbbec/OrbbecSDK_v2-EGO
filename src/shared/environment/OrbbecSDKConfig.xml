@@ -3613,5 +3613,18 @@
                 <Format>H264</Format>
             </Color>
         </WristCam>
+        <WristHub-1>
+            <!-- Wrist derivative device (PID 0x1214); same stream configuration as WristCam. -->
+            <!-- Default backend for Linux UVC devices. If the LinuxUVCBackend is set to "Auto,"
+            this item will determine the device's speciality. Optional values: V4L2, LibUVC -->
+            <LinuxUVCDefaultBackend>LibUVC</LinuxUVCDefaultBackend>
+
+            <Color>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </Color>
+        </WristHub-1>
     </Device>
 </Config>
