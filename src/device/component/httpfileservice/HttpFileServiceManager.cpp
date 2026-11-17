@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 #include "HttpFileServiceManager.hpp"
+#include "SdcardUploadTaskListParser.hpp"
 #include "exception/ObException.hpp"
 #include "logger/Logger.hpp"
 
@@ -23,6 +24,7 @@
 #include <future>
 #include <limits>
 #include <sstream>
+#include <set>
 #include <thread>
 #include <utility>
 
@@ -31,6 +33,34 @@ namespace libobsensor {
 // ── libcurl helpers ────────────────────────────────────────────────────────
 
 namespace {
+
+constexpr size_t kMaxTaskListResponseBytes = 1024 * 1024;
+
+struct TaskListResponse {
+    std::string body;
+    bool tooLarge = false;
+};
+
+// A C callback must not propagate allocation exceptions into libcurl.
+size_t writeTaskListResponse(char *ptr, size_t size, size_t count, void *userData) noexcept {
+    auto &response = *static_cast<TaskListResponse *>(userData);
+    if(size != 0 && count > kMaxTaskListResponseBytes / size) {
+        response.tooLarge = true;
+        return 0;
+    }
+    const size_t bytes = size * count;
+    if(bytes > kMaxTaskListResponseBytes - response.body.size()) {
+        response.tooLarge = true;
+        return 0;
+    }
+    try {
+        response.body.append(ptr, bytes);
+        return bytes;
+    }
+    catch(...) {
+        return 0;
+    }
+}
 
 size_t writeToString(char *ptr, size_t size, size_t nmemb, void *userdata) {
     static_cast<std::string *>(userdata)->append(ptr, size * nmemb);
@@ -325,12 +355,154 @@ std::string base64Encode(const std::array<unsigned char, 16> &bytes) {
 
 // ── HttpFileServiceManager ─────────────────────────────────────────────────
 
-HttpFileServiceManager::HttpFileServiceManager(IDevice *owner, std::string deviceIp)
-    : owner_(owner), deviceIp_(std::move(deviceIp)) {
+HttpFileServiceManager::HttpFileServiceManager(IDevice *owner, std::string deviceIp, UploadPolicy uploadPolicy)
+    : owner_(owner), deviceIp_(std::move(deviceIp)), uploadPolicy_(uploadPolicy) {
     std::ostringstream ss;
     ss << "http://" << deviceIp_ << ":" << kFileServicePort;
     baseUrl_ = ss.str();
     LOG_DEBUG("HttpFileServiceManager: base URL = {}", baseUrl_);
+    const auto info = owner_ ? owner_->getInfo() : nullptr;
+    LOG_INFO("HttpFileServiceManager: device={}, firmware={}, upload policy={}",
+             info ? info->name_ : "unknown", info ? info->fwVersion_ : "unknown",
+             uploadPolicy_.firmwareQueueSupported ? "Device-enabled firmware queue" : "legacy SDK queue (2 slots)");
+}
+
+HttpFileServiceManager::~HttpFileServiceManager() noexcept {
+    // Releasing the device from its own callback is not supported.
+    stopUploadTaskListCallback(nullptr);
+}
+
+void HttpFileServiceManager::stopUploadTaskListThread() {
+    {
+        std::lock_guard<std::mutex> lock(taskListMutex_);
+        taskListStop_.store(true);
+        taskListCv_.notify_all();
+    }
+    if(taskListThread_.joinable()) taskListThread_.join();
+    std::lock_guard<std::mutex> lock(taskListMutex_);
+    taskListThreadId_ = std::thread::id();
+    taskListRunning_ = false;
+    taskListOwner_ = nullptr;
+}
+
+void HttpFileServiceManager::stopUploadTaskListCallback(const void *owner) {
+    {
+        std::lock_guard<std::mutex> lock(taskListMutex_);
+        if(taskListRunning_ && taskListThreadId_ == std::this_thread::get_id()) {
+            if(!owner || owner == taskListOwner_) {
+                taskListStop_.store(true);
+                taskListCv_.notify_all();
+            }
+            return;  // Self-stop never joins or waits for the control mutex.
+        }
+    }
+    std::lock_guard<std::mutex> control(taskListControlMutex_);
+    {
+        std::lock_guard<std::mutex> lock(taskListMutex_);
+        if(owner && owner != taskListOwner_) return;
+    }
+    stopUploadTaskListThread();
+}
+
+void HttpFileServiceManager::setUploadTaskListCallback(SdcardUploadTaskListCallback cb, uint32_t intervalMs, const void *owner) {
+    if(!cb) {
+        stopUploadTaskListCallback(nullptr);
+        return;
+    }
+    if(intervalMs == 0) THROW_INVALID_PARAM_EXCEPTION("Upload-task list interval must be positive");
+    if(!uploadPolicy_.firmwareQueueSupported) {
+        THROW_UNSUPPORTED_OPERATION_EXCEPTION("Network upload-task enumeration requires Device-enabled firmware queueing (EGO/Wrist firmware >= 1.2.9)");
+    }
+    {
+        std::lock_guard<std::mutex> lock(taskListMutex_);
+        if(taskListRunning_ && taskListThreadId_ == std::this_thread::get_id()) {
+            THROW_WRONG_API_CALL_SEQUENCE_EXCEPTION("Cannot replace the upload-task list callback from inside its callback");
+        }
+    }
+    std::lock_guard<std::mutex> control(taskListControlMutex_);
+    stopUploadTaskListThread();
+    std::lock_guard<std::mutex> lock(taskListMutex_);
+    taskListStop_.store(false);
+    taskListRunning_ = true;
+    taskListOwner_ = owner;
+    try {
+        taskListThread_ = std::thread([this, cb, intervalMs]() { runUploadTaskListMonitor(cb, intervalMs); });
+        taskListThreadId_ = taskListThread_.get_id();
+    }
+    catch(...) {
+        taskListStop_.store(true);
+        taskListRunning_ = false;
+        taskListOwner_ = nullptr;
+        throw;
+    }
+}
+
+void HttpFileServiceManager::runUploadTaskListMonitor(const SdcardUploadTaskListCallback &cb, uint32_t intervalMs) noexcept {
+    // Synchronize with initial publication of the thread id and owner.
+    { std::lock_guard<std::mutex> lock(taskListMutex_); }
+    while(!taskListStop_.load()) {
+        try {
+            SdcardUploadTaskListResult result;
+            try {
+                result = queryUploadTasks();
+            }
+            catch(const libobsensor_exception &e) {
+                result.querySuccess = false;
+                result.queryErrorCode = static_cast<int32_t>(e.getStatus());
+                result.queryErrorMessage = e.what();
+            }
+            catch(const FileServiceError &e) {
+                result.querySuccess = false;
+                result.queryErrorCode = e.httpStatus == 404 || e.httpStatus == 405 || e.httpStatus == 501
+                    ? OB_ERROR_UNSUPPORTED_OPERATION
+                    : (e.state == OB_SDCARD_DOWNLOAD_FAILED_TIMEOUT ? OB_ERROR_WAIT_TIMEOUT : OB_ERROR_IO_FAILURE);
+                result.queryErrorMessage = e.what();
+            }
+            catch(const std::exception &e) {
+                result.querySuccess = false;
+                result.queryErrorCode = OB_ERROR_IO_FAILURE;
+                result.queryErrorMessage = e.what();
+            }
+            if(!taskListStop_.load()) {
+                // Callback exceptions are isolated from the query and never
+                // generate a second callback for the same polling cycle.
+                try { cb(result); }
+                catch(...) { LOG_ERROR("HttpFileServiceManager: upload-task list callback threw an exception"); }
+            }
+        }
+        catch(...) {
+            LOG_ERROR("HttpFileServiceManager: unexpected upload-task monitor error");
+        }
+        std::unique_lock<std::mutex> lock(taskListMutex_);
+        taskListCv_.wait_for(lock, std::chrono::milliseconds(intervalMs), [this]() { return taskListStop_.load(); });
+    }
+    std::lock_guard<std::mutex> lock(taskListMutex_);
+    taskListRunning_ = false;
+}
+
+SdcardUploadTaskListResult HttpFileServiceManager::queryUploadTasks() const {
+    const std::string url = makeUrl("/api/fs/upload/tasks");
+    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), &curl_easy_cleanup);
+    if(!curl) THROW_IO_EXCEPTION("Upload-task list: curl_easy_init failed");
+    TaskListResponse response;
+    ProgressCtx progress{ nullptr, &taskListStop_ };
+    curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, writeTaskListResponse);
+    curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &response);
+    curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT_MS, kConnectTimeoutMs);
+    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT_MS, kUploadPollTimeoutMs);
+    attachCancelAndProgress(curl.get(), &progress);
+    const CURLcode res = curl_easy_perform(curl.get());
+    long httpCode = 0;
+    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &httpCode);
+    if(response.tooLarge) THROW_INVALID_DATA_EXCEPTION("Upload-task list exceeds the 1 MiB response limit");
+    if(res != CURLE_OK) throwCurlError(res, url);
+    if(httpCode == 404 || httpCode == 405 || httpCode == 501) {
+        THROW_UNSUPPORTED_OPERATION_EXCEPTION("Firmware does not support upload-task enumeration");
+    }
+    checkHttpCode(httpCode, response.body, url);
+    return parseSdcardUploadTaskList(response.body);
 }
 
 IDevice *HttpFileServiceManager::getOwner() const { return owner_; }
@@ -359,7 +531,7 @@ void HttpFileServiceManager::cancel() noexcept {
     }
     // Also cancel any quick synchronous op that might be running.
     quickOpCancelFlag_.store(true, std::memory_order_relaxed);
-    // Wake any threads waiting for an upload slot so they can detect the cancel flag.
+    // Original cancel wakeup for tasks waiting for an SDK upload slot.
     uploadSlotCv_.notify_all();
     LOG_DEBUG("HttpFileServiceManager: cancel requested");
 }
@@ -901,7 +1073,7 @@ void HttpFileServiceManager::cancelUploadTask(const std::string &taskId) const n
 
 // ── downloadToUrl ──────────────────────────────────────────────────────────
 
-void HttpFileServiceManager::downloadToUrl(const std::string &devicePath,
+void HttpFileServiceManager::downloadToUrlLegacy(const std::string &devicePath,
                                             const std::string &remoteUrl,
                                             SdcardDownloadProgressCallback cb, bool async) {
     auto cancelFlag = registerOp();
@@ -1086,6 +1258,203 @@ void HttpFileServiceManager::downloadToUrl(const std::string &devicePath,
             try { work(); }
             catch(...) { /* exception already delivered to callback */ }
         }).detach();
+    }
+    else {
+        // Sync: block and let exception propagate to the caller.
+        work();
+    }
+}
+
+void HttpFileServiceManager::downloadToUrl(const std::string &devicePath,
+                                            const std::string &remoteUrl,
+                                            SdcardDownloadProgressCallback cb, bool async) {
+    if(!uploadPolicy_.firmwareQueueSupported) {
+        downloadToUrlLegacy(devicePath, remoteUrl, cb, async);
+        return;
+    }
+    // Application callback exceptions must not turn a firmware task into an
+    // upload failure, trigger a second terminal callback, or leak its host record.
+    if(cb) {
+        const auto applicationCallback = std::move(cb);
+        cb = [applicationCallback](ob_sdcard_download_state state, const std::string &fileName,
+                                   int percent, const std::string &md5) {
+            try { applicationCallback(state, fileName, percent, md5); }
+            catch(...) { LOG_ERROR("HttpFileServiceManager: upload progress callback threw an exception"); }
+        };
+    }
+    auto cancelFlag = registerOp();
+    // A detached worker retains the manager while submitting and polling its task.
+    auto self = shared_from_this();
+
+    const auto slash = devicePath.find_last_of('/');
+    const std::string name = (slash == std::string::npos) ? devicePath : devicePath.substr(slash + 1);
+
+    auto work = [self, devicePath, remoteUrl, name, cb, cancelFlag]() {
+        if(cb) cb(OB_SDCARD_DOWNLOAD_TRANSFERRING, name, 0, "");
+
+        std::string taskId;
+        try {
+            if(cancelFlag->load(std::memory_order_relaxed)) {
+                throw FileServiceError(OB_SDCARD_DOWNLOAD_CANCELLED,
+                                       "HTTP file service: operation cancelled before upload submission");
+            }
+            // Submit every file immediately. The firmware queues accepted tasks;
+            // an earlier file does not have to finish before another is submitted.
+            LOG_INFO("HttpFileServiceManager: submitting upload to firmware, file={}, requestTimeoutMs={}",
+                     devicePath, kQuickOpTimeoutMs);
+            taskId = self->initiateUpload(devicePath, remoteUrl, *cancelFlag);
+        }
+        catch(const std::exception &e) {
+            const auto st = stateFromCurrentException(*cancelFlag);
+            if(cb) cb(st, name, -1, "");
+            self->unregisterOp(cancelFlag);
+            LOG_ERROR("HttpFileServiceManager: failed to start upload, file={}, state={}, reason={}",
+                      devicePath, static_cast<int>(st), e.what());
+            throw;
+        }
+        catch(...) {
+            const auto st = stateFromCurrentException(*cancelFlag);
+            if(cb) cb(st, name, -1, "");
+            self->unregisterOp(cancelFlag);
+            LOG_ERROR("HttpFileServiceManager: failed to start upload, file={}, state={}",
+                      devicePath, static_cast<int>(st));
+            throw;
+        }
+        LOG_INFO("HttpFileServiceManager: upload started, file={}, taskId={}, destination={}",
+                 devicePath, taskId, redactUrlForLog(remoteUrl));
+
+        try {
+            constexpr int kMaxPollRetries = 5;  // retry poll HTTP timeouts before giving up
+            int pollFailures = 0;
+            uint64_t lastSentBytes = 0;
+            bool hasUploadProgress = false;
+            auto noProgressSince = std::chrono::steady_clock::now();
+            int64_t lastStallLogSeconds = 0;
+            while(true) {
+                if(cancelFlag->load(std::memory_order_relaxed)) {
+                    // The catch handler sends the cancellation request once.
+                    throw FileServiceError(OB_SDCARD_DOWNLOAD_CANCELLED,
+                                           "HTTP file service: operation cancelled");
+                }
+
+                UploadTaskStatus status;
+                try {
+                    status = self->pollUploadStatus(taskId, *cancelFlag);
+                    pollFailures = 0;  // reset on success
+                }
+                catch(const FileServiceError &pe) {
+                    // Transient poll HTTP timeout: device may be busy uploading.
+                    // Retry a few times before treating it as a real failure.
+                    if(pe.state == OB_SDCARD_DOWNLOAD_FAILED_TIMEOUT &&
+                       ++pollFailures <= kMaxPollRetries &&
+                       !cancelFlag->load(std::memory_order_relaxed)) {
+                        LOG_WARN("HttpFileServiceManager: upload status query timeout, file={}, taskId={}, retry={}/{}, requestTimeoutMs={}, curlCode={}, httpStatus={}, reason={}",
+                                 devicePath, taskId, pollFailures, kMaxPollRetries, kUploadPollTimeoutMs,
+                                 pe.curlCode, pe.httpStatus, pe.what());
+                        std::this_thread::sleep_for(std::chrono::milliseconds(kUploadPollIntervalMs));
+                        continue;
+                    }
+                    LOG_WARN("HttpFileServiceManager: upload status query failed, file={}, taskId={}, state={}, curlCode={}, httpStatus={}, reason={}",
+                             devicePath, taskId, static_cast<int>(pe.state), pe.curlCode, pe.httpStatus, pe.what());
+                    throw;
+                }
+
+                const auto now = std::chrono::steady_clock::now();
+                // Firmware may keep many accepted tasks pending. Queueing is
+                // expected and must not be logged as a stalled active transfer.
+                if(status.statusStr != "uploading" || !hasUploadProgress || status.sentBytes != lastSentBytes) {
+                    lastSentBytes = status.sentBytes;
+                    hasUploadProgress = true;
+                    noProgressSince = now;
+                    lastStallLogSeconds = 0;
+                }
+                else {
+                    const int64_t stalledSeconds =
+                        std::chrono::duration_cast<std::chrono::seconds>(now - noProgressSince).count();
+                    if(stalledSeconds >= 10 && stalledSeconds >= lastStallLogSeconds + 10) {
+                        LOG_WARN("HttpFileServiceManager: upload has no byte progress, taskId={}, file={}, sentBytes={}, totalBytes={}, percent={}, stalledSeconds={}",
+                                 taskId, devicePath, status.sentBytes, status.totalBytes,
+                                 status.percent, stalledSeconds);
+                        lastStallLogSeconds = stalledSeconds;
+                    }
+                }
+
+                if(cb) {
+                    cb(OB_SDCARD_DOWNLOAD_TRANSFERRING,
+                       status.fileName.empty() ? name : status.fileName,
+                       status.percent, "");
+                }
+
+                if(status.statusStr == "done") {
+                    if(cb) cb(OB_SDCARD_DOWNLOAD_DONE, name, 100, status.md5);
+                    self->unregisterOp(cancelFlag);
+                    LOG_INFO("HttpFileServiceManager: upload completed, file={}, taskId={}, totalBytes={}, md5={}",
+                             devicePath, taskId, status.totalBytes, truncateForLog(status.md5, 128));
+                    return;
+                }
+                if(status.statusStr == "cancelled")
+                    throw FileServiceError(OB_SDCARD_DOWNLOAD_CANCELLED,
+                                           "HTTP file service: upload cancelled on device");
+                if(status.statusStr == "failed") {
+                    LOG_WARN("HttpFileServiceManager: firmware reported upload failure, file={}, taskId={}, errorCode={}, errorMsg={}, sentBytes={}, totalBytes={}, percent={}",
+                             devicePath, taskId, status.errorCode, truncateForLog(status.errorMsg),
+                             status.sentBytes, status.totalBytes, status.percent);
+                    // Map firmware errorCode to specific state.
+                    // 1=connect fail, 2=network error, 3=server non-2xx, 4=timeout, 5=local IO, 6=cancel
+                    ob_sdcard_download_state fst;
+                    switch(status.errorCode) {
+                    case 1: case 2: fst = OB_SDCARD_DOWNLOAD_FAILED_NETWORK; break;
+                    case 3:         fst = OB_SDCARD_DOWNLOAD_FAILED_SERVER;  break;
+                    case 4:         fst = OB_SDCARD_DOWNLOAD_FAILED_TIMEOUT; break;
+                    case 6:         fst = OB_SDCARD_DOWNLOAD_CANCELLED;      break;
+                    default:        fst = OB_SDCARD_DOWNLOAD_FAILED;         break;
+                    }
+                    throw FileServiceError(fst,
+                                           "HTTP file service: upload failed (errorCode=" +
+                                           std::to_string(status.errorCode) + "): " +
+                                           status.errorMsg);
+                }
+
+                std::this_thread::sleep_for(std::chrono::milliseconds(kUploadPollIntervalMs));
+            }
+        }
+        catch(const std::exception &e) {
+            // A local tracking failure does not cancel an accepted firmware task.
+            if(cancelFlag->load(std::memory_order_relaxed) && !taskId.empty()) self->cancelUploadTask(taskId);
+            const auto st = stateFromCurrentException(*cancelFlag);
+            if(cb) cb(st, name, -1, "");
+            self->unregisterOp(cancelFlag);
+            LOG_WARN("HttpFileServiceManager: upload finished abnormally, file={}, taskId={}, state={}, reason={}",
+                     devicePath, taskId, static_cast<int>(st), e.what());
+            throw;
+        }
+        catch(...) {
+            // A local tracking failure does not cancel an accepted firmware task.
+            if(cancelFlag->load(std::memory_order_relaxed) && !taskId.empty()) self->cancelUploadTask(taskId);
+            const auto st = stateFromCurrentException(*cancelFlag);
+            if(cb) cb(st, name, -1, "");
+            self->unregisterOp(cancelFlag);
+            LOG_WARN("HttpFileServiceManager: upload finished abnormally, file={}, taskId={}, state={}",
+                     devicePath, taskId, static_cast<int>(st));
+            throw;
+        }
+    };
+
+    if(async) {
+        // Async: start background thread, swallow exception (already reported via callback).
+        LOG_DEBUG("HttpFileServiceManager: asynchronous upload scheduled, file={}", devicePath);
+        try {
+            std::thread([work]() {
+                try { work(); }
+                catch(...) { /* exception already delivered to callback */ }
+            }).detach();
+        }
+        catch(...) {
+            // No worker was started, so no worker can remove this operation.
+            // Let the synchronous API error report the launch failure.
+            self->unregisterOp(cancelFlag);
+            throw;
+        }
     }
     else {
         // Sync: block and let exception propagate to the caller.

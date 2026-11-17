@@ -58,6 +58,7 @@ target_sources(
              ${CMAKE_CURRENT_LIST_DIR}/DataAcquisitionAlgParamManager.cpp
              ${CMAKE_CURRENT_LIST_DIR}/EgoImuCalibYamlAccessor.hpp
              ${CMAKE_CURRENT_LIST_DIR}/EgoImuCalibYamlAccessor.cpp
+             ${CMAKE_CURRENT_LIST_DIR}/../component/httpfileservice/SdcardUploadTaskListParser.hpp
              ${CMAKE_CURRENT_LIST_DIR}/../component/usbfileservice/UsbSdcardFileServiceProtocol.hpp
              ${CMAKE_CURRENT_LIST_DIR}/../component/usbfileservice/UsbFileServiceManager.hpp
              ${CMAKE_CURRENT_LIST_DIR}/../component/usbfileservice/UsbFileServiceManager.cpp

@@ -147,7 +147,10 @@ void WristDevice::init() {
         if(vendorAccessor) {
             auto vendorAccessorPtr = vendorAccessor.get();
             registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, vendorAccessorPtr]() {
-                return std::make_shared<UsbFileServiceManager>(this, vendorAccessorPtr);
+                const bool firmwareQueueSupported = getFirmwareVersionInt() >= 10209;
+                LOG_INFO("WristDevice: firmware={}, upload queue policy={} (firmware queue requires >= 1.2.9)",
+                         deviceInfo_->fwVersion_, firmwareQueueSupported ? "firmware" : "legacy SDK (2 slots)");
+                return std::make_shared<UsbFileServiceManager>(this, vendorAccessorPtr, firmwareQueueSupported);
             });
         }
     }

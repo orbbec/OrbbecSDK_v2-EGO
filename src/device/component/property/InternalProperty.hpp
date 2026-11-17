@@ -98,6 +98,7 @@ typedef enum {
     OB_STRUCT_SDCARD_FILE_DELETE                          = 4071, /**< Delete an SD-card file or directory */
     OB_RAW_DATA_SDCARD_FILE_UPLOAD_START                  = 4072, /**< Start SD-card file upload to a remote URL */
     OB_STRUCT_SDCARD_FILE_UPLOAD_STATUS                   = 4073, /**< SD-card file upload task status */
+    OB_RAW_DATA_SDCARD_FILE_UPLOAD_TASK_LIST               = 4074, /**< Firmware upload task list (read-only Raw Data) */
     OB_RAW_DATA_DEPTH_ALG_MODE_LIST_V2                   = 4077, /**< Depth algorithm mode list with version*/
     OB_PROP_DEVICE_LOG_SEVERITY_LEVEL_INT                = 5003, /**< Device log level*/
     OB_STRUCT_DEVICE_ERROR_STATE                         = 5524, /**< Device error state*/

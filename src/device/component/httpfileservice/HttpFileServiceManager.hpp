@@ -7,21 +7,28 @@
 #include "IDevice.hpp"
 
 #include <atomic>
-#include <cstdint>
 #include <condition_variable>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace libobsensor {
 
+// Each Device chooses its capability. Unconfigured devices keep the original
+// SDK scheduling behavior; no model/version checks belong in this manager.
+struct UploadPolicy {
+    bool firmwareQueueSupported = false;
+};
+
 class HttpFileServiceManager : public ISdcardFileServiceManager,
                                public std::enable_shared_from_this<HttpFileServiceManager> {
 public:
-    HttpFileServiceManager(IDevice *owner, std::string deviceIp);
-    ~HttpFileServiceManager() noexcept override = default;
+    HttpFileServiceManager(IDevice *owner, std::string deviceIp, UploadPolicy uploadPolicy = {});
+    ~HttpFileServiceManager() noexcept override;
 
     IDevice *getOwner() const override;
 
@@ -42,6 +49,8 @@ public:
      * TLS for HTTPS destinations is handled by the device firmware.
      * async=false : blocks the calling thread until the device reports done/failed.
      * async=true  : returns immediately; result reported via callback.
+     * Legacy mode retains the original two SDK upload slots. Only a Device
+     * that explicitly enables firmware queueing bypasses those slots.
      */
     void downloadToUrl(const std::string &devicePath, const std::string &remoteUrl,
                        SdcardDownloadProgressCallback cb, bool async) override;
@@ -54,7 +63,18 @@ public:
      */
     void cancel() noexcept override;
 
+    void setUploadTaskListCallback(SdcardUploadTaskListCallback cb, uint32_t intervalMs, const void *owner) override;
+    void stopUploadTaskListCallback(const void *owner) override;
+
 private:
+    // Original upload implementation from dd75bab5, kept intact for legacy
+    // firmware (including its callback, cancellation and error ordering).
+    void downloadToUrlLegacy(const std::string &devicePath, const std::string &remoteUrl,
+                             SdcardDownloadProgressCallback cb, bool async);
+    SdcardUploadTaskListResult queryUploadTasks() const;
+    void runUploadTaskListMonitor(const SdcardUploadTaskListCallback &cb, uint32_t intervalMs) noexcept;
+    void stopUploadTaskListThread();  // Requires taskListControlMutex_; not called by worker.
+
     // ── HTTP primitives ───────────────────────────────────────────────────
 
     std::string makeUrl(const std::string &endpoint) const;
@@ -137,6 +157,7 @@ private:
     IDevice    *owner_;
     std::string deviceIp_;
     std::string baseUrl_;
+    const UploadPolicy uploadPolicy_;
 
     // Cancel flag for quick synchronous ops (stat / list / delete).
     // Not used by download/upload — those have per-operation flags.
@@ -147,12 +168,23 @@ private:
     mutable std::mutex                                         opsMutex_;
     mutable std::vector<std::shared_ptr<std::atomic<bool>>>   activeOps_;
 
-    // Upload concurrency limit — firmware rejects > 2 simultaneous upload tasks (HTTP 503).
-    // downloadToUrl waits for a slot before calling initiateUpload; releases on completion.
-    mutable std::mutex              uploadSlotMutex_;
+    // Original per-device SDK slots. The firmware-queue branch never acquires
+    // or releases these slots.
+    mutable std::mutex uploadSlotMutex_;
     mutable std::condition_variable uploadSlotCv_;
-    mutable int                     activeUploads_{ 0 };
-    static constexpr int            kMaxConcurrentUploads = 2;
+    mutable int activeUploads_{ 0 };
+    static constexpr int kMaxConcurrentUploads = 2;
+
+    // Independent from upload cancellation. No self-reference is captured by
+    // the joinable worker; the registering C handle stops it before release.
+    std::mutex taskListControlMutex_;
+    std::mutex taskListMutex_;
+    std::condition_variable taskListCv_;
+    std::thread taskListThread_;
+    std::thread::id taskListThreadId_;
+    bool taskListRunning_ = false;  // Protected by taskListMutex_.
+    const void *taskListOwner_ = nullptr;
+    std::atomic<bool> taskListStop_{ true };
 };
 
 }  // namespace libobsensor

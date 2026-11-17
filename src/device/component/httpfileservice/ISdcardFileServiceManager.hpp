@@ -31,6 +31,23 @@ using SdcardDownloadProgressCallback =
     std::function<void(ob_sdcard_download_state state, const std::string &fileName,
                        int percent, const std::string &md5)>;
 
+struct SdcardUploadTaskInfo {
+    std::string taskId;
+    std::string filePath;
+    ob_sdcard_upload_task_state state = OB_SDCARD_UPLOAD_TASK_PENDING;
+    int32_t percent = 0;
+    std::string md5Base64;
+};
+
+struct SdcardUploadTaskListResult {
+    bool querySuccess = true;
+    std::vector<SdcardUploadTaskInfo> tasks;
+    int32_t queryErrorCode = 0;
+    std::string queryErrorMessage;
+};
+
+using SdcardUploadTaskListCallback = std::function<void(const SdcardUploadTaskListResult &)>;
+
 class ISdcardFileServiceManager : public IDeviceComponent {
 public:
     ~ISdcardFileServiceManager() override = default;
@@ -43,6 +60,17 @@ public:
                                SdcardDownloadProgressCallback cb, bool async) = 0;
     virtual void deleteFile(const std::string &path) const = 0;
     virtual void cancel() noexcept = 0;
+
+    // Owner identifies the registering C device handle; cleanup cannot stop a
+    // registration installed later by another handle for the same device.
+    virtual void setUploadTaskListCallback(SdcardUploadTaskListCallback cb, uint32_t intervalMs, const void *owner) {
+        (void)intervalMs;
+        (void)owner;
+        if(cb) THROW_UNSUPPORTED_OPERATION_EXCEPTION("Active upload-task enumeration is not supported by this connection");
+    }
+    virtual void stopUploadTaskListCallback(const void *owner) {
+        (void)owner;
+    }
 };
 
 }  // namespace libobsensor

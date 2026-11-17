@@ -2850,6 +2850,38 @@ typedef struct {
  */
 typedef void (*ob_device_sdcard_download_progress_callback)(ob_sdcard_download_state state, const char *file_name, int percent, const char *md5_base64, void *user_data);
 
+/** @brief Firmware states included in an upload-task list. */
+typedef enum {
+    OB_SDCARD_UPLOAD_TASK_PENDING = 0,
+    OB_SDCARD_UPLOAD_TASK_UPLOADING = 1,
+    OB_SDCARD_UPLOAD_TASK_DONE = 2
+} OBSdcardUploadTaskState, ob_sdcard_upload_task_state;
+
+/** @brief One active or retained successful task. Strings are callback-scoped. */
+typedef struct {
+    const char *task_id;
+    const char *file_path;
+    ob_sdcard_upload_task_state state;
+    int32_t percent;
+    const char *md5_base64; /**< Base64 MD5 for DONE when provided; otherwise empty. */
+} OBSdcardUploadTaskInfo, ob_sdcard_upload_task_info;
+
+/**
+ * @brief One list of active/retained successful tasks or a query error.
+ * @details On success, task_count may be zero and tasks may be NULL. On failure,
+ *          tasks is NULL and task_count is zero. Applications can retain a copy
+ *          of the last success as stale information. All pointers are callback-scoped.
+ */
+typedef struct {
+    bool query_success;
+    const ob_sdcard_upload_task_info *tasks;
+    uint32_t task_count;
+    int32_t query_error_code;
+    const char *query_error_message;
+} OBSdcardUploadTaskListResult, ob_sdcard_upload_task_list_result;
+
+typedef void (*ob_sdcard_upload_task_list_callback)(const ob_sdcard_upload_task_list_result *result, void *user_data);
+
 // ---- end SD-card file service -------------------------------------------
 
 #ifdef __cplusplus

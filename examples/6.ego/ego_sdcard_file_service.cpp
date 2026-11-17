@@ -9,7 +9,7 @@
 //   downloadSdcardFile  – download to local file, or push to a remote HTTP/HTTPS URL
 //   deleteSdcardFile    – delete a file or directory
 //
-// Connect via USB or network (select at startup). USB requires firmware 1.2.3+
+// Connect via USB or network (select at startup). USB requires firmware 1.2.6+
 // and supports all operations except download-to-local.
 //
 // Key map (triggered from the console):
@@ -21,10 +21,14 @@
 //   6  – Resume download: download same file again, SDK resumes from existing local bytes
 //   7  – Download a directory: list files then download each one (app-level loop)
 //   8  – HTTPS upload test: push file to Tencent COS (auto-generates COS V5 presign URL)
-//   U  – Push entire directory to COS: list files, generate per-file URLs, upload all async
+//   U  – Push directory to COS asynchronously; repeated uploads are allowed
 //   9  – Directory upload note: requires per-file URLs, see in-sample guidance
 //   a  – Async download: start in background (async=true), main loop stays responsive
 //   m  – Multi-file concurrent download: list directory, download all files simultaneously
+//   t/r – Start/replace firmware task monitor including retained MD5 results (1s/3s)
+//   s  – Stop active-task monitor without cancelling uploads
+//   x  – Active-task monitor self-stop test
+//   v  – Active-task monitor invalid-interval test
 //   c  – Cancel all in-progress operations
 //   d  – Delete a file or directory (asks for confirmation)
 //   e  – Error path test: stat a non-existent path (USB returns exists=false)
@@ -220,15 +224,44 @@ static std::string humanSize(uint64_t bytes) {
     return buf;
 }
 
-// Mutex to serialise console output from concurrent callbacks.
-static std::mutex g_printMutex;
-// Last printed progress for each file. This avoids duplicate status messages
-// while keeping concurrent file transfers readable in a line-oriented console.
-static std::unordered_map<std::string, int> g_lastProgress;
+struct DirectoryUpload {
+    uint64_t requestId = 0;
+    std::string path;
+};
+
+struct TransferCallbackState {
+    std::mutex printMutex;
+    bool shuttingDown = false;
+    std::unordered_map<std::string, int> lastProgress;
+    std::unordered_map<std::string, std::string> printedDoneMd5;
+    uint64_t nextUploadRequestId = 0;
+    std::unordered_map<uint64_t, std::shared_ptr<DirectoryUpload>> directoryUploads;
+};
+
+// Old asynchronous upload operations may outlive main(). Keep the callback
+// gate alive until process termination; shutdown clears contexts under this
+// gate, and late callbacks return without dereferencing user_data or printing.
+static TransferCallbackState &g_transferCallbacks = *new TransferCallbackState;
+static std::mutex &g_printMutex = g_transferCallbacks.printMutex;
+static std::unordered_map<std::string, int> &g_lastProgress = g_transferCallbacks.lastProgress;
+static uint64_t &g_nextUploadRequestId = g_transferCallbacks.nextUploadRequestId;
+// Local request IDs, not firmware task IDs. Repeated paths have separate entries.
+static std::unordered_map<uint64_t, std::shared_ptr<DirectoryUpload>> &g_directoryUploads = g_transferCallbacks.directoryUploads;
+
+struct TransferCallbackShutdown {
+    ~TransferCallbackShutdown() {
+        std::lock_guard<std::mutex> lock(g_printMutex);
+        g_transferCallbacks.shuttingDown = true;
+        g_directoryUploads.clear();
+        g_lastProgress.clear();
+        g_transferCallbacks.printedDoneMd5.clear();
+    }
+};
 
 // Progress callback (static function, compatible with C callback signature)
 static void onProgress(ob_sdcard_download_state state, const char *fileName, int percent, const char *md5_base64, void *) {
     std::lock_guard<std::mutex> lock(g_printMutex);
+    if(g_transferCallbacks.shuttingDown) return;
     const std::string file = fileName ? fileName : "<unknown>";
     switch(state) {
     case OB_SDCARD_DOWNLOAD_TRANSFERRING:
@@ -287,6 +320,63 @@ static void onProgress(ob_sdcard_download_state state, const char *fileName, int
 }
 
 // ── operations ─────────────────────────────────────────────────────────────
+
+static void onDirectoryUploadProgress(ob_sdcard_download_state state, const char *, int percent,
+                                      const char *md5, void *userData) {
+    auto *context = static_cast<DirectoryUpload *>(userData);
+    std::shared_ptr<DirectoryUpload> upload;
+    {
+        std::lock_guard<std::mutex> lock(g_printMutex);
+        if(g_transferCallbacks.shuttingDown) return;
+        const auto it = g_directoryUploads.find(context->requestId);
+        if(it == g_directoryUploads.end() || it->second.get() != context) return;
+        upload = it->second;
+    }
+    // Use one stable path for initial SDK and subsequent firmware callbacks.
+    const std::string label = "request " + std::to_string(upload->requestId) + ": " + upload->path;
+    onProgress(state, label.c_str(), percent, md5, nullptr);
+    if(state != OB_SDCARD_DOWNLOAD_TRANSFERRING) {
+        std::lock_guard<std::mutex> lock(g_printMutex);
+        g_directoryUploads.erase(upload->requestId);
+    }
+}
+
+static void onUploadTaskList(const ob::SdcardUploadTaskListResult &result) {
+    std::lock_guard<std::mutex> lock(g_printMutex);
+    if(g_transferCallbacks.shuttingDown) return;
+    if(result.queryState != ob::SdcardUploadTaskQueryState::Success) {
+        std::cout << "\n  [firmware task list] query failed, code=" << result.queryErrorCode
+                  << ": " << result.queryErrorMessage
+                  << "\n  Previous progress is stale; this does not mean uploads failed." << std::endl;
+        return;
+    }
+    size_t activeCount = 0;
+    for(const auto &task : result.list.tasks) {
+        if(task.state != ob::SdcardUploadTaskState::Done) ++activeCount;
+    }
+    std::cout << "\n  [firmware task list] " << activeCount << " active, "
+              << result.list.tasks.size() - activeCount << " retained completed task(s)" << std::endl;
+    std::unordered_map<std::string, std::string> currentDoneMd5;
+    for(const auto &task : result.list.tasks) {
+        if(task.state == ob::SdcardUploadTaskState::Done) {
+            currentDoneMd5.emplace(task.taskId, task.md5Base64);
+            const auto previous = g_transferCallbacks.printedDoneMd5.find(task.taskId);
+            if(previous != g_transferCallbacks.printedDoneMd5.end() && previous->second == task.md5Base64) continue;
+            std::cout << "  [taskId=" << task.taskId << "] " << task.filePath << " done. MD5="
+                      << (task.md5Base64.empty() ? "<not provided by firmware>" : task.md5Base64) << std::endl;
+            continue;
+        }
+        std::cout << "  [taskId=" << task.taskId << "] " << task.filePath << "  "
+                  << (task.state == ob::SdcardUploadTaskState::Pending ? "pending" : "uploading")
+                  << "  " << task.percent << "%" << std::endl;
+    }
+    // Bound the cache to records still retained by firmware. A later MD5 value
+    // is printed even if the same task was previously reported done without it.
+    g_transferCallbacks.printedDoneMd5.swap(currentDoneMd5);
+    if(result.list.tasks.empty()) {
+        std::cout << "  No active or retained completed tasks. Missing records do not establish earlier results." << std::endl;
+    }
+}
 
 static void doList(ob::DataAcquisitionDevice &dev, const std::string &path, bool recursive, bool includeFileInfo = false) {
     const auto entries = dev.getSdcardFileList(path, recursive);
@@ -377,6 +467,11 @@ static void printHelp() {
               << "  |  9  Directory upload note (per-file URLs required, see guidance)          |\n"
               << "  |  a  Async download (async=true): starts in background, main loop free    |\n"
               << "  |  m  Multi-file concurrent download: list dir, download all files async   |\n"
+              << "  |  t  Monitor firmware tasks + retained done/MD5 every 1 second            |\n"
+              << "  |  r  Replace task-list callback; monitor every 3 seconds                  |\n"
+              << "  |  s  Stop task-list monitoring (uploads continue)                         |\n"
+              << "  |  x  Monitor test: stop from inside the first callback                    |\n"
+              << "  |  v  Monitor test: reject a zero interval                                |\n"
               << "  |  c  Cancel all in-progress operations                                    |\n"
               << "  |  d  Delete a file or directory                                            |\n"
               << "  |  e  Error-path test: stat a non-existent path (USB: exists=false)         |\n"
@@ -390,17 +485,29 @@ static void printHelp() {
 
 int main() try {
     ob::Context                 context;
+    ob::Context::setLoggerToFile(OB_LOG_SEVERITY_DEBUG, "Log/ego_sdcard_files/");
+    ob::Context::setLoggerToConsole(OB_LOG_SEVERITY_WARN);
+    std::cout << "SDK diagnostic logs: Log/ego_sdcard_files/ (relative to working directory)" << std::endl;
     std::shared_ptr<ob::Device> rawDevice;
 
     const auto connection = readLine("Connection [u]sb / [n]etwork: ");
     if(connection == "u" || connection == "U") {
         auto deviceList = context.queryDeviceList();
-        if(deviceList->getCount() == 0) {
-            std::cerr << "No USB EGO device found." << std::endl;
+        for(uint32_t index = 0; index < deviceList->getCount(); ++index) {
+            const char *type = deviceList->getConnectionType(index);
+            // Check the enumeration metadata before opening: a device list
+            // can contain network devices as well as USB devices.
+            if(type && std::string(type).compare(0, 3, "USB") == 0) {
+                rawDevice = deviceList->getDevice(index);
+                std::cout << "Using USB device: " << deviceList->getName(index)
+                          << " (" << type << "; SD-card file service requires firmware 1.2.6+)." << std::endl;
+                break;
+            }
+        }
+        if(!rawDevice) {
+            std::cerr << "No USB device found. Network devices are excluded in USB mode." << std::endl;
             return EXIT_FAILURE;
         }
-        rawDevice = deviceList->getDevice(0);
-        std::cout << "Using the first connected USB device (SD-card file service requires firmware 1.2.3+)." << std::endl;
     }
     else if(connection == "n" || connection == "N") {
         const auto ip = readLine("Enter device IP address: ");
@@ -417,6 +524,9 @@ int main() try {
     }
 
     auto device = ob::DataAcquisitionDevice::fromDevice(rawDevice);
+    // Destroyed before device/context, including exception exits. This only
+    // disables sample output; firmware uploads are not cancelled.
+    TransferCallbackShutdown callbackShutdown;
 
     printHelp();
 
@@ -539,8 +649,12 @@ int main() try {
             }
             case 'U': case 'u': {
                 // Push an entire directory to Tencent COS.
-                // The SDK automatically limits to 2 concurrent uploads (firmware limit).
-                // Excess requests wait in the SDK until a slot is free — no 503 errors.
+                // Repeated paths create independent upload requests. Use t to
+                // monitor firmware tasks, including tasks from earlier sessions.
+                // Network queueing is selected by Device model and firmware.
+                // EGONetDevice/WristNetDevice >= 1.2.9 queue in firmware;
+                // other network devices (including EgoPro) use legacy SDK slots.
+                // USB EGODevice/WristDevice >= 1.2.9 also queue in firmware; older firmware keeps two slots.
                 const auto dirPath = readLine("  Device directory path to push to COS: ");
                 if(dirPath.empty()) { std::cout << "  (cancelled)" << std::endl; break; }
 
@@ -553,14 +667,44 @@ int main() try {
                 }
                 if(files.empty()) { std::cout << "  No files found." << std::endl; break; }
                 std::cout << "  Found " << files.size()
-                          << " files, starting async uploads to COS ..." << std::endl;
-                std::cout << "  (SDK queues to max 2 concurrent; press c to cancel all)" << std::endl;
+                          << " files, scheduling async uploads to COS (duplicates allowed) ..." << std::endl;
+                std::cout << "  (EGO/Wrist USB or network >= 1.2.9: firmware queue; older firmware/EgoPro: SDK limits to 2; press c to cancel all)" << std::endl;
 
+                const std::string directoryPrefix = dirPath + (dirPath.back() == '/' ? "" : "/");
+                size_t scheduled = 0, failed = 0;
                 for(const auto &f : files) {
-                    const std::string url = cosPresign(kCosSecretId, kCosSecretKey,
-                                                       kCosBucketHost, f.name, kCosExpireSecs);
-                    device->downloadSdcardFile(f.name, OB_SDCARD_DOWNLOAD_TO_URL, url,
-                                               onProgress, nullptr, true);  // async=true
+                    // Some firmware returns SD-card-relative names with the query
+                    // directory already included; other versions return names relative to it.
+                    const std::string entryPath = f.name;
+                    const std::string devicePath = entryPath.compare(0, directoryPrefix.size(), directoryPrefix) == 0
+                                                       ? entryPath : directoryPrefix + entryPath;
+                    auto upload = std::make_shared<DirectoryUpload>();
+                    upload->path = devicePath;
+                    {
+                        std::lock_guard<std::mutex> lock(g_printMutex);
+                        upload->requestId = ++g_nextUploadRequestId;
+                        g_directoryUploads.emplace(upload->requestId, upload);
+                    }
+                    try {
+                        const std::string url = cosPresign(kCosSecretId, kCosSecretKey,
+                                                           kCosBucketHost, devicePath, kCosExpireSecs);
+                        device->downloadSdcardFile(devicePath, OB_SDCARD_DOWNLOAD_TO_URL, url,
+                                                   onDirectoryUploadProgress, upload.get(), true);
+                        ++scheduled;
+                    }
+                    catch(const std::exception &e) {
+                        std::lock_guard<std::mutex> lock(g_printMutex);
+                        g_directoryUploads.erase(upload->requestId);
+                        g_lastProgress.erase("request " + std::to_string(upload->requestId) + ": " + devicePath);
+                        ++failed;
+                        std::cerr << "  [" << devicePath << "] could not schedule: " << e.what() << std::endl;
+                    }
+                }
+                {
+                    std::lock_guard<std::mutex> lock(g_printMutex);
+                    std::cout << "  Upload requests: " << scheduled << " newly scheduled, " << failed << " could not schedule.\n"
+                              << "  Scheduled does not confirm firmware acceptance or completion; wait for progress/done.\n"
+                              << "  Request IDs are local; press t to view firmware task IDs and active progress." << std::endl;
                 }
                 break;
             }
@@ -630,6 +774,43 @@ int main() try {
                 }
                 break;
             }
+            case 't': case 'T':
+            case 'r': case 'R': {
+                const uint32_t intervalMs = (key == 'r' || key == 'R') ? 3000 : 1000;
+                device->setSdcardUploadTaskListCallback(onUploadTaskList, intervalMs);
+                std::lock_guard<std::mutex> lock(g_printMutex);
+                std::cout << "  Firmware task-list monitor set: " << intervalMs
+                          << " ms (pending/uploading/done + MD5). Press s to stop; uploads continue.\n"
+                          << "  Network: GET /api/fs/upload/tasks; USB EGO/Wrist >= 1.2.9: Raw Data 4074." << std::endl;
+                break;
+            }
+            case 'x': case 'X': {
+                auto *devicePtr = device.get();
+                device->setSdcardUploadTaskListCallback([devicePtr](const ob::SdcardUploadTaskListResult &result) {
+                    onUploadTaskList(result);
+                    devicePtr->setSdcardUploadTaskListCallback(nullptr);
+                    std::lock_guard<std::mutex> lock(g_printMutex);
+                    std::cout << "  Self-stop returned from inside callback; uploads were not cancelled." << std::endl;
+                });
+                break;
+            }
+            case 'v': case 'V': {
+                try {
+                    device->setSdcardUploadTaskListCallback(onUploadTaskList, 0);
+                    std::cout << "  ERROR: zero interval was unexpectedly accepted." << std::endl;
+                }
+                catch(const std::invalid_argument &e) {
+                    std::cout << "  Expected invalid interval rejection: " << e.what() << std::endl;
+                }
+                break;
+            }
+            case 's': case 'S': {
+                // Also exercises idempotent stop if monitoring is not running.
+                device->setSdcardUploadTaskListCallback(nullptr);
+                std::lock_guard<std::mutex> lock(g_printMutex);
+                std::cout << "  Task-list monitoring stopped. Firmware uploads continue." << std::endl;
+                break;
+            }
             case 'c': case 'C': {
                 // Cancel all in-progress download/upload operations.
                 std::cout << "  Cancelling all in-progress operations ..." << std::endl;
@@ -656,6 +837,7 @@ int main() try {
                 printHelp();
                 break;
             case 'q': case 'Q':
+                device->setSdcardUploadTaskListCallback(nullptr);
                 std::cout << "Quitting." << std::endl;
                 return EXIT_SUCCESS;
             default:

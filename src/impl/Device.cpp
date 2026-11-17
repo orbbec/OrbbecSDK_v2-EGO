@@ -499,6 +499,12 @@ HANDLE_EXCEPTIONS_AND_RETURN(nullptr, list, uid, accessMode)
 
 void ob_delete_device(ob_device *device, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);
+    std::shared_ptr<libobsensor::ISdcardFileServiceManager> taskListManager;
+    {
+        std::lock_guard<std::mutex> lock(device->sdcardUploadTaskListMutex);
+        taskListManager = device->sdcardUploadTaskListManager;
+    }
+    if(taskListManager) taskListManager->stopUploadTaskListCallback(device);
     delete device;
 }
 HANDLE_EXCEPTIONS_NO_RETURN(device)
@@ -780,6 +786,68 @@ void ob_device_get_sdcard_file_list(ob_device *device, const char *path, int rec
     *entry_count = copyCount;
 }
 HANDLE_EXCEPTIONS_NO_RETURN(device, path, entries, entry_count)
+
+void ob_device_set_sdcard_upload_task_list_callback(ob_device *device, ob_sdcard_upload_task_list_callback callback,
+                                                   void *user_data, uint32_t interval_ms, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    if(callback && interval_ms == 0) {
+        THROW_INVALID_PARAM_EXCEPTION("Upload-task list interval must be positive");
+    }
+    if(!callback) {
+        std::shared_ptr<libobsensor::ISdcardFileServiceManager> manager;
+        {
+            std::lock_guard<std::mutex> lock(device->sdcardUploadTaskListMutex);
+            manager = device->sdcardUploadTaskListManager;
+        }
+        if(manager) manager->stopUploadTaskListCallback(device);
+        return;
+    }
+    auto component = device->device->getComponentT<libobsensor::ISdcardFileServiceManager>(
+        libobsensor::OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, false);
+    if(!component) {
+        THROW_UNSUPPORTED_OPERATION_EXCEPTION("SD-card file service is not supported by this device");
+    }
+    // Do not hold a device resource lock while waiting for an old callback.
+    const auto manager = component.get();
+    component.reset();
+    libobsensor::SdcardUploadTaskListCallback internalCallback;
+    if(callback) {
+        internalCallback = [callback, user_data](const libobsensor::SdcardUploadTaskListResult &result) {
+            std::vector<ob_sdcard_upload_task_info> tasks;
+            if(result.querySuccess) {
+                tasks.reserve(result.tasks.size());
+                for(const auto &task : result.tasks) {
+                    ob_sdcard_upload_task_info info{};
+                    info.task_id = task.taskId.c_str();
+                    info.file_path = task.filePath.c_str();
+                    info.state = task.state;
+                    info.percent = task.percent;
+                    info.md5_base64 = task.md5Base64.c_str();
+                    tasks.push_back(info);
+                }
+            }
+            ob_sdcard_upload_task_list_result info{};
+            info.query_success = result.querySuccess;
+            info.tasks = tasks.empty() ? nullptr : tasks.data();
+            info.task_count = static_cast<uint32_t>(tasks.size());
+            info.query_error_code = result.queryErrorCode;
+            info.query_error_message = result.queryErrorMessage.c_str();
+            callback(&info, user_data);
+        };
+    }
+    std::shared_ptr<libobsensor::ISdcardFileServiceManager> previousManager;
+    {
+        std::lock_guard<std::mutex> lock(device->sdcardUploadTaskListMutex);
+        previousManager = device->sdcardUploadTaskListManager;
+    }
+    if(previousManager && previousManager != manager) previousManager->stopUploadTaskListCallback(device);
+    {
+        std::lock_guard<std::mutex> lock(device->sdcardUploadTaskListMutex);
+        device->sdcardUploadTaskListManager = manager;
+    }
+    manager->setUploadTaskListCallback(std::move(internalCallback), interval_ms, device);
+}
+HANDLE_EXCEPTIONS_NO_RETURN(device, interval_ms)
 
 void ob_device_download_sdcard_file(ob_device *device, const char *device_path,
                                      ob_sdcard_download_destination destination_type,

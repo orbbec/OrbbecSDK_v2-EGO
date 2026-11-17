@@ -10,6 +10,7 @@
 #include "IDeviceComponent.hpp"
 
 namespace libobsensor {
+class ISdcardFileServiceManager;
 
 struct DeviceInfo {
     // identifier of the device
@@ -175,6 +176,10 @@ extern "C" {
 #endif
 struct ob_device_t {
     std::shared_ptr<libobsensor::IDevice> device;
+    // Retains the manager (not its raw owner) until this handle stops its
+    // registration, even if disconnection removes it from the device registry.
+    std::mutex sdcardUploadTaskListMutex;
+    std::shared_ptr<libobsensor::ISdcardFileServiceManager> sdcardUploadTaskListManager;
 };
 
 struct ob_device_info_t {

@@ -279,6 +279,53 @@ void VendorPropertyAccessor::getRawData(uint32_t propertyId, GetDataCallback cal
     callback(DATA_TRAN_STAT_DONE, &dataChunk);
 }
 
+std::vector<uint8_t> VendorPropertyAccessor::getRawDataBounded(uint32_t propertyId, uint32_t maxResponseSize,
+                                                                const std::atomic<bool> &stop) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto port = std::dynamic_pointer_cast<IVendorDataPort>(backend_);
+    bool started = false;
+    const auto finish = [&]() {
+        clearBuffers();
+        auto req = protocol::initGetRawDataLengthReq(sendData_.data(), propertyId, 1);
+        uint16_t responseSize = 0;
+        executeAndCheck(port, sendData_.data(), sizeof(*req), recvData_.data(), &responseSize, propertyId);
+    };
+    try {
+        if(stop.load()) THROW_IO_EXCEPTION("USB task-list read stopped");
+        clearBuffers();
+        auto req = protocol::initGetRawDataLengthReq(sendData_.data(), propertyId, 0);
+        uint16_t responseSize = static_cast<uint16_t>(recvData_.size());
+        executeAndCheck(port, sendData_.data(), sizeof(*req), recvData_.data(), &responseSize, propertyId);
+        started = true;
+        const auto size = protocol::parseGetRawDataLengthResp(recvData_.data(), responseSize)->dataSize;
+        if(size > maxResponseSize) THROW_INVALID_DATA_EXCEPTION("USB task-list response exceeds limit");
+        std::vector<uint8_t> output(size);
+        const auto packetSize = static_cast<uint32_t>((std::min)(static_cast<size_t>(rawdataTransferPacketSize_),
+                                                                                recvData_.size() - sizeof(protocol::RespHeader)));
+        if(packetSize == 0) THROW_INVALID_DATA_EXCEPTION("USB raw packet size is zero");
+        for(uint32_t offset = 0; offset < size;) {
+            if(stop.load()) THROW_IO_EXCEPTION("USB task-list read stopped");
+            const auto count = (std::min)(packetSize, size - offset);
+            clearBuffers();
+            auto read = protocol::initReadRawDataReq(sendData_.data(), propertyId, offset, count);
+            responseSize = static_cast<uint16_t>(recvData_.size());
+            executeAndCheck(port, sendData_.data(), sizeof(*read), recvData_.data(), &responseSize, propertyId);
+            const auto response = protocol::parseReadRawDataResp(recvData_.data(), responseSize);
+            if(static_cast<size_t>(response->header.sizeInHalfWords) * 2 < count + sizeof(protocol::RespHeader::errorCode)
+               || responseSize < sizeof(protocol::RespHeader) + count) THROW_INVALID_DATA_EXCEPTION("USB raw response chunk is too short");
+            std::copy_n(recvData_.data() + sizeof(protocol::RespHeader), count, output.data() + offset);
+            offset += count;
+        }
+        finish();
+        started = false;
+        return output;
+    }
+    catch(...) {
+        if(started) { try { finish(); } catch(...) {} }
+        throw;
+    }
+}
+
 void VendorPropertyAccessor::setRawData(uint32_t propertyId, const std::vector<uint8_t> &data) {
     std::lock_guard<std::mutex> lock(mutex_);
     if(data.size() > static_cast<size_t>((std::numeric_limits<int32_t>::max)())) {

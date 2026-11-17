@@ -414,15 +414,16 @@ OB_EXPORT void ob_device_get_sdcard_file_list(ob_device *device, const char *pat
                                                uint32_t *entry_count, ob_error **error);
 
 /**
- * @brief Download a file from the device SD card, or push it to a remote URL (non-blocking).
+ * @brief Download a file from the device SD card, or push it to a remote URL.
  *
- * @details This function returns immediately. Progress, completion, and errors are
- *          reported exclusively through @p callback. Only one download/upload operation
- *          may be active at a time; a second call while one is in progress sets an error.
+ * @details With async=false, this function blocks until the operation finishes.
+ *          With async=true, the transfer runs in the background and its result is
+ *          reported through @p callback. Multiple concurrent calls are allowed.
  *
  *          OB_SDCARD_DOWNLOAD_TO_LOCAL:
  *            SD card file -> @p destination (local file path on the host machine).
- *            Supports HTTP Range resume when the local file already exists.
+ *            Requires firmware chunk-download support. Resume uses the local
+ *            file together with its .obchunks progress sidecar.
  *            Only single files are supported. To download a directory, call
  *            ob_device_get_sdcard_file_list() to enumerate files, then call
  *            this function for each file individually.
@@ -435,6 +436,14 @@ OB_EXPORT void ob_device_get_sdcard_file_list(ob_device *device, const char *pat
  *            device side; availability therefore depends on the device firmware,
  *            network connectivity, and device time being correctly set.
  *            @p percent in callback: real-time percent from firmware.
+ *            Network connections use the original SDK limit of two uploads unless
+ *            the Device enables firmware queueing. EGONetDevice and WristNetDevice
+ *            enable it with firmware >= 1.2.9; EgoPro retains the original limit.
+ *            USB EGODevice/WristDevice also enable firmware queueing with firmware >= 1.2.9;
+ *            older USB firmware retains two SDK slots. Each call accepts one file and URL.
+ *            Provide a callback in both modes: USB firmware-reported failures or
+ *            cancellation may be reported only through the callback, even when
+ *            async=false and no API error is set.
  *
  * @param[in]  device           The device object.
  * @param[in]  device_path      SD-card-relative path.
@@ -477,6 +486,32 @@ OB_EXPORT void ob_device_delete_sdcard_file(ob_device *device, const char *path,
  * @param[out] error   Set only on internal failure (component not available).
  */
 OB_EXPORT void ob_device_cancel_sdcard_file_operation(ob_device *device, ob_error **error);
+
+/**
+ * @brief Monitor pending/uploading tasks and successful tasks retained by firmware.
+ * @details Network EGO/Wrist firmware >= 1.2.9 must support GET /api/fs/upload/tasks. USB EGO/Wrist
+ *          firmware >= 1.2.9 uses read-only Raw Data property 4074; older USB firmware
+ *          is unsupported. No upload is created/cancelled.
+ *          One worker per device queries immediately, then waits interval_ms
+ *          after each query/callback. Query failures are reported in the callback;
+ *          disappearance from a successful list does not establish task success.
+ *          DONE records (percent=100) include Base64 MD5 when firmware provides
+ *          it and remain available for 10 minutes from completion. Repeated polls
+ *          return retained records again; applications can deduplicate by task ID.
+ *          All callback data is read-only and valid only during that invocation.
+ *          Do not block, throw, or release the device inside the callback.
+ *          NULL stops monitoring, ignoring user_data and interval_ms. External
+ *          stop/replacement waits for the old callback to finish. Self-stop is
+ *          allowed, but replacement from inside the callback is not.
+ *          Deleting the registering device handle stops its registration.
+ * @param[in] device The device.
+ * @param[in] callback Callback, or NULL to stop monitoring.
+ * @param[in] user_data Caller context.
+ * @param[in] interval_ms Positive wait interval, in milliseconds.
+ * @param[out] error Setup/stop error; asynchronous query errors use the callback.
+ */
+OB_EXPORT void ob_device_set_sdcard_upload_task_list_callback(ob_device *device, ob_sdcard_upload_task_list_callback callback,
+                                                              void *user_data, uint32_t interval_ms, ob_error **error);
 
 // ---- end SD-card file service -------------------------------------------
 

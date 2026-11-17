@@ -34,6 +34,10 @@ public:
     std::vector<uint8_t> getStructureData(uint32_t propertyId, utils::TransferTiming *timing) override;
 
     void getRawData(uint32_t propertyId, GetDataCallback callback) override;
+    // Bounded, read-only raw transaction. Always finishes a successfully opened read.
+    std::vector<uint8_t> getRawDataBounded(uint32_t propertyId, uint32_t maxResponseSize,
+                                            const std::atomic<bool> &stop);
+
     void setRawData(uint32_t propertyId, const std::vector<uint8_t> &data) override;
 
     std::vector<uint8_t> exchangeRawData(uint32_t propertyId, const std::vector<uint8_t> &request, uint32_t maxResponseSize);

@@ -14,7 +14,38 @@
 #include "libobsensor/h/DataAcquisitionDevice.h"
 #include "Device.hpp"
 
+#include <functional>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
 namespace ob {
+
+enum class SdcardUploadTaskState { Pending, Uploading, Done };
+
+struct SdcardUploadTaskInfo {
+    std::string taskId;
+    std::string filePath;
+    SdcardUploadTaskState state = SdcardUploadTaskState::Pending;
+    int32_t percent = 0;
+    std::string md5Base64;  // DONE only; empty if firmware did not provide it.
+};
+
+struct SdcardUploadTaskList {
+    std::vector<SdcardUploadTaskInfo> tasks;
+};
+
+enum class SdcardUploadTaskQueryState { Success, Failed };
+
+struct SdcardUploadTaskListResult {
+    SdcardUploadTaskQueryState queryState = SdcardUploadTaskQueryState::Success;
+    SdcardUploadTaskList list;
+    int32_t queryErrorCode = 0;
+    std::string queryErrorMessage;
+};
+
+using SdcardUploadTaskListCallback = std::function<void(const SdcardUploadTaskListResult &)>;
 
 class DataAcquisitionDevice : public Device {
 public:
@@ -71,6 +102,7 @@ public:
     DataAcquisitionDevice &operator=(const DataAcquisitionDevice &) = delete;
 
     ~DataAcquisitionDevice() noexcept override {
+        stopSdcardUploadTaskListNoThrow();
         stopFirmwareLogExportNoThrow();
     }
 
@@ -172,7 +204,12 @@ public:
     }
 
     /**
-     * @brief Download a file or directory from the device SD card.
+     * @brief Download a single SD-card file to the host, or upload it to a URL.
+     *
+     * Network uploads retain the original two SDK slots unless the Device enables
+     * firmware queueing (EGO/Wrist network or USB firmware >= 1.2.9). EgoPro and
+     * older USB firmware retain their original two-slot behavior. Enumerate a directory
+     * and call this method for each file to upload its contents.
      *
      * @param[in] devicePath      SD-card-relative path.
      * @param[in] destinationType OB_SDCARD_DOWNLOAD_TO_LOCAL or OB_SDCARD_DOWNLOAD_TO_URL.
@@ -181,6 +218,10 @@ public:
      *                              firmware with TLS support and a correctly set device time.
      * @param[in] callback        Optional progress callback; may be nullptr.
      * @param[in] userData        Passed as-is to the callback; may be nullptr.
+     * @param[in] async           false (default) blocks until the task finishes;
+     *                            true runs the transfer in the background.
+     *                            Check the terminal callback in both modes;
+     *                            USB firmware-reported failures may not throw.
      */
     void downloadSdcardFile(const std::string &devicePath, ob_sdcard_download_destination destinationType,
                             const std::string &destination,
@@ -190,6 +231,45 @@ public:
         ob_device_download_sdcard_file(impl_, devicePath.c_str(), destinationType, destination.c_str(),
                                        callback, userData, async, &error);
         Error::handle(&error);
+    }
+
+    /**
+     * @brief Set the pending/uploading/retained-done list callback.
+     * @details Network EGO/Wrist firmware >= 1.2.9 uses GET /api/fs/upload/tasks; USB EGO/Wrist firmware
+     *          >= 1.2.9 uses read-only Raw Data property 4074.
+     *          Queries immediately, then waits intervalMs after each cycle.
+     *          nullptr stops monitoring without cancelling uploads. Query errors
+     *          and successful empty lists are distinct. Missing tasks do not
+     *          imply completion/failure. DONE records include Base64 MD5 when
+     *          provided and are retained by firmware for 10 minutes after completion.
+     *          Callback data is valid during invocation; copy it to retain it.
+     *          Callbacks run on an SDK worker, not a UI thread. Do not release
+     *          the device or replace this callback from inside the callback;
+     *          stopping it from inside is allowed. Serialize setter calls from
+     *          application threads. External stop/replacement waits for old work.
+     */
+    void setSdcardUploadTaskListCallback(SdcardUploadTaskListCallback callback, uint32_t intervalMs = 1000) {
+        if(callback && intervalMs == 0) throw std::invalid_argument("Upload-task list interval must be positive");
+        if(callback && activeTaskListCallbackDevice() == this) {
+            throw std::logic_error("Cannot replace the upload-task list callback from inside its callback");
+        }
+        auto next = callback ? std::make_shared<SdcardUploadTaskListCallback>(std::move(callback)) : nullptr;
+        ob_error *error = nullptr;
+        // Stop/join before replacing callback storage. The bridge takes its own
+        // shared reference, so self-stop cannot destroy the running callable.
+        ob_device_set_sdcard_upload_task_list_callback(impl_, nullptr, nullptr, 0, &error);
+        Error::handle(&error);
+        std::atomic_store(&sdcardUploadTaskListCallback_, next);
+        if(!next) return;
+        try {
+            ob_device_set_sdcard_upload_task_list_callback(impl_, &DataAcquisitionDevice::sdcardUploadTaskListCallbackBridge,
+                                                          this, intervalMs, &error);
+            Error::handle(&error);
+        }
+        catch(...) {
+            std::atomic_store(&sdcardUploadTaskListCallback_, std::shared_ptr<SdcardUploadTaskListCallback>());
+            throw;
+        }
     }
 
     /**
@@ -725,11 +805,65 @@ public:
     }
 
 private:
+    std::shared_ptr<SdcardUploadTaskListCallback> sdcardUploadTaskListCallback_;
+
+    static const DataAcquisitionDevice *&activeTaskListCallbackDevice() {
+        static thread_local const DataAcquisitionDevice *device = nullptr;
+        return device;
+    }
     DirectionKeyCallback       directionKeyCallback_;
     BatteryInfoCallback        batteryInfoCallback_;
     EgoStateCallback           egoStateCallback_;
     EgoRecordingResultCallback egoRecordingResultCallback_;
     FirmwareLogPacketCallback  firmwareLogCallback_;
+
+    void stopSdcardUploadTaskListNoThrow() noexcept {
+        if(impl_) {
+            ob_error *error = nullptr;
+            ob_device_set_sdcard_upload_task_list_callback(impl_, nullptr, nullptr, 0, &error);
+            Error::handle(&error, false);
+        }
+        std::atomic_store(&sdcardUploadTaskListCallback_, std::shared_ptr<SdcardUploadTaskListCallback>());
+    }
+
+    static void sdcardUploadTaskListCallbackBridge(const ob_sdcard_upload_task_list_result *result, void *userData) {
+        auto device = static_cast<DataAcquisitionDevice *>(userData);
+        if(!device || !result) return;
+        const auto callback = std::atomic_load(&device->sdcardUploadTaskListCallback_);
+        if(!callback) return;
+        SdcardUploadTaskListResult value;
+        value.queryState = result->query_success ? SdcardUploadTaskQueryState::Success : SdcardUploadTaskQueryState::Failed;
+        value.queryErrorCode = result->query_error_code;
+        value.queryErrorMessage = result->query_error_message ? result->query_error_message : "";
+        if(result->query_success && result->tasks) {
+            value.list.tasks.reserve(result->task_count);
+            for(uint32_t i = 0; i < result->task_count; ++i) {
+                const auto &entry = result->tasks[i];
+                SdcardUploadTaskInfo task;
+                task.taskId = entry.task_id ? entry.task_id : "";
+                task.filePath = entry.file_path ? entry.file_path : "";
+                switch(entry.state) {
+                case OB_SDCARD_UPLOAD_TASK_PENDING: task.state = SdcardUploadTaskState::Pending; break;
+                case OB_SDCARD_UPLOAD_TASK_UPLOADING: task.state = SdcardUploadTaskState::Uploading; break;
+                case OB_SDCARD_UPLOAD_TASK_DONE: task.state = SdcardUploadTaskState::Done; break;
+                default: throw std::runtime_error("Unexpected upload-task list state");
+                }
+                task.percent = entry.percent;
+                task.md5Base64 = entry.md5_base64 ? entry.md5_base64 : "";
+                value.list.tasks.push_back(std::move(task));
+            }
+        }
+        const auto previous = activeTaskListCallbackDevice();
+        activeTaskListCallbackDevice() = device;
+        try {
+            (*callback)(value);
+        }
+        catch(...) {
+            activeTaskListCallbackDevice() = previous;
+            throw;
+        }
+        activeTaskListCallbackDevice() = previous;
+    }
 
     void stopFirmwareLogExportNoThrow() noexcept {
         if(!impl_) {

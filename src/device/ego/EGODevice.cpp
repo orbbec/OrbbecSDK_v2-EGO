@@ -162,7 +162,10 @@ void EGODevice::init() {
         if(vendorAccessor) {
             auto vendorAccessorPtr = vendorAccessor.get();
             registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, vendorAccessorPtr]() {
-                return std::make_shared<UsbFileServiceManager>(this, vendorAccessorPtr);
+                const bool firmwareQueueSupported = getFirmwareVersionInt() >= 10209;
+                LOG_INFO("EGODevice: firmware={}, upload queue policy={} (firmware queue requires >= 1.2.9)",
+                         deviceInfo_->fwVersion_, firmwareQueueSupported ? "firmware" : "legacy SDK (2 slots)");
+                return std::make_shared<UsbFileServiceManager>(this, vendorAccessorPtr, firmwareQueueSupported);
             });
         }
     }
@@ -304,6 +307,12 @@ void EGODevice::initSensorStreamProfile(std::shared_ptr<ISensor> sensor) {
     }
 
     auto profiles = sensor->getStreamProfileList();
+
+    // Log before calibration binding so failed sensor creation still exposes the enumerated profiles.
+    LOG_DEBUG("USB sensor {} profiles before calibration binding: count={}", sensorType, profiles.size());
+    for(auto &profile: profiles) {
+        LOG_DEBUG("USB sensor {} profile before calibration binding: {}", sensorType, profile);
+    }
 
     if(sensorType != OB_SENSOR_AUDIO) {
         auto algParamManager = getComponentT<DataAcquisitionAlgParamManager>(OB_DEV_COMPONENT_ALG_PARAM_MANAGER, false);
