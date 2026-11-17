@@ -138,8 +138,8 @@ void EGONetDevice::init() {
                 const auto deviceIp = netPortInfo->address;
                 registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, deviceIp]() {
                     UploadPolicy policy;
-                    policy.firmwareQueueSupported = getFirmwareVersionInt() >= 10209;
-                    LOG_INFO("EGONetDevice: firmware={}, upload queue policy={} (firmware queue requires >= 1.2.9)",
+                    policy.firmwareQueueSupported = getFirmwareVersionInt() >= 10210;
+                    LOG_INFO("EGONetDevice: firmware={}, upload queue policy={} (firmware queue requires >= 1.2.10)",
                              deviceInfo_->fwVersion_, policy.firmwareQueueSupported ? "firmware" : "legacy SDK (2 slots)");
                     return std::make_shared<HttpFileServiceManager>(this, deviceIp, policy);
                 });

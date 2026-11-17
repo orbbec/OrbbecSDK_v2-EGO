@@ -147,7 +147,7 @@ void UsbFileServiceManager::setUploadTaskListCallback(SdcardUploadTaskListCallba
         return;
     }
     if(intervalMs == 0) THROW_INVALID_PARAM_EXCEPTION("Upload-task list interval must be positive");
-    if(!firmwareQueueSupported_) THROW_UNSUPPORTED_OPERATION_EXCEPTION("USB task-list enumeration requires EGO/Wrist firmware >= 1.2.9");
+    if(!firmwareQueueSupported_) THROW_UNSUPPORTED_OPERATION_EXCEPTION("USB task-list enumeration requires EGO/Wrist firmware >= 1.2.10");
     {
         std::lock_guard<std::mutex> lock(taskListMutex_);
         if(taskListRunning_ && taskListThreadId_ == std::this_thread::get_id()) {

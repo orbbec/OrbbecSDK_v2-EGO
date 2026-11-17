@@ -438,8 +438,8 @@ OB_EXPORT void ob_device_get_sdcard_file_list(ob_device *device, const char *pat
  *            @p percent in callback: real-time percent from firmware.
  *            Network connections use the original SDK limit of two uploads unless
  *            the Device enables firmware queueing. EGONetDevice and WristNetDevice
- *            enable it with firmware >= 1.2.9; EgoPro retains the original limit.
- *            USB EGODevice/WristDevice also enable firmware queueing with firmware >= 1.2.9;
+ *            enable it with firmware >= 1.2.10; EgoPro retains the original limit.
+ *            USB EGODevice/WristDevice also enable firmware queueing with firmware >= 1.2.10;
  *            older USB firmware retains two SDK slots. Each call accepts one file and URL.
  *            Provide a callback in both modes: USB firmware-reported failures or
  *            cancellation may be reported only through the callback, even when
@@ -489,8 +489,8 @@ OB_EXPORT void ob_device_cancel_sdcard_file_operation(ob_device *device, ob_erro
 
 /**
  * @brief Monitor pending/uploading tasks and successful tasks retained by firmware.
- * @details Network EGO/Wrist firmware >= 1.2.9 must support GET /api/fs/upload/tasks. USB EGO/Wrist
- *          firmware >= 1.2.9 uses read-only Raw Data property 4074; older USB firmware
+ * @details Network EGO/Wrist firmware >= 1.2.10 must support GET /api/fs/upload/tasks. USB EGO/Wrist
+ *          firmware >= 1.2.10 uses read-only Raw Data property 4074; older USB firmware
  *          is unsupported. No upload is created/cancelled.
  *          One worker per device queries immediately, then waits interval_ms
  *          after each query/callback. Query failures are reported in the callback;

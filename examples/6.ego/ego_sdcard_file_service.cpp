@@ -652,9 +652,9 @@ int main() try {
                 // Repeated paths create independent upload requests. Use t to
                 // monitor firmware tasks, including tasks from earlier sessions.
                 // Network queueing is selected by Device model and firmware.
-                // EGONetDevice/WristNetDevice >= 1.2.9 queue in firmware;
+                // EGONetDevice/WristNetDevice >= 1.2.10 queue in firmware;
                 // other network devices (including EgoPro) use legacy SDK slots.
-                // USB EGODevice/WristDevice >= 1.2.9 also queue in firmware; older firmware keeps two slots.
+                // USB EGODevice/WristDevice >= 1.2.10 also queue in firmware; older firmware keeps two slots.
                 const auto dirPath = readLine("  Device directory path to push to COS: ");
                 if(dirPath.empty()) { std::cout << "  (cancelled)" << std::endl; break; }
 
@@ -668,7 +668,7 @@ int main() try {
                 if(files.empty()) { std::cout << "  No files found." << std::endl; break; }
                 std::cout << "  Found " << files.size()
                           << " files, scheduling async uploads to COS (duplicates allowed) ..." << std::endl;
-                std::cout << "  (EGO/Wrist USB or network >= 1.2.9: firmware queue; older firmware/EgoPro: SDK limits to 2; press c to cancel all)" << std::endl;
+                std::cout << "  (EGO/Wrist USB or network >= 1.2.10: firmware queue; older firmware/EgoPro: SDK limits to 2; press c to cancel all)" << std::endl;
 
                 const std::string directoryPrefix = dirPath + (dirPath.back() == '/' ? "" : "/");
                 size_t scheduled = 0, failed = 0;
@@ -781,7 +781,7 @@ int main() try {
                 std::lock_guard<std::mutex> lock(g_printMutex);
                 std::cout << "  Firmware task-list monitor set: " << intervalMs
                           << " ms (pending/uploading/done + MD5). Press s to stop; uploads continue.\n"
-                          << "  Network: GET /api/fs/upload/tasks; USB EGO/Wrist >= 1.2.9: Raw Data 4074." << std::endl;
+                          << "  Network: GET /api/fs/upload/tasks; USB EGO/Wrist >= 1.2.10: Raw Data 4074." << std::endl;
                 break;
             }
             case 'x': case 'X': {

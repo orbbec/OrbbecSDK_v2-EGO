@@ -411,7 +411,7 @@ void HttpFileServiceManager::setUploadTaskListCallback(SdcardUploadTaskListCallb
     }
     if(intervalMs == 0) THROW_INVALID_PARAM_EXCEPTION("Upload-task list interval must be positive");
     if(!uploadPolicy_.firmwareQueueSupported) {
-        THROW_UNSUPPORTED_OPERATION_EXCEPTION("Network upload-task enumeration requires Device-enabled firmware queueing (EGO/Wrist firmware >= 1.2.9)");
+        THROW_UNSUPPORTED_OPERATION_EXCEPTION("Network upload-task enumeration requires Device-enabled firmware queueing (EGO/Wrist firmware >= 1.2.10)");
     }
     {
         std::lock_guard<std::mutex> lock(taskListMutex_);

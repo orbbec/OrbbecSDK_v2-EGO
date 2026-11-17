@@ -207,7 +207,7 @@ public:
      * @brief Download a single SD-card file to the host, or upload it to a URL.
      *
      * Network uploads retain the original two SDK slots unless the Device enables
-     * firmware queueing (EGO/Wrist network or USB firmware >= 1.2.9). EgoPro and
+     * firmware queueing (EGO/Wrist network or USB firmware >= 1.2.10). EgoPro and
      * older USB firmware retain their original two-slot behavior. Enumerate a directory
      * and call this method for each file to upload its contents.
      *
@@ -235,8 +235,8 @@ public:
 
     /**
      * @brief Set the pending/uploading/retained-done list callback.
-     * @details Network EGO/Wrist firmware >= 1.2.9 uses GET /api/fs/upload/tasks; USB EGO/Wrist firmware
-     *          >= 1.2.9 uses read-only Raw Data property 4074.
+     * @details Network EGO/Wrist firmware >= 1.2.10 uses GET /api/fs/upload/tasks; USB EGO/Wrist firmware
+     *          >= 1.2.10 uses read-only Raw Data property 4074.
      *          Queries immediately, then waits intervalMs after each cycle.
      *          nullptr stops monitoring without cancelling uploads. Query errors
      *          and successful empty lists are distinct. Missing tasks do not
