@@ -6,7 +6,7 @@ For windows, you need:
 
 - Windows 10 or later
 - Visual Studio 2017 or later with MSVC v141 toolset
-- CMake v3.15 or later
+- CMake v3.21 or later
 - Git
 - OpenCV v3.4 is recommended
 
@@ -18,10 +18,10 @@ For linux, if you want to build Orbbec SDK by using native toolchain, you need:
 
 - Ubuntu 18.04 or later
 - GCC 7.4
-- CMake v3.15 or later
+- CMake v3.21 or later
 - Git
 - OpenCV v3.4 is recommended
-- libdbus-1-dev (required by the bundled OrbBle BLE library)
+- libdbus-1-dev (required by the bundled OmniBle BLE library)
 
 Install the system packages with:
 
@@ -29,7 +29,7 @@ Install the system packages with:
 sudo apt-get install build-essential cmake git pkg-config libdbus-1-dev
 ```
 
-If you do not need BLE Wi-Fi provisioning, configure with `-DOB_BUILD_ORBBLE=OFF`
+If you do not need BLE Wi-Fi provisioning, configure with `-DOB_BUILD_OMNIBLE=OFF`
 to drop the libdbus-1-dev requirement.
 
 ## Clone Orbbec SDK

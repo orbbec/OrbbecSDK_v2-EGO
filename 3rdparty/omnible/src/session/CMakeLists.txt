@@ -1,0 +1,5 @@
+add_library(omnible_session STATIC OperationBudget.cpp ScanSnapshot.cpp BleSession.cpp)
+add_library(OmniBle::Session ALIAS omnible_session)
+target_include_directories(omnible_session PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(omnible_session PUBLIC OmniBle::Platform)
+omnible_configure_target(omnible_session STANDARD ${OMNIBLE_CXX_STANDARD})

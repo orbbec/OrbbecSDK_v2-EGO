@@ -1,5 +1,0 @@
-add_library(orbble_session STATIC OperationBudget.cpp ScanSnapshot.cpp BleSession.cpp)
-add_library(OrbBle::Session ALIAS orbble_session)
-target_include_directories(orbble_session PUBLIC "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(orbble_session PUBLIC OrbBle::Platform)
-orbble_configure_target(orbble_session STANDARD ${ORBBLE_CXX_STANDARD})

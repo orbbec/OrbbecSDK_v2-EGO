@@ -25,7 +25,7 @@ option(OB_BUILD_NET_PAL "Enable this to support network/GVCP/RTSP/RTP communicat
 option(OB_BUILD_GMSL_PAL "Enable this to support GMSL communication" ON)
 
 # third-party component options
-option(OB_BUILD_ORBBLE "Build the bundled OrbBle BLE provisioning library" ON)
+option(OB_BUILD_OMNIBLE "Build the bundled OmniBle BLE provisioning library" ON)
 
 # install options
 option(OB_INSTALL_EXAMPLES_SOURCE "Install SDK examples source files" ON)

@@ -80,10 +80,10 @@ if(OB_BUILD_EGO_SDCARD_MULTIPART_EXAMPLE)
 endif()
 
 # ble provisioning examples (no OpenCV dependency)
-if(TARGET OrbBle::OrbBle)
-    add_subdirectory(8.orbble)
+if(TARGET OmniBle::OmniBle)
+    add_subdirectory(8.omnible)
 else()
-    message(STATUS "OrbBle not built (OB_BUILD_ORBBLE=OFF); skipping 8.orbble examples.")
+    message(STATUS "OmniBle not built (OB_BUILD_OMNIBLE=OFF); skipping 8.omnible examples.")
 endif()
 
 # lidar examples
