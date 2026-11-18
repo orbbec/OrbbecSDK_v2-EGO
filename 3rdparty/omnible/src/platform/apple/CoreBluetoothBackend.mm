@@ -17,7 +17,6 @@
 #include <vector>
 
 namespace omnible { namespace ble {
-namespace apple_support = omnible::ble::apple_support;
 
 namespace {
 
@@ -109,8 +108,19 @@ enum PendingSlotKind {
 
 }  // namespace
 
-class AppleAdapter;
+} }  // namespace omnible::ble
 
+namespace omnible { namespace ble {
+class AppleAdapter;
+class ApplePeripheral;
+} }  // namespace omnible::ble
+
+using omnible::ble::AppleAdapter;
+using omnible::ble::ApplePeripheral;
+
+// Objective-C declarations are only valid at global scope, so the delegate
+// interfaces live outside omnible::ble. Their implementations follow the C++
+// class definitions further down.
 @interface OmniBleCentralDelegate : NSObject<CBCentralManagerDelegate>
 @property (nonatomic, assign) AppleAdapter* adapter;
 @end
@@ -118,6 +128,9 @@ class AppleAdapter;
 @interface OmniBlePeripheralDelegate : NSObject<CBPeripheralDelegate>
 @property (nonatomic, assign) void* owner;
 @end
+
+namespace omnible { namespace ble {
+
 class ApplePeripheral final : public IBlePeripheral {
 public:
     ApplePeripheral(DeviceInfo info, std::shared_ptr<AppleAdapter> adapter);
@@ -211,6 +224,9 @@ private:
 std::shared_ptr<AppleAdapter> MakeAppleAdapter() {
     return std::make_shared<AppleAdapter>();
 }
+
+} }  // namespace omnible::ble
+
 @implementation OmniBleCentralDelegate
 
 - (void)centralManagerDidUpdateState:(CBCentralManager*)central {
@@ -283,6 +299,8 @@ std::shared_ptr<AppleAdapter> MakeAppleAdapter() {
 }
 
 @end
+
+namespace omnible { namespace ble {
 
 AppleAdapter::AppleAdapter()
     : queue_(nil), manager_(nil), delegate_(nil), state_(CBManagerStateUnknown), scanning_(false) {
@@ -1011,8 +1029,6 @@ public:
         return result;
     }
 };
-
-}  // namespace
 
 BackendPtr CreateAppleBackend() { return std::make_shared<AppleBackend>(); }
 
