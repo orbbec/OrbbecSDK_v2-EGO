@@ -51,6 +51,7 @@ SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="081d", MODE:="066
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="0845", MODE:="0666",  OWNER:="root", GROUP:="video", SYMLINK+="Gemini_309g"
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="1201", MODE:="0666",  OWNER:="root", GROUP:="video", SYMLINK+="Ego"
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="1209", MODE:="0666",  OWNER:="root", GROUP:="video", SYMLINK+="Ego_2S_DST"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="1215", MODE:="0666",  OWNER:="root", GROUP:="video", SYMLINK+="PXCap_Ego_Dual"
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="1210", MODE:="0666",  OWNER:="root", GROUP:="video", SYMLINK+="Ego_2_DST"
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="1202", MODE:="0666",  OWNER:="root", GROUP:="video", SYMLINK+="Umi"
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="1203", MODE:="0666",  OWNER:="root", GROUP:="video", SYMLINK+="Wrist"

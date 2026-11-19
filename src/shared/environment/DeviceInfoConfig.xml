@@ -198,6 +198,12 @@
             <Name>EGO-2S-DST</Name>
             <Manufacturer>Orbbec</Manufacturer>
         </EGO-2S-DST>
+        <PXCapEgoDual>
+            <VID>0x2BC5</VID>
+            <PID>0x1215</PID>
+            <Name>PXCap Ego Dual</Name>
+            <Manufacturer>Orbbec</Manufacturer>
+        </PXCapEgoDual>
         <EGO-2-DST>
             <!-- EGO dual-RGB + IMU + audio device, 120 mm baseline. -->
             <VID>0x2BC5</VID>
@@ -347,6 +353,7 @@
         <!-- EGO series devices (dual-RGB, per-interface UVC endpoints) -->
         <Device>EGO</Device>
         <Device>EGO-2S-DST</Device>
+        <Device>PXCapEgoDual</Device>
         <Device>EGO-2-DST</Device>
         <!-- More devices can be added here -->
     </EGODeviceList>
