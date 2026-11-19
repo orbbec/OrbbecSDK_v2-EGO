@@ -8,22 +8,50 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 
 namespace {
 
-constexpr uint16_t kDeviceControlPort = 8090;
+constexpr uint16_t kDeviceControlPort  = 8090;
+constexpr char     kSetSyncModeUsage[] = "Usage: set-sync-mode <primary|secondary|secondary-synced|ntp-triggering>";
 
-void printCommands() {
+struct SyncModeOption {
+    const char           *name;
+    OBMultiDeviceSyncMode mode;
+};
+
+constexpr SyncModeOption kSyncModes[] = {
+    { "primary", OB_MULTI_DEVICE_SYNC_MODE_PRIMARY },
+    { "secondary", OB_MULTI_DEVICE_SYNC_MODE_SECONDARY },
+    { "secondary-synced", OB_MULTI_DEVICE_SYNC_MODE_SECONDARY_SYNCED },
+    { "ntp-triggering", OB_MULTI_DEVICE_SYNC_MODE_NTP_TRIGGERING },
+};
+
+void printCommands(bool interactive = false) {
     std::cout << "Commands:\n"
-                 "  get-ip\n"
-                 "  set-ip <ntp-ipv4-or-ipv6>       Set the address and read it back\n"
-                 "  get-interval\n"
-                 "  set-interval <milliseconds>   Set the interval and verify read-back\n"
-                 "  schedule-after-ms <delay-ms>   Use the host UTC clock to compute a target time\n"
-                 "  schedule-at-us <utc-epoch-us>  Send the same absolute target to each device for multi-device tests\n"
-                 "Schedule commands print the requested time. Check the SDK log for firmware warnings.\n";
+                 "  get-ip                          Read the configured NTP server IP address.\n"
+                 "  set-ip <ntp-server-ip>          Set the NTP server address and display the value read back.\n"
+                 "                                  Example: set-ip 192.168.1.100\n"
+                 "  get-interval                    Read the NTP synchronization interval in seconds.\n"
+                 "  set-interval <seconds>          Set the NTP sync interval and verify it by reading it back.\n"
+                 "                                  Example: set-interval 60\n"
+                 "  get-sync-mode                   Read the current multi-device sync mode.\n"
+                 "  set-sync-mode <mode>            Set the multi-device sync mode.\n"
+                 "                                  primary = primary device\n"
+                 "                                  secondary = wait for a trigger before capturing\n"
+                 "                                  secondary-synced = capture immediately and sync when a trigger arrives\n"
+                 "                                  ntp-triggering = trigger capture at a scheduled UTC time\n"
+                 "                                  Example: set-sync-mode ntp-triggering\n"
+                 "  schedule-after-ms <delay-ms>    Schedule exposure after a positive delay using the host clock.\n"
+                 "                                  Example: schedule-after-ms 5000 (5 seconds from now)\n"
+                 "  schedule-at-us <utc-epoch-us>   Schedule exposure at a future UTC time in Unix epoch microseconds.\n"
+                 "                                  Use the same future timestamp on each device for a multi-device test.\n";
+    if(interactive) {
+        std::cout << "  exit                            Close the sample.\n";
+    }
+    std::cout << "Schedule commands print the requested time. Check the SDK log for firmware warnings.\n";
 }
 
 void printUsage() {
@@ -104,76 +132,161 @@ uint64_t exposureTimeAfterMs(uint64_t delayMs) {
     return static_cast<uint64_t>(nowUs) + delayMs * 1000;
 }
 
-}  // namespace
+const char *syncModeName(OBMultiDeviceSyncMode mode) {
+    for(const auto &option: kSyncModes) {
+        if(option.mode == mode) {
+            return option.name;
+        }
+    }
+    return "unknown";
+}
 
-int main(int argc, char **argv) try {
-    if(argc == 2 && std::string(argv[1]) == "--help") {
-        printUsage();
-        return EXIT_SUCCESS;
+OBMultiDeviceSyncMode parseSyncMode(const std::string &name) {
+    for(const auto &option: kSyncModes) {
+        if(name == option.name) {
+            return option.mode;
+        }
     }
-    const bool interactive = argc == 1;
-    if(!interactive && (argc < 4 || argc > 5)) {
-        printUsage();
-        return EXIT_FAILURE;
+    throw std::invalid_argument(kSetSyncModeUsage);
+}
+
+void runSyncModeCommand(const ob::DataAcquisitionDevice &device, const char *input) {
+    if(!device.isPropertySupported(OB_STRUCT_MULTI_DEVICE_SYNC_CONFIG, OB_PERMISSION_READ)
+       || (input && !device.isPropertySupported(OB_STRUCT_MULTI_DEVICE_SYNC_CONFIG, OB_PERMISSION_WRITE))) {
+        throw std::runtime_error("Multi-device sync mode is unavailable on this device or firmware");
+    }
+    if(input) {
+        const auto mode = parseSyncMode(input);
+        if(!(device.getSupportedMultiDeviceSyncModeBitmap() & mode)) {
+            throw std::invalid_argument(std::string("This device does not support sync mode ") + input);
+        }
+
+        // Keep the other synchronization settings when changing the mode.
+        auto config     = device.getMultiDeviceSyncConfig();
+        config.syncMode = mode;
+        device.setMultiDeviceSyncConfig(config);
     }
 
-    ob::Context                 context;
-    std::shared_ptr<ob::Device> rawDevice;
-    if(interactive) {
-        rawDevice = openDeviceInteractively(context);
-        printCommands();
-    }
+    const auto mode = device.getMultiDeviceSyncMode();
+    std::cout << "Current multi-device sync mode: " << syncModeName(mode) << " (" << static_cast<uint32_t>(mode) << ")\n";
+}
 
-    const std::string command    = interactive ? readLine("Command: ") : argv[3];
-    const bool        readsOnly  = command == "get-ip" || command == "get-interval";
-    const bool        needsValue = command == "set-ip" || command == "set-interval" || command == "schedule-after-ms" || command == "schedule-at-us";
-    if((!readsOnly && !needsValue) || (!interactive && argc != (needsValue ? 5 : 4))) {
-        printUsage();
-        return EXIT_FAILURE;
+void validateCommand(const std::string &command, const char *input) {
+    const bool readsOnly = command == "get-ip" || command == "get-interval" || command == "get-sync-mode";
+    const bool needsValue =
+        command == "set-ip" || command == "set-interval" || command == "set-sync-mode" || command == "schedule-after-ms" || command == "schedule-at-us";
+    if(!readsOnly && !needsValue) {
+        throw std::invalid_argument("Unknown command: " + command);
     }
+    if(needsValue && !input) {
+        if(command == "set-sync-mode") {
+            throw std::invalid_argument(kSetSyncModeUsage);
+        }
+        throw std::invalid_argument(command + " requires one value");
+    }
+    if(readsOnly && input) {
+        throw std::invalid_argument(command + " takes no value");
+    }
+}
 
-    if(!interactive) {
-        rawDevice = openDevice(context, argv[1], argv[2]);
-    }
-    const auto  device = ob::DataAcquisitionDevice::fromDevice(rawDevice);
-    std::string input;
-    if(needsValue) {
-        input = interactive ? readLine("Value: ") : argv[4];
-    }
+void runCommand(const ob::DataAcquisitionDevice &device, const std::string &command, const char *input) {
     if(command == "get-ip" || command == "set-ip") {
         if(command == "set-ip") {
-            device->setNtpServerIp(input);
+            device.setNtpServerIp(input);
         }
-        std::cout << "Configured NTP server IP: " << device->getNtpServerIp() << '\n';
+        std::cout << "Configured NTP server IP: " << device.getNtpServerIp() << '\n';
     }
     else if(command == "get-interval" || command == "set-interval") {
         if(command == "set-interval") {
             const auto value = parseUnsigned(input);
             if(value > static_cast<uint64_t>((std::numeric_limits<int32_t>::max)())) {
-                throw std::out_of_range("NTP interval exceeds INT32_MAX milliseconds");
+                throw std::out_of_range("NTP interval exceeds INT32_MAX seconds");
             }
-            device->setNtpSyncIntervalMs(static_cast<int32_t>(value));
-            if(device->getNtpSyncIntervalMs() != static_cast<int32_t>(value)) {
+            device.setNtpSyncIntervalSec(static_cast<int32_t>(value));
+            if(device.getNtpSyncIntervalSec() != static_cast<int32_t>(value)) {
                 throw std::runtime_error("NTP interval read-back does not match the requested value");
             }
-            std::cout << "Verified NTP synchronization interval: " << value << " ms\n";
+            std::cout << "Verified NTP synchronization interval: " << value << " s\n";
         }
         else {
-            std::cout << "NTP synchronization interval: " << device->getNtpSyncIntervalMs() << " ms\n";
+            std::cout << "NTP synchronization interval: " << device.getNtpSyncIntervalSec() << " s\n";
         }
     }
+    else if(command == "get-sync-mode" || command == "set-sync-mode") {
+        runSyncModeCommand(device, input);
+    }
     else {
-        if(device->isPropertySupported(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, OB_PERMISSION_READ)
-           || !device->isPropertySupported(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, OB_PERMISSION_WRITE)) {
+        if(device.isPropertySupported(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, OB_PERMISSION_READ)
+           || !device.isPropertySupported(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, OB_PERMISSION_WRITE)) {
             throw std::runtime_error("Expected scheduled exposure to be a write-only property");
         }
 
         const auto value          = parseUnsigned(input);
         const auto exposureTimeUs = command == "schedule-after-ms" ? exposureTimeAfterMs(value) : value;
-        device->setScheduledExposureTime(exposureTimeUs);
+        device.setScheduledExposureTime(exposureTimeUs);
         std::cout << "Requested exposure time: " << exposureTimeUs << " UTC epoch us\n";
     }
+}
 
+void runInteractive(const ob::DataAcquisitionDevice &device) {
+    printCommands(true);
+    std::string line;
+    while(true) {
+        std::cout << "Command: " << std::flush;
+        if(!std::getline(std::cin, line)) {
+            return;
+        }
+        std::istringstream tokens(line);
+        std::string        command;
+        std::string        value;
+        std::string        extra;
+        if(!(tokens >> command)) {
+            continue;
+        }
+        const char *input = (tokens >> value) ? value.c_str() : nullptr;
+        if(command == "exit" && !input) {
+            return;
+        }
+        try {
+            if(tokens >> extra) {
+                throw std::invalid_argument(command + " takes at most one value");
+            }
+            validateCommand(command, input);
+            runCommand(device, command, input);
+        }
+        catch(const ob::Error &error) {
+            std::cerr << "SDK error: " << error.what() << '\n';
+        }
+        catch(const std::exception &error) {
+            std::cerr << error.what() << '\n';
+        }
+    }
+}
+
+}  // namespace
+
+int main(int argc, char **argv) try {
+    if(argc == 1) {
+        ob::Context context;
+        const auto  device = ob::DataAcquisitionDevice::fromDevice(openDeviceInteractively(context));
+        runInteractive(*device);
+        return EXIT_SUCCESS;
+    }
+    if(argc == 2 && std::string(argv[1]) == "--help") {
+        printUsage();
+        return EXIT_SUCCESS;
+    }
+    if(argc < 4 || argc > 5) {
+        printUsage();
+        return EXIT_FAILURE;
+    }
+
+    const std::string command = argv[3];
+    const char       *input   = argc == 5 ? argv[4] : nullptr;
+    validateCommand(command, input);
+    ob::Context context;
+    const auto  device = ob::DataAcquisitionDevice::fromDevice(openDevice(context, argv[1], argv[2]));
+    runCommand(*device, command, input);
     return EXIT_SUCCESS;
 }
 catch(const ob::Error &error) {

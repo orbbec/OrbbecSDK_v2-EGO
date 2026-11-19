@@ -72,6 +72,7 @@ static const std::vector<OBMultiDeviceSyncMode> egoSupportedSyncModes = {
     OB_MULTI_DEVICE_SYNC_MODE_PRIMARY,
     OB_MULTI_DEVICE_SYNC_MODE_SECONDARY,
     OB_MULTI_DEVICE_SYNC_MODE_SECONDARY_SYNCED,
+    OB_MULTI_DEVICE_SYNC_MODE_NTP_TRIGGERING,
 };
 
 EGODevice::EGODevice(const std::shared_ptr<const IDeviceEnumInfo> &info) : DeviceBase(info) {
@@ -653,7 +654,7 @@ void EGODevice::initProperties() {
         propertyServer->registerProperty(OB_PROP_VIDEO_GOP_INT, "rw", "rw", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_STRUCT_DEVICE_USER_NAME, "rw", "rw", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_PROP_NTP_SERVER_IP, "rw", "rw", vendorPropertyAccessor);
-        propertyServer->registerProperty(OB_PROP_NTP_SYNC_INTERVAL_MS_INT, "rw", "rw", vendorPropertyAccessor);
+        propertyServer->registerProperty(OB_PROP_NTP_SYNC_INTERVAL_SEC_INT, "rw", "rw", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, "w", "w", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_STRUCT_BLUETOOTH_PAIRING_INFO, "r", "r", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_STRUCT_WIFI_CONFIG, "rw", "rw", vendorPropertyAccessor);

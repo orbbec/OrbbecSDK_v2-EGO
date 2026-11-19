@@ -993,18 +993,18 @@ uint32_t ob_device_get_ntp_server_ip(const ob_device *device, char *ip, uint32_t
 }
 HANDLE_EXCEPTIONS_AND_RETURN(0, device, ip, ip_capacity)
 
-void ob_device_set_ntp_sync_interval_ms(ob_device *device, int32_t interval_ms, ob_error **error) BEGIN_API_CALL {
+void ob_device_set_ntp_sync_interval_sec(ob_device *device, int32_t interval_sec, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);
-    if(interval_ms < 0) {
+    if(interval_sec < 0) {
         THROW_INVALID_PARAM_EXCEPTION("NTP synchronization interval cannot be negative");
     }
     auto propertyServer = device->device->getPropertyServer();
-    propertyServer->setPropertyValueT(OB_PROP_NTP_SYNC_INTERVAL_MS_INT, interval_ms, libobsensor::PROP_ACCESS_USER);
+    propertyServer->setPropertyValueT(OB_PROP_NTP_SYNC_INTERVAL_SEC_INT, interval_sec, libobsensor::PROP_ACCESS_USER);
 }
-HANDLE_EXCEPTIONS_NO_RETURN(device, interval_ms)
+HANDLE_EXCEPTIONS_NO_RETURN(device, interval_sec)
 
-int32_t ob_device_get_ntp_sync_interval_ms(ob_device *device, ob_error **error) {
-    return ob_device_get_int_property(device, OB_PROP_NTP_SYNC_INTERVAL_MS_INT, error);
+int32_t ob_device_get_ntp_sync_interval_sec(ob_device *device, ob_error **error) {
+    return ob_device_get_int_property(device, OB_PROP_NTP_SYNC_INTERVAL_SEC_INT, error);
 }
 
 void ob_device_set_scheduled_exposure_time(ob_device *device, uint64_t exposure_time_us, ob_error **error) BEGIN_API_CALL {

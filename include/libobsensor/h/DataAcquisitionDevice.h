@@ -55,11 +55,11 @@ OB_EXPORT void ob_device_set_ntp_server_ip(ob_device *device, const char *ip, ob
  */
 OB_EXPORT uint32_t ob_device_get_ntp_server_ip(const ob_device *device, char *ip, uint32_t ip_capacity, ob_error **error);
 
-/** @brief Set the NTP synchronization interval in milliseconds. */
-OB_EXPORT void ob_device_set_ntp_sync_interval_ms(ob_device *device, int32_t interval_ms, ob_error **error);
+/** @brief Set the NTP synchronization interval in seconds. */
+OB_EXPORT void ob_device_set_ntp_sync_interval_sec(ob_device *device, int32_t interval_sec, ob_error **error);
 
-/** @brief Get the configured NTP synchronization interval in milliseconds. */
-OB_EXPORT int32_t ob_device_get_ntp_sync_interval_ms(ob_device *device, ob_error **error);
+/** @brief Get the configured NTP synchronization interval in seconds. */
+OB_EXPORT int32_t ob_device_get_ntp_sync_interval_sec(ob_device *device, ob_error **error);
 
 /**
  * @brief Schedule future exposure at an absolute UTC time.

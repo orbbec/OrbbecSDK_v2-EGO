@@ -1754,6 +1754,9 @@ typedef enum {
      * @note The device waits for a GVCP ACTION_CMD matching the configured action parameters.
      */
     OB_MULTI_DEVICE_SYNC_MODE_GROUP_ACTIONS = 1 << 9,
+
+    /** @brief Time synchronization trigger mode. */
+    OB_MULTI_DEVICE_SYNC_MODE_NTP_TRIGGERING = 1 << 10,
 } ob_multi_device_sync_mode,
     OBMultiDeviceSyncMode;
 

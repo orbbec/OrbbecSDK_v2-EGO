@@ -906,8 +906,8 @@ typedef enum {
      */
     OB_PROP_FW_RECORDING_AUDIO_ENABLE_BOOL = 317,
 
-    /** @brief NTP synchronization interval in milliseconds. Read and write. */
-    OB_PROP_NTP_SYNC_INTERVAL_MS_INT = 318,
+    /** @brief NTP synchronization interval in seconds. Read and write. */
+    OB_PROP_NTP_SYNC_INTERVAL_SEC_INT = 318,
 
     /**
      * @brief Baseline calibration parameters

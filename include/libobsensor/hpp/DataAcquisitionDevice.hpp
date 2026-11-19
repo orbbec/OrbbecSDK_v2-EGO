@@ -507,19 +507,19 @@ public:
         return std::string(ip.data(), length);
     }
 
-    /** @brief Set the NTP synchronization interval in milliseconds. */
-    void setNtpSyncIntervalMs(int32_t intervalMs) const {
+    /** @brief Set the NTP synchronization interval in seconds. */
+    void setNtpSyncIntervalSec(int32_t intervalSec) const {
         ob_error *error = nullptr;
-        ob_device_set_ntp_sync_interval_ms(impl_, intervalMs, &error);
+        ob_device_set_ntp_sync_interval_sec(impl_, intervalSec, &error);
         Error::handle(&error);
     }
 
-    /** @brief Get the configured NTP synchronization interval in milliseconds. */
-    int32_t getNtpSyncIntervalMs() const {
+    /** @brief Get the configured NTP synchronization interval in seconds. */
+    int32_t getNtpSyncIntervalSec() const {
         ob_error  *error      = nullptr;
-        const auto intervalMs = ob_device_get_ntp_sync_interval_ms(impl_, &error);
+        const auto intervalSec = ob_device_get_ntp_sync_interval_sec(impl_, &error);
         Error::handle(&error);
-        return intervalMs;
+        return intervalSec;
     }
 
     /** @brief Schedule exposure at a future absolute UTC time in Unix epoch microseconds. */
