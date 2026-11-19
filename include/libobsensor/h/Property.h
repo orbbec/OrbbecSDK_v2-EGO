@@ -906,6 +906,9 @@ typedef enum {
      */
     OB_PROP_FW_RECORDING_AUDIO_ENABLE_BOOL = 317,
 
+    /** @brief NTP synchronization interval in milliseconds. Read and write. */
+    OB_PROP_NTP_SYNC_INTERVAL_MS_INT = 318,
+
     /**
      * @brief Baseline calibration parameters
      */
@@ -1113,6 +1116,20 @@ typedef enum {
      * @attention Read only.
      */
     OB_STRUCT_DEVICE_MODEL_TYPE = 1108,
+
+    /**
+     * @brief NTP server IPv4 or IPv6 address. Read and write.
+     * @details The payload is a fixed 46-byte ASCII buffer. The address is
+     *          null terminated and all remaining bytes are zero.
+     */
+    OB_PROP_NTP_SERVER_IP = 1110,
+
+    /**
+     * @brief Schedule future exposure. Write only.
+     * @details The payload is one 64-bit little-endian unsigned integer,
+     *          an absolute UTC timestamp in microseconds since 1970-01-01T00:00:00Z.
+     */
+    OB_STRUCT_SCHEDULED_EXPOSURE_TIME = 1111,
 
     /**
      * @brief File name used for firmware SD-card recordings.

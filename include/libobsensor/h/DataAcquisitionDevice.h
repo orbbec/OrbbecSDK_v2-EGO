@@ -42,6 +42,34 @@ OB_EXPORT void ob_device_set_device_user_name(ob_device *device, const char *nam
 OB_EXPORT uint32_t ob_device_get_device_user_name(const ob_device *device, char *name, uint32_t name_capacity, ob_error **error);
 
 /**
+ * @brief Set the NTP server using an IPv4 or IPv6 address literal.
+ * @details The string must contain at most 45 bytes excluding its terminator.
+ */
+OB_EXPORT void ob_device_set_ntp_server_ip(ob_device *device, const char *ip, ob_error **error);
+
+/**
+ * @brief Get the configured NTP server IP address.
+ * @details Pass NULL with zero capacity to query the text length. Otherwise,
+ *          capacity must include room for the null terminator.
+ * @return Address length excluding the terminator.
+ */
+OB_EXPORT uint32_t ob_device_get_ntp_server_ip(const ob_device *device, char *ip, uint32_t ip_capacity, ob_error **error);
+
+/** @brief Set the NTP synchronization interval in milliseconds. */
+OB_EXPORT void ob_device_set_ntp_sync_interval_ms(ob_device *device, int32_t interval_ms, ob_error **error);
+
+/** @brief Get the configured NTP synchronization interval in milliseconds. */
+OB_EXPORT int32_t ob_device_get_ntp_sync_interval_ms(ob_device *device, ob_error **error);
+
+/**
+ * @brief Schedule future exposure at an absolute UTC time.
+ * @param[in] device The data-acquisition device.
+ * @param[in] exposure_time_us Microseconds since 1970-01-01T00:00:00Z.
+ * @param[out] error Set if the device rejects the request or the transfer fails.
+ */
+OB_EXPORT void ob_device_set_scheduled_exposure_time(ob_device *device, uint64_t exposure_time_us, ob_error **error);
+
+/**
  * @brief Get the device model type.
  *
  * The device returns a fixed 32-byte null-terminated UTF-8 buffer.

@@ -14,6 +14,7 @@
 #include "libobsensor/h/DataAcquisitionDevice.h"
 #include "Device.hpp"
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <stdexcept>
@@ -484,6 +485,48 @@ public:
         const auto length = ob_device_get_device_user_name(impl_, name.data(), static_cast<uint32_t>(name.size()), &error);
         Error::handle(&error);
         return std::string(name.data(), length);
+    }
+
+    /** @brief Set the NTP server IPv4 or IPv6 address. */
+    void setNtpServerIp(const std::string &ip) const {
+        if(ip.find('\0') != std::string::npos) {
+            throw std::invalid_argument("NTP server IP must not contain embedded null characters");
+        }
+
+        ob_error *error = nullptr;
+        ob_device_set_ntp_server_ip(impl_, ip.c_str(), &error);
+        Error::handle(&error);
+    }
+
+    /** @brief Get the configured NTP server IPv4 or IPv6 address. */
+    std::string getNtpServerIp() const {
+        std::array<char, 46> ip{};
+        ob_error            *error  = nullptr;
+        const auto           length = ob_device_get_ntp_server_ip(impl_, ip.data(), static_cast<uint32_t>(ip.size()), &error);
+        Error::handle(&error);
+        return std::string(ip.data(), length);
+    }
+
+    /** @brief Set the NTP synchronization interval in milliseconds. */
+    void setNtpSyncIntervalMs(int32_t intervalMs) const {
+        ob_error *error = nullptr;
+        ob_device_set_ntp_sync_interval_ms(impl_, intervalMs, &error);
+        Error::handle(&error);
+    }
+
+    /** @brief Get the configured NTP synchronization interval in milliseconds. */
+    int32_t getNtpSyncIntervalMs() const {
+        ob_error  *error      = nullptr;
+        const auto intervalMs = ob_device_get_ntp_sync_interval_ms(impl_, &error);
+        Error::handle(&error);
+        return intervalMs;
+    }
+
+    /** @brief Schedule exposure at a future absolute UTC time in Unix epoch microseconds. */
+    void setScheduledExposureTime(uint64_t exposureTimeUs) const {
+        ob_error *error = nullptr;
+        ob_device_set_scheduled_exposure_time(impl_, exposureTimeUs, &error);
+        Error::handle(&error);
     }
 
     /**

@@ -2434,6 +2434,13 @@ typedef struct {
     ob_wifi_config;
 
 /**
+ * @brief Future exposure time for OB_STRUCT_SCHEDULED_EXPOSURE_TIME.
+ */
+typedef struct {
+    uint64_t exposureTimeUs; /**< Absolute UTC microseconds since 1970-01-01T00:00:00Z. */
+} OBScheduledExposureTime, ob_scheduled_exposure_time;
+
+/**
  * @brief Bluetooth pairing state.
  */
 typedef enum {

@@ -1,6 +1,16 @@
 // Copyright (c) Orbbec Inc. All Rights Reserved.
 // Licensed under the MIT License.
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#endif
+
 #include "libobsensor/h/Device.h"
 #include "libobsensor/h/DataAcquisitionDevice.h"
 
@@ -51,6 +61,27 @@ constexpr size_t kDeviceUserNameBufferSize = 32;
 constexpr size_t kDeviceModelTypeBufferSize = 32;
 constexpr size_t kBluetoothPairingPayloadHeaderSize = 8;
 constexpr int32_t kBluetoothClearPairingValue = 1;
+
+constexpr size_t kNtpServerIpBufferSize = 46;
+
+static_assert(sizeof(OBScheduledExposureTime) == 8, "Scheduled exposure payload must occupy 8 bytes");
+
+bool isNtpServerIpLiteral(const char *address) {
+    in_addr  ipv4{};
+    in6_addr ipv6{};
+    return inet_pton(AF_INET, address, &ipv4) == 1 || inet_pton(AF_INET6, address, &ipv6) == 1;
+}
+
+bool isValidNtpServerIpPayload(const uint8_t *data, size_t size) {
+    if(size != kNtpServerIpBufferSize) {
+        return false;
+    }
+
+    const auto end        = data + size;
+    const auto terminator = std::find(data, end, uint8_t{ 0 });
+    return terminator != end && std::all_of(terminator, end, [](uint8_t byte) { return byte == 0; })
+           && isNtpServerIpLiteral(reinterpret_cast<const char *>(data));
+}
 
 uint16_t readLittleEndianUint16(const uint8_t *data) {
     return static_cast<uint16_t>(data[0]) | (static_cast<uint16_t>(data[1]) << 8);
@@ -915,6 +946,77 @@ void ob_device_sync_external_time(ob_device *device, uint64_t external_time_us, 
     propertyServer->setStructureDataT<OBDeviceTime>(OB_STRUCT_DEVICE_TIME, deviceTime, libobsensor::PROP_ACCESS_USER);
 }
 HANDLE_EXCEPTIONS_NO_RETURN(device, external_time_us)
+
+void ob_device_set_ntp_server_ip(ob_device *device, const char *ip, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    VALIDATE_NOT_NULL(ip);
+    const auto length = std::strlen(ip);
+    if(length >= kNtpServerIpBufferSize) {
+        THROW_INVALID_PARAM_EXCEPTION("NTP server IP exceeds 45 bytes");
+    }
+
+    if(!isNtpServerIpLiteral(ip)) {
+        THROW_INVALID_PARAM_EXCEPTION("NTP server IP must be an IPv4 or IPv6 address");
+    }
+
+    std::vector<uint8_t> payload(kNtpServerIpBufferSize, 0);
+    std::memcpy(payload.data(), ip, length);
+    auto propertyServer = device->device->getPropertyServer();
+    propertyServer->setStructureData(OB_PROP_NTP_SERVER_IP, payload, libobsensor::PROP_ACCESS_USER);
+}
+HANDLE_EXCEPTIONS_NO_RETURN(device, ip)
+
+uint32_t ob_device_get_ntp_server_ip(const ob_device *device, char *ip, uint32_t ip_capacity, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    const bool queryLength = ip == nullptr && ip_capacity == 0;
+    if(!queryLength) {
+        VALIDATE_NOT_NULL(ip);
+    }
+
+    auto propertyServer = device->device->getPropertyServer();
+    const auto payload  = propertyServer->getStructureData(OB_PROP_NTP_SERVER_IP, libobsensor::PROP_ACCESS_USER);
+    if(!isValidNtpServerIpPayload(payload.data(), payload.size())) {
+        THROW_INVALID_DATA_EXCEPTION("Invalid NTP server IP payload");
+    }
+
+    const auto *address = reinterpret_cast<const char *>(payload.data());
+    const auto  length  = static_cast<uint32_t>(std::strlen(address));
+    if(queryLength) {
+        return length;
+    }
+    if(ip_capacity < length + 1) {
+        THROW_INVALID_PARAM_EXCEPTION("NTP server IP output buffer is too small");
+    }
+
+    std::memcpy(ip, address, length + 1);
+    return length;
+}
+HANDLE_EXCEPTIONS_AND_RETURN(0, device, ip, ip_capacity)
+
+void ob_device_set_ntp_sync_interval_ms(ob_device *device, int32_t interval_ms, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    if(interval_ms < 0) {
+        THROW_INVALID_PARAM_EXCEPTION("NTP synchronization interval cannot be negative");
+    }
+    auto propertyServer = device->device->getPropertyServer();
+    propertyServer->setPropertyValueT(OB_PROP_NTP_SYNC_INTERVAL_MS_INT, interval_ms, libobsensor::PROP_ACCESS_USER);
+}
+HANDLE_EXCEPTIONS_NO_RETURN(device, interval_ms)
+
+int32_t ob_device_get_ntp_sync_interval_ms(ob_device *device, ob_error **error) {
+    return ob_device_get_int_property(device, OB_PROP_NTP_SYNC_INTERVAL_MS_INT, error);
+}
+
+void ob_device_set_scheduled_exposure_time(ob_device *device, uint64_t exposure_time_us, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    std::vector<uint8_t> payload(sizeof(OBScheduledExposureTime));
+    for(size_t i = 0; i < payload.size(); ++i) {
+        payload[i] = static_cast<uint8_t>(exposure_time_us >> (i * 8));
+    }
+    auto propertyServer = device->device->getPropertyServer();
+    propertyServer->setStructureData(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, payload, libobsensor::PROP_ACCESS_USER);
+}
+HANDLE_EXCEPTIONS_NO_RETURN(device, exposure_time_us)
 
 void ob_device_set_device_user_name(ob_device *device, const char *name, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);
