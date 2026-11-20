@@ -57,6 +57,7 @@ SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="1202", MODE:="066
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="1203", MODE:="0666",  OWNER:="root", GROUP:="video", SYMLINK+="Wrist"
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="1214", MODE:="0666",  OWNER:="root", GROUP:="video", SYMLINK+="WristHub1"
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="1204", MODE:="0666",  OWNER:="root", GROUP:="video", SYMLINK+="Ego_Pro"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="1212", MODE:="0666",  OWNER:="root", GROUP:="video", SYMLINK+="Sudo_Ego"
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="1211", MODE:="0666",  OWNER:="root", GROUP:="video", SYMLINK+="Ego_Pro_EC130"
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="1205", MODE:="0666",  OWNER:="root", GROUP:="video", SYMLINK+="EGO-D3B-1205"
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="2bc5", ATTRS{idProduct}=="1207", MODE:="0666",  OWNER:="root", GROUP:="video", SYMLINK+="EGO-D3B"
