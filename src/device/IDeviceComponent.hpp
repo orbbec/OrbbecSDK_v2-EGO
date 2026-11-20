@@ -144,7 +144,8 @@ private:
     X(OB_DEV_COMPONENT_USB_AUDIO_PLAYER, "usb audio player")                                         \
     X(OB_DEV_COMPONENT_MAG_ENCODER_STREAMER, "mag encoder streamer")                                 \
     X(OB_DEV_COMPONENT_MAG_ENCODER_SENSOR, "mag encoder sensor")                                     \
-    X(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, "SD-card file service manager")
+    X(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, "SD-card file service manager")                   \
+    X(OB_DEV_COMPONENT_QUALITY_REPORT_MANAGER, "quality report manager")
 
 // generate enum
 typedef enum {

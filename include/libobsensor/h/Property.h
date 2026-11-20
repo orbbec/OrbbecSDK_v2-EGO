@@ -910,6 +910,9 @@ typedef enum {
     /** @brief NTP synchronization interval in seconds. Read and write. */
     OB_PROP_NTP_SYNC_INTERVAL_SEC_INT = 318,
 
+    /** Enable generation of quality inspection reports. */
+    OB_PROP_QUALITY_INSPECTION_ENABLED_BOOL = 319,
+
     /**
      * @brief Baseline calibration parameters
      */
@@ -1131,6 +1134,9 @@ typedef enum {
      *          an absolute UTC timestamp in microseconds since 1970-01-01T00:00:00Z.
      */
     OB_STRUCT_SCHEDULED_EXPOSURE_TIME = 1111,
+
+    /** Raw export of completed quality inspection JSON reports. */
+    OB_RAW_DATA_QUALITY_INSPECTION_REPORTS = 1112,
 
     /**
      * @brief File name used for firmware SD-card recordings.

@@ -3,16 +3,448 @@
 
 #include <libobsensor/ObSensor.hpp>
 
+#include <algorithm>
+#include <cerrno>
 #include <chrono>
+#include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <fcntl.h>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <mutex>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <io.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace {
+
+namespace quality_report {
+
+struct DownloadSummary {
+    uint32_t downloaded = 0;
+    uint32_t skipped = 0;
+    uint32_t failed = 0;
+};
+
+bool isValidUtf8(const std::string &text) {
+    for(size_t offset = 0; offset < text.size();) {
+        const auto first = static_cast<uint8_t>(text[offset++]);
+        if(first < 0x80) {
+            continue;
+        }
+        const size_t tail = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+        if(first < 0xc2 || first > 0xf4 || tail > text.size() - offset) {
+            return false;
+        }
+        const auto second = static_cast<uint8_t>(text[offset]);
+        if((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0) || (first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90)) {
+            return false;
+        }
+        for(size_t i = 0; i < tail; ++i) {
+            if((static_cast<uint8_t>(text[offset++]) & 0xc0) != 0x80) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+enum class PublishResult { Saved, Exists, Failed };
+enum class DestinationState { Missing, ExistingFile, Unavailable };
+
+#ifdef _WIN32
+using NativeName = std::wstring;
+
+NativeName nativeName(const std::string &utf8) {
+    const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.c_str(), -1, nullptr, 0);
+    if(count <= 0) {
+        throw std::invalid_argument("Invalid UTF-8 quality report path");
+    }
+    NativeName wide(static_cast<size_t>(count), L'\0');
+    if(MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.c_str(), -1, &wide[0], count) != count) {
+        throw std::invalid_argument("Invalid UTF-8 quality report path");
+    }
+    wide.pop_back();
+    return wide;
+}
+
+bool ensureDirectory(const std::wstring &directory) {
+    const auto attributes = GetFileAttributesW(directory.c_str());
+    if(attributes != INVALID_FILE_ATTRIBUTES) {
+        return (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    }
+    const auto separator = directory.find_last_of(L"\\/");
+    if(separator == std::wstring::npos || separator == 0) {
+        return false;
+    }
+    auto parent = directory.substr(0, separator);
+    if(parent.back() == L':') {
+        parent += L'\\';
+    }
+    if(parent == directory || !ensureDirectory(parent)) {
+        return false;
+    }
+    if(CreateDirectoryW(directory.c_str(), nullptr)) {
+        return true;
+    }
+    const auto createdAttributes = GetFileAttributesW(directory.c_str());
+    return createdAttributes != INVALID_FILE_ATTRIBUTES && (createdAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+#else
+using NativeName = std::string;
+
+NativeName nativeName(const std::string &utf8) {
+    return utf8;
+}
+
+bool ensureDirectory(const std::string &directory) {
+    struct stat info {};
+    if(stat(directory.c_str(), &info) == 0) {
+        return S_ISDIR(info.st_mode);
+    }
+    const auto separator = directory.find_last_of('/');
+    if(separator != std::string::npos && separator != 0 && !ensureDirectory(directory.substr(0, separator))) {
+        return false;
+    }
+    return mkdir(directory.c_str(), 0777) == 0 || (errno == EEXIST && stat(directory.c_str(), &info) == 0 && S_ISDIR(info.st_mode));
+}
+#endif
+
+class OutputDirectory {
+public:
+    ~OutputDirectory() {
+#ifndef _WIN32
+        if(fd_ >= 0) {
+            close(fd_);
+        }
+#endif
+    }
+
+    void open(const std::string &path) {
+        if(path.empty() || path.find('\0') != std::string::npos || !isValidUtf8(path)) {
+            throw std::invalid_argument("Invalid UTF-8 quality report output directory");
+        }
+        auto directory = nativeName(path);
+#ifdef _WIN32
+        const auto capacity = GetFullPathNameW(directory.c_str(), 0, nullptr, nullptr);
+        if(capacity == 0) {
+            throw std::runtime_error("Cannot resolve quality report output directory");
+        }
+        std::wstring fullPath(capacity, L'\0');
+        const auto   size = GetFullPathNameW(directory.c_str(), capacity, &fullPath[0], nullptr);
+        if(size == 0 || size >= capacity) {
+            throw std::runtime_error("Cannot resolve quality report output directory");
+        }
+        fullPath.resize(size);
+        directory = std::move(fullPath);
+        if(directory.size() > 3 && directory.back() == L'\\' && directory[directory.size() - 2] != L':') {
+            directory.pop_back();
+        }
+        if(directory.compare(0, 4, L"\\\\?\\") != 0 && directory.compare(0, 4, L"\\\\.\\") != 0) {
+            if(directory.compare(0, 2, L"\\\\") == 0) {
+                directory = L"\\\\?\\UNC\\" + directory.substr(2);
+            }
+            else {
+                directory.insert(0, L"\\\\?\\");
+            }
+        }
+#else
+        while(directory.size() > 1 && directory.back() == '/') {
+            directory.pop_back();
+        }
+#endif
+        if(!ensureDirectory(directory)) {
+            throw std::runtime_error("Cannot create or access quality report output directory");
+        }
+#ifdef _WIN32
+        path_ = directory.back() == L'\\' ? directory : directory + L'\\';
+#else
+        fd_ = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if(fd_ < 0) {
+            throw std::runtime_error("Cannot open quality report output directory");
+        }
+#endif
+    }
+
+    DestinationState destinationState(const NativeName &name) const {
+#ifdef _WIN32
+        const auto attributes = GetFileAttributesW((path_ + name).c_str());
+        if(attributes == INVALID_FILE_ATTRIBUTES) {
+            const auto error = GetLastError();
+            return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? DestinationState::Missing
+                                                                                  : DestinationState::Unavailable;
+        }
+        return (attributes & FILE_ATTRIBUTE_DIRECTORY) && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT)
+                   ? DestinationState::Unavailable
+                   : DestinationState::ExistingFile;
+#else
+        struct stat info {};
+        if(fstatat(fd_, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
+            return errno == ENOENT ? DestinationState::Missing : DestinationState::Unavailable;
+        }
+        return S_ISREG(info.st_mode) || S_ISLNK(info.st_mode) ? DestinationState::ExistingFile : DestinationState::Unavailable;
+#endif
+    }
+
+    std::FILE *createTemporary(const NativeName &name) const {
+#ifdef _WIN32
+        const auto handle = CreateFileW((path_ + name).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if(handle == INVALID_HANDLE_VALUE) {
+            return nullptr;
+        }
+        const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(handle), _O_BINARY | _O_WRONLY);
+        if(fd < 0) {
+            CloseHandle(handle);
+            removeTemporary(name);
+            return nullptr;
+        }
+        auto file = _fdopen(fd, "wb");
+        if(!file) {
+            _close(fd);
+            removeTemporary(name);
+        }
+#else
+        const int fd = openat(fd_, name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if(fd < 0) {
+            return nullptr;
+        }
+        auto file = fdopen(fd, "wb");
+        if(!file) {
+            close(fd);
+            removeTemporary(name);
+        }
+#endif
+        return file;
+    }
+
+    PublishResult publish(const NativeName &temporary, const NativeName &name) const {
+#ifdef _WIN32
+        if(MoveFileExW((path_ + temporary).c_str(), (path_ + name).c_str(), 0)) {
+            return PublishResult::Saved;
+        }
+#else
+        if(linkat(fd_, temporary.c_str(), fd_, name.c_str(), 0) == 0) {
+            return PublishResult::Saved;
+        }
+#endif
+        return destinationState(name) == DestinationState::ExistingFile ? PublishResult::Exists : PublishResult::Failed;
+    }
+
+    bool removeTemporary(const NativeName &name) const noexcept {
+#ifdef _WIN32
+        try {
+            if(DeleteFileW((path_ + name).c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND) {
+                return true;
+            }
+        }
+        catch(...) {
+        }
+#else
+        if(unlinkat(fd_, name.c_str(), 0) == 0 || errno == ENOENT) {
+            return true;
+        }
+#endif
+        std::fputs("Could not remove a temporary quality report file\n", stderr);
+        return false;
+    }
+
+private:
+#ifdef _WIN32
+    NativeName path_;
+#else
+    int fd_ = -1;
+#endif
+};
+
+struct Report {
+    std::string name;
+    NativeName  destination;
+    NativeName  temporary;
+    const char *error = nullptr;
+};
+
+class QualityReportOutput {
+public:
+    explicit QualityReportOutput(const char *outputDirectory) : path_(outputDirectory) {}
+
+    ~QualityReportOutput() {
+        if(file_) {
+            std::fclose(file_);
+        }
+        for(const auto &report: reports_) {
+            if(!report.temporary.empty()) {
+                directory_.removeTemporary(report.temporary);
+            }
+        }
+    }
+
+    DownloadSummary download(const ob::DataAcquisitionDevice &device) {
+        const auto receive = [](const char *name, ob_quality_report_packet_state state, const uint8_t *data,
+                                uint32_t size, const char *detail, void *userData) {
+            static_cast<QualityReportOutput *>(userData)->onPacket(name, state, data, size, detail);
+        };
+        device.startQualityReportExport(receive, this);
+        try {
+            std::unique_lock<std::mutex> lock(mutex_);
+            completed_.wait(lock, [&] { return done_; });
+        }
+        catch(...) {
+            device.stopQualityReportExport();
+            throw;
+        }
+        device.stopQualityReportExport();
+
+        if(error_) {
+            std::rethrow_exception(error_);
+        }
+        return publish();
+    }
+
+private:
+    void onPacket(const char *name, ob_quality_report_packet_state state, const uint8_t *data, uint32_t size, const char *detail) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!error_) {
+            try {
+                switch(state) {
+                case OB_QUALITY_REPORT_PACKET_BEGIN:
+                    beginFile(name);
+                    break;
+                case OB_QUALITY_REPORT_PACKET_DATA:
+                    if(file_ && std::fwrite(data, 1, size, file_) != size) {
+                        std::fclose(file_);
+                        file_ = nullptr;
+                        discardFile("Could not write the quality report");
+                    }
+                    break;
+                case OB_QUALITY_REPORT_PACKET_END:
+                    if(file_) {
+                        const int result = std::fclose(file_);
+                        file_ = nullptr;
+                        if(result != 0) {
+                            discardFile("Could not close the quality report");
+                        }
+                    }
+                    break;
+                case OB_QUALITY_REPORT_PACKET_DONE:
+                    openDirectory();
+                    break;
+                case OB_QUALITY_REPORT_PACKET_ERROR:
+                    throw std::runtime_error(detail);
+                }
+            }
+            catch(...) {
+                error_ = std::current_exception();
+            }
+        }
+
+        if(state == OB_QUALITY_REPORT_PACKET_DONE || state == OB_QUALITY_REPORT_PACKET_ERROR) {
+            done_ = true;
+            completed_.notify_one();
+        }
+    }
+
+    void openDirectory() {
+        if(!directoryOpened_) {
+            directory_.open(path_);
+            directoryOpened_ = true;
+        }
+    }
+
+    void beginFile(const char *name) {
+        openDirectory();
+        reports_.emplace_back();
+        auto &report = reports_.back();
+        report.name = name;
+        report.destination = nativeName(report.name);
+        const auto destination = directory_.destinationState(report.destination);
+        if(destination == DestinationState::Unavailable) {
+            report.error = "Quality report target is a directory or cannot be accessed";
+        }
+        else if(destination == DestinationState::Missing) {
+            const auto unique = (static_cast<uint64_t>(random_()) << 32) | random_();
+            auto temporary = nativeName(".quality-report-" + std::to_string(unique) + ".tmp");
+            file_ = directory_.createTemporary(temporary);
+            if(file_) {
+                report.temporary.swap(temporary);
+            }
+            else {
+                report.error = "Could not create a temporary quality report";
+            }
+        }
+    }
+
+    void discardFile(const char *error) {
+        auto &report = reports_.back();
+        report.error = error;
+        if(directory_.removeTemporary(report.temporary)) {
+            report.temporary.clear();
+        }
+    }
+
+    DownloadSummary publish() {
+        DownloadSummary summary;
+        for(auto &report: reports_) {
+            auto outcome = PublishResult::Exists;
+            if(report.error) {
+                outcome = PublishResult::Failed;
+            }
+            else if(!report.temporary.empty()) {
+                outcome = directory_.publish(report.temporary, report.destination);
+#ifdef _WIN32
+                if(outcome == PublishResult::Saved) {
+                    report.temporary.clear();
+                }
+#endif
+                if(outcome == PublishResult::Failed) {
+                    report.error = "Could not publish the quality report";
+                }
+            }
+            if(!report.temporary.empty() && directory_.removeTemporary(report.temporary)) {
+                report.temporary.clear();
+            }
+
+            switch(outcome) {
+            case PublishResult::Saved:
+                ++summary.downloaded;
+                break;
+            case PublishResult::Exists:
+                ++summary.skipped;
+                break;
+            case PublishResult::Failed:
+                ++summary.failed;
+                std::cerr << report.name << ": " << report.error << '\n';
+                break;
+            }
+        }
+        return summary;
+    }
+
+    std::string path_;
+    OutputDirectory directory_;
+    std::vector<Report> reports_;
+    std::random_device random_;
+    std::FILE *file_ = nullptr;
+    std::mutex mutex_;
+    std::condition_variable completed_;
+    std::exception_ptr error_;
+    bool directoryOpened_ = false;
+    bool done_ = false;
+};}  // namespace quality_report
 
 constexpr uint16_t kDeviceControlPort  = 8090;
 constexpr char     kSetSyncModeUsage[] = "Usage: set-sync-mode <primary|secondary|secondary-synced|ntp-triggering>";
@@ -47,6 +479,9 @@ void printCommands(bool interactive = false) {
                  "  get-voice-prompt-language       Read the current device voice prompt language.\n"
                  "  set-voice-prompt-language <0|1|2>  Set the voice prompt language and verify it by reading it back.\n"
                  "                                  0 = Chinese, 1 = English, 2 = Vietnamese (requires firmware support)\n"
+                 "  set-quality-inspection <on|off> Set quality inspection and verify it by reading it back.\n"
+                 "  get-quality-inspection          Read the current quality inspection state.\n"
+                 "  download-quality-reports <dir>  Export completed JSON reports into a local directory.\n"
                  "  schedule-after-ms <delay-ms>    Schedule exposure after a positive delay using the host clock.\n"
                  "                                  Example: schedule-after-ms 5000 (5 seconds from now)\n"
                  "  schedule-at-us <utc-epoch-us>   Schedule exposure at a future UTC time in Unix epoch microseconds.\n"
@@ -72,6 +507,30 @@ std::string readLine(const char *prompt) {
     }
     return value;
 }
+
+#ifdef _WIN32
+std::string outputArgumentUtf8(const char *argument) {
+    const int wideSize = MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, argument, -1, nullptr, 0);
+    if(wideSize <= 0) {
+        throw std::invalid_argument("Invalid quality report output directory");
+    }
+    std::wstring wide(static_cast<size_t>(wideSize), L'\0');
+    if(MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, argument, -1, &wide[0], wideSize) != wideSize) {
+        throw std::invalid_argument("Invalid quality report output directory");
+    }
+
+    const int utf8Size = WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    if(utf8Size <= 0) {
+        throw std::invalid_argument("Invalid quality report output directory");
+    }
+    std::string utf8(static_cast<size_t>(utf8Size), '\0');
+    if(WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, &utf8[0], utf8Size, nullptr, nullptr) != utf8Size) {
+        throw std::invalid_argument("Invalid quality report output directory");
+    }
+    utf8.pop_back();
+    return utf8;
+}
+#endif
 
 uint64_t parseUnsigned(const std::string &value) {
     if(value.empty() || value.find_first_not_of("0123456789") != std::string::npos) {
@@ -212,10 +671,11 @@ void runVoicePromptLanguageCommand(const ob::DataAcquisitionDevice &device, cons
 }
 
 void validateCommand(const std::string &command, const char *input) {
-    const bool readsOnly =
-        command == "get-ip" || command == "get-interval" || command == "get-sync-mode" || command == "get-voice-prompt-language";
+    const bool readsOnly = command == "get-ip" || command == "get-interval" || command == "get-sync-mode"
+                           || command == "get-voice-prompt-language" || command == "get-quality-inspection";
     const bool needsValue = command == "set-ip" || command == "set-interval" || command == "set-sync-mode" || command == "set-voice-prompt-language"
-                            || command == "schedule-after-ms" || command == "schedule-at-us";
+                            || command == "schedule-after-ms" || command == "schedule-at-us" || command == "set-quality-inspection"
+                            || command == "download-quality-reports";
     if(!readsOnly && !needsValue) {
         throw std::invalid_argument("Unknown command: " + command);
     }
@@ -227,6 +687,12 @@ void validateCommand(const std::string &command, const char *input) {
     }
     if(readsOnly && input) {
         throw std::invalid_argument(command + " takes no value");
+    }
+    if(command == "set-quality-inspection" && std::string(input) != "on" && std::string(input) != "off") {
+        throw std::invalid_argument("Usage: set-quality-inspection <on|off>");
+    }
+    if(command == "download-quality-reports" && !*input) {
+        throw std::invalid_argument("Usage: download-quality-reports <output-directory>");
     }
 }
 
@@ -259,6 +725,29 @@ void runCommand(const ob::DataAcquisitionDevice &device, const std::string &comm
     else if(command == "get-voice-prompt-language" || command == "set-voice-prompt-language") {
         runVoicePromptLanguageCommand(device, input);
     }
+    else if(command == "get-quality-inspection" || command == "set-quality-inspection") {
+        const bool enabled = input && std::string(input) == "on";
+        if(input) {
+            device.setBoolProperty(OB_PROP_QUALITY_INSPECTION_ENABLED_BOOL, enabled);
+        }
+        const auto current = device.getBoolProperty(OB_PROP_QUALITY_INSPECTION_ENABLED_BOOL);
+        if(input && current != enabled) {
+            throw std::runtime_error(std::string("Quality inspection read-back mismatch: requested ") + input
+                                     + ", got " + (current ? "on" : "off"));
+        }
+        std::cout << "Quality inspection: " << (current ? "on" : "off") << '\n';
+    }
+    else if(command == "download-quality-reports") {
+        quality_report::QualityReportOutput output(input);
+        const auto summary = output.download(device);
+        std::cout << "Downloaded: " << summary.downloaded << ", skipped: " << summary.skipped << ", failed: " << summary.failed << '\n';
+        if(summary.failed != 0) {
+            throw std::runtime_error("Quality report download did not save all requested files");
+        }
+        if(summary.downloaded == 0 && summary.skipped == 0) {
+            std::cout << "No completed quality reports\n";
+        }
+    }
     else {
         if(device.isPropertySupported(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, OB_PERMISSION_READ)
            || !device.isPropertySupported(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, OB_PERMISSION_WRITE)) {
@@ -287,13 +776,31 @@ void runInteractive(const ob::DataAcquisitionDevice &device) {
         if(!(tokens >> command)) {
             continue;
         }
-        const char *input = (tokens >> value) ? value.c_str() : nullptr;
+        const char *input = nullptr;
+        if(command == "download-quality-reports") {
+            if(std::getline(tokens >> std::ws, value)) {
+                const auto last = value.find_last_not_of(" \t\r");
+                if(last != std::string::npos) {
+                    value.resize(last + 1);
+                }
+                if(value.size() >= 2 && value.front() == '"' && value.back() == '"') {
+                    value = value.substr(1, value.size() - 2);
+                }
+                input = value.c_str();
+            }
+        }
+        else if(tokens >> value) {
+            input = value.c_str();
+        }
         if(command == "exit" && !input) {
             return;
         }
         try {
             if(tokens >> extra) {
                 throw std::invalid_argument(command + " takes at most one value");
+            }
+            if(command == "download-quality-reports" && value.find('\0') != std::string::npos) {
+                throw std::invalid_argument("Invalid quality report output directory");
             }
             validateCommand(command, input);
             runCommand(device, command, input);
@@ -311,6 +818,10 @@ void runInteractive(const ob::DataAcquisitionDevice &device) {
 
 int main(int argc, char **argv) try {
     if(argc == 1) {
+#ifdef _WIN32
+        SetConsoleCP(CP_UTF8);
+        SetConsoleOutputCP(CP_UTF8);
+#endif
         ob::Context context;
         const auto  device = ob::DataAcquisitionDevice::fromDevice(openDeviceInteractively(context));
         runInteractive(*device);
@@ -327,6 +838,13 @@ int main(int argc, char **argv) try {
 
     const std::string command = argv[3];
     const char       *input   = argc == 5 ? argv[4] : nullptr;
+#ifdef _WIN32
+    std::string outputDirectory;
+    if(command == "download-quality-reports" && input) {
+        outputDirectory = outputArgumentUtf8(input);
+        input = outputDirectory.c_str();
+    }
+#endif
     validateCommand(command, input);
     ob::Context context;
     const auto  device = ob::DataAcquisitionDevice::fromDevice(openDevice(context, argv[1], argv[2]));

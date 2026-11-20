@@ -11,6 +11,7 @@
 #include "common/DevicePids.hpp"
 #include "common/DeviceSeriesInfo.hpp"
 #include "component/fwlog/FirmwareLogManager.hpp"
+#include "component/QualityReportManager.hpp"
 #include "component/fwrecord/FwRecordProfileManager.hpp"
 #include "component/timezone/HostTimeInfoManager.hpp"
 #include "environment/EnvConfig.hpp"
@@ -308,6 +309,8 @@ void EGO6BDevice::initProperties() {
         propertyServer->registerProperty(OB_PROP_NTP_SERVER_IP, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_NTP_SYNC_INTERVAL_SEC_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, "w", "w", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_QUALITY_INSPECTION_ENABLED_BOOL, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_RAW_DATA_QUALITY_INSPECTION_REPORTS, "r", "r", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_DEVICE_VOICE_PROMPT_LANGUAGE_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_STRUCT_MULTI_DEVICE_SYNC_CONFIG, "rw", "rw", vendorAccessor);
         registerComponent(OB_DEV_COMPONENT_DEVICE_SYNC_CONFIGURATOR, [this]() {
@@ -327,6 +330,7 @@ void EGO6BDevice::initProperties() {
     }
     registerComponent(OB_DEV_COMPONENT_PROPERTY_SERVER, propertyServer, false);
     registerComponent(OB_DEV_COMPONENT_FW_LOG_MANAGER, [this]() { return std::make_shared<FirmwareLogManager>(this); });
+    registerComponent(OB_DEV_COMPONENT_QUALITY_REPORT_MANAGER, [this]() { return std::make_shared<QualityReportManager>(this); });
 }
 
 void EGO6BDevice::fetchDeviceInfo() {

@@ -13,6 +13,33 @@ extern "C" {
 
 #include "ObTypes.h"
 
+typedef enum ob_quality_report_packet_state {
+    OB_QUALITY_REPORT_PACKET_BEGIN = 0,
+    OB_QUALITY_REPORT_PACKET_DATA = 1,
+    OB_QUALITY_REPORT_PACKET_END = 2,
+    OB_QUALITY_REPORT_PACKET_DONE = 3,
+    OB_QUALITY_REPORT_PACKET_ERROR = 4
+} ob_quality_report_packet_state;
+
+/**
+ * @brief Receive a report packet or batch result on the SDK worker thread.
+ * @details Pointers remain valid only for the callback. Do not throw or call device APIs from the callback.
+ *          DONE confirms the whole batch, including an empty batch. ERROR carries a message in detail.
+ */
+typedef void (*ob_quality_report_packet_callback)(const char *file_name, ob_quality_report_packet_state state,
+                                                  const uint8_t *data, uint32_t data_size, const char *detail, void *user_data);
+
+/** Start asynchronous export of completed SD-card quality inspection reports. */
+OB_EXPORT void ob_device_start_quality_report_export(ob_device *device, ob_quality_report_packet_callback callback,
+                                                      void *user_data, ob_error **error);
+
+/**
+ * @brief Stop and join the export started on this device handle.
+ * @details Call before releasing user_data or starting another export on this handle.
+ *          Stop may wait for device I/O.
+ */
+OB_EXPORT void ob_device_stop_quality_report_export(ob_device *device, ob_error **error);
+
 /**
  * @brief Synchronize an Ego-series device clock with an external time source.
  *
