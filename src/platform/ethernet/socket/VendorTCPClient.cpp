@@ -342,7 +342,7 @@ int VendorTCPClient::read(uint8_t *data, const uint32_t dataLen, utils::TimeInte
     {
         uint8_t retry = 2;
         while(retry-- && !flushed_) {
-#if defined(__ANDROID__) || defined(OS_IOS)
+#if defined(WIN32) || defined(_WIN32) || defined(WINCE) || defined(__ANDROID__) || defined(OS_IOS)
             if(socketFd_ == INVALID_SOCKET) {
                 LOG_INFO("TCP socket is invalid, reconnect before reading...");
                 socketReconnect();
@@ -372,8 +372,8 @@ int VendorTCPClient::read(uint8_t *data, const uint32_t dataLen, utils::TimeInte
                     // Timed out with no data; return 0 to indicate "no data available" (normal case).
                     return 0;
                 }
-                else if((rst == WSAECONNRESET || rst == WSAENOTCONN) && retry >= 1) {
-                    LOG_INFO("RESET or NOTCONN ,reconnect...");
+                else if(rst == WSAENOTSOCK || ((rst == WSAECONNRESET || rst == WSAENOTCONN) && retry >= 1)) {
+                    LOG_INFO("TCP read failed, reconnecting: addr={}, port={}, err_code={}", address_, port_, rst);
                     socketReconnect();
                     return -1;
                 }
