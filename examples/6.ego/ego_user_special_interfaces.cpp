@@ -44,6 +44,9 @@ void printCommands(bool interactive = false) {
                  "                                  secondary-synced = capture immediately and sync when a trigger arrives\n"
                  "                                  ntp-triggering = trigger capture at a scheduled UTC time\n"
                  "                                  Example: set-sync-mode ntp-triggering\n"
+                 "  get-voice-prompt-language       Read the current device voice prompt language.\n"
+                 "  set-voice-prompt-language <0|1|2>  Set the voice prompt language and verify it by reading it back.\n"
+                 "                                  0 = Chinese, 1 = English, 2 = Vietnamese (requires firmware support)\n"
                  "  schedule-after-ms <delay-ms>    Schedule exposure after a positive delay using the host clock.\n"
                  "                                  Example: schedule-after-ms 5000 (5 seconds from now)\n"
                  "  schedule-at-us <utc-epoch-us>   Schedule exposure at a future UTC time in Unix epoch microseconds.\n"
@@ -171,10 +174,48 @@ void runSyncModeCommand(const ob::DataAcquisitionDevice &device, const char *inp
     std::cout << "Current multi-device sync mode: " << syncModeName(mode) << " (" << static_cast<uint32_t>(mode) << ")\n";
 }
 
+const char *voicePromptLanguageName(int32_t language) {
+    switch(language) {
+    case OB_DEVICE_VOICE_PROMPT_LANGUAGE_CHINESE:
+        return "Chinese";
+    case OB_DEVICE_VOICE_PROMPT_LANGUAGE_ENGLISH:
+        return "English";
+    case OB_DEVICE_VOICE_PROMPT_LANGUAGE_VIETNAMESE:
+        return "Vietnamese";
+    default:
+        return "unknown";
+    }
+}
+
+void runVoicePromptLanguageCommand(const ob::DataAcquisitionDevice &device, const char *input) {
+    constexpr auto property = OB_PROP_DEVICE_VOICE_PROMPT_LANGUAGE_INT;
+    if(!device.isPropertySupported(property, OB_PERMISSION_READ) || (input && !device.isPropertySupported(property, OB_PERMISSION_WRITE))) {
+        throw std::runtime_error("Voice prompt language is unavailable on this device or firmware");
+    }
+
+    int32_t requested = 0;
+    if(input) {
+        const auto value = parseUnsigned(input);
+        if(value > OB_DEVICE_VOICE_PROMPT_LANGUAGE_VIETNAMESE) {
+            throw std::invalid_argument("Usage: set-voice-prompt-language <0|1|2>");
+        }
+        requested = static_cast<int32_t>(value);
+        device.setIntProperty(property, requested);
+    }
+
+    const auto current = device.getIntProperty(property);
+    if(input && current != requested) {
+        throw std::runtime_error("Voice prompt language read-back mismatch: requested " + std::to_string(requested) + ", got "
+                                 + std::to_string(current));
+    }
+    std::cout << (input ? "Verified" : "Current") << " voice prompt language: " << voicePromptLanguageName(current) << " (" << current << ")\n";
+}
+
 void validateCommand(const std::string &command, const char *input) {
-    const bool readsOnly = command == "get-ip" || command == "get-interval" || command == "get-sync-mode";
-    const bool needsValue =
-        command == "set-ip" || command == "set-interval" || command == "set-sync-mode" || command == "schedule-after-ms" || command == "schedule-at-us";
+    const bool readsOnly =
+        command == "get-ip" || command == "get-interval" || command == "get-sync-mode" || command == "get-voice-prompt-language";
+    const bool needsValue = command == "set-ip" || command == "set-interval" || command == "set-sync-mode" || command == "set-voice-prompt-language"
+                            || command == "schedule-after-ms" || command == "schedule-at-us";
     if(!readsOnly && !needsValue) {
         throw std::invalid_argument("Unknown command: " + command);
     }
@@ -214,6 +255,9 @@ void runCommand(const ob::DataAcquisitionDevice &device, const std::string &comm
     }
     else if(command == "get-sync-mode" || command == "set-sync-mode") {
         runSyncModeCommand(device, input);
+    }
+    else if(command == "get-voice-prompt-language" || command == "set-voice-prompt-language") {
+        runVoicePromptLanguageCommand(device, input);
     }
     else {
         if(device.isPropertySupported(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, OB_PERMISSION_READ)

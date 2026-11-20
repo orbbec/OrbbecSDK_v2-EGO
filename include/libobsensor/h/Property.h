@@ -755,6 +755,7 @@ typedef enum {
      * @param value OBDeviceVoicePromptLanguage
      *   - 0: Chinese
      *   - 1: English
+     *   - 2: Vietnamese
      *
      * @attention read and write
      */

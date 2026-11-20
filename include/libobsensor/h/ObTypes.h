@@ -2260,6 +2260,7 @@ typedef enum {
 typedef enum {
     OB_DEVICE_VOICE_PROMPT_LANGUAGE_CHINESE = 0, /**< Chinese voice prompts */
     OB_DEVICE_VOICE_PROMPT_LANGUAGE_ENGLISH = 1, /**< English voice prompts */
+    OB_DEVICE_VOICE_PROMPT_LANGUAGE_VIETNAMESE = 2, /**< Vietnamese voice prompts */
 } OBDeviceVoicePromptLanguage,
     ob_device_voice_prompt_language;
 
