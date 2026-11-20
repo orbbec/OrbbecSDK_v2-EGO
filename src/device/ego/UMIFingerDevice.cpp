@@ -25,6 +25,7 @@
 #include "metadata/FrameMetadataParserContainer.hpp"
 #include "timestamp/FrameTimestampCalculator.hpp"
 #include "timestamp/DeviceClockSynchronizer.hpp"
+#include "syncconfig/DeviceSyncConfigurator.hpp"
 #include "property/VendorPropertyAccessor.hpp"
 #include "property/UvcPropertyAccessor.hpp"
 #include "property/PropertyServer.hpp"
@@ -636,6 +637,21 @@ void UMIFingerDevice::initProperties() {
         propertyServer->registerProperty(OB_PROP_RECORDING_DESTINATION_INT, "rw", "rw", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_PROP_FW_RECORDING_FORMAT_INT, "rw", "rw", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_PROP_FW_RECORDING_AUDIO_ENABLE_BOOL, "rw", "rw", vendorPropertyAccessor);
+        propertyServer->registerProperty(OB_PROP_NTP_SERVER_IP, "rw", "rw", vendorPropertyAccessor);
+        propertyServer->registerProperty(OB_PROP_NTP_SYNC_INTERVAL_SEC_INT, "rw", "rw", vendorPropertyAccessor);
+        propertyServer->registerProperty(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, "w", "w", vendorPropertyAccessor);
+        propertyServer->registerProperty(OB_STRUCT_MULTI_DEVICE_SYNC_CONFIG, "rw", "rw", vendorPropertyAccessor);
+        registerComponent(OB_DEV_COMPONENT_DEVICE_SYNC_CONFIGURATOR, [this]() {
+            static const std::vector<OBMultiDeviceSyncMode> supportedSyncModes = {
+                OB_MULTI_DEVICE_SYNC_MODE_PRIMARY,
+                OB_MULTI_DEVICE_SYNC_MODE_SECONDARY,
+                OB_MULTI_DEVICE_SYNC_MODE_SECONDARY_SYNCED,
+                OB_MULTI_DEVICE_SYNC_MODE_NTP_TRIGGERING,
+            };
+            auto configurator = std::make_shared<DeviceSyncConfigurator>(this, supportedSyncModes);
+            (void)configurator->getSyncConfig();
+            return configurator;
+        });
         propertyServer->registerProperty(OB_PROP_SD_CARD_RECORDING_ENCRYPTION_ENABLE_BOOL, "rw", "rw", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_RAW_DATA_SD_CARD_RECORDING_ENCRYPTION_PUBLIC_KEY, "rw", "rw", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_PROP_SD_CARD_IMAGE_CAPTURE_BOOL, "w", "w", vendorPropertyAccessor);

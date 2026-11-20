@@ -29,6 +29,7 @@
 #include "sensor/imu/ImuStreamer.hpp"
 #include "stream/StreamProfileFactory.hpp"
 #include "timestamp/DeviceClockSynchronizer.hpp"
+#include "syncconfig/DeviceSyncConfigurator.hpp"
 #include "timestamp/FrameTimestampCalculator.hpp"
 #include "usb/uvc/UvcDevicePort.hpp"
 #include "utils/PublicTypeHelper.hpp"
@@ -304,6 +305,22 @@ void EGO6BDevice::initProperties() {
         propertyServer->registerProperty(OB_PROP_GYRO_SWITCH_BOOL, "", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_FW_RECORDING_STATE_BOOL, "", "r", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_FW_RECORDING_AUDIO_ENABLE_BOOL, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_NTP_SERVER_IP, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_NTP_SYNC_INTERVAL_SEC_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, "w", "w", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_DEVICE_VOICE_PROMPT_LANGUAGE_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_MULTI_DEVICE_SYNC_CONFIG, "rw", "rw", vendorAccessor);
+        registerComponent(OB_DEV_COMPONENT_DEVICE_SYNC_CONFIGURATOR, [this]() {
+            static const std::vector<OBMultiDeviceSyncMode> supportedSyncModes = {
+                OB_MULTI_DEVICE_SYNC_MODE_PRIMARY,
+                OB_MULTI_DEVICE_SYNC_MODE_SECONDARY,
+                OB_MULTI_DEVICE_SYNC_MODE_SECONDARY_SYNCED,
+                OB_MULTI_DEVICE_SYNC_MODE_NTP_TRIGGERING,
+            };
+            auto configurator = std::make_shared<DeviceSyncConfigurator>(this, supportedSyncModes);
+            (void)configurator->getSyncConfig();
+            return configurator;
+        });
         propertyServer->registerProperty(OB_PROP_SD_CARD_RECORDING_ENCRYPTION_ENABLE_BOOL, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_RAW_DATA_SD_CARD_RECORDING_ENCRYPTION_PUBLIC_KEY, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_RAW_DATA_FW_RECORDING_PROFILE_LIST, "", "rw", vendorAccessor);

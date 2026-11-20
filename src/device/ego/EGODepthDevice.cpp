@@ -26,6 +26,7 @@
 #include "metadata/FrameMetadataParserContainer.hpp"
 #include "timestamp/FrameTimestampCalculator.hpp"
 #include "timestamp/DeviceClockSynchronizer.hpp"
+#include "syncconfig/DeviceSyncConfigurator.hpp"
 #include "property/VendorPropertyAccessor.hpp"
 #include "property/UvcPropertyAccessor.hpp"
 #include "property/PropertyServer.hpp"
@@ -755,6 +756,18 @@ void EGODepthDevice::initProperties() {
         propertyServer->registerProperty(OB_PROP_NTP_SERVER_IP, "rw", "rw", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_PROP_NTP_SYNC_INTERVAL_SEC_INT, "rw", "rw", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, "w", "w", vendorPropertyAccessor);
+        propertyServer->registerProperty(OB_STRUCT_MULTI_DEVICE_SYNC_CONFIG, "rw", "rw", vendorPropertyAccessor);
+        registerComponent(OB_DEV_COMPONENT_DEVICE_SYNC_CONFIGURATOR, [this]() {
+            static const std::vector<OBMultiDeviceSyncMode> supportedSyncModes = {
+                OB_MULTI_DEVICE_SYNC_MODE_PRIMARY,
+                OB_MULTI_DEVICE_SYNC_MODE_SECONDARY,
+                OB_MULTI_DEVICE_SYNC_MODE_SECONDARY_SYNCED,
+                OB_MULTI_DEVICE_SYNC_MODE_NTP_TRIGGERING,
+            };
+            auto configurator = std::make_shared<DeviceSyncConfigurator>(this, supportedSyncModes);
+            (void)configurator->getSyncConfig();
+            return configurator;
+        });
         propertyServer->registerProperty(OB_STRUCT_BLUETOOTH_PAIRING_INFO, "r", "r", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_STRUCT_WIFI_CONFIG, "rw", "rw", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_PROP_BLUETOOTH_CLEAR_PAIRING_INT, "w", "w", vendorPropertyAccessor);
