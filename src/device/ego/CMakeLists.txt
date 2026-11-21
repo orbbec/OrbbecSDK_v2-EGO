@@ -28,6 +28,8 @@ target_sources(
              ${CMAKE_CURRENT_LIST_DIR}/EGOProEC130ColorDemuxer.cpp
              ${CMAKE_CURRENT_LIST_DIR}/EGONetDevice.hpp
              ${CMAKE_CURRENT_LIST_DIR}/EGONetDevice.cpp
+             ${CMAKE_CURRENT_LIST_DIR}/EGO6BNetDevice.hpp
+             ${CMAKE_CURRENT_LIST_DIR}/EGO6BNetDevice.cpp
              ${CMAKE_CURRENT_LIST_DIR}/EgoProNetDevice.hpp
              ${CMAKE_CURRENT_LIST_DIR}/EgoProNetDevice.cpp
              ${CMAKE_CURRENT_LIST_DIR}/EgoProEC130NetDevice.hpp

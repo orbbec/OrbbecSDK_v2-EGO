@@ -4,6 +4,7 @@
 #include "EGODeviceInfo.hpp"
 #include "EGODevice.hpp"
 #include "EGO6BDevice.hpp"
+#include "EGO6BNetDevice.hpp"
 #include "EGONetDevice.hpp"
 #include "EgoProDevice.hpp"
 #include "EgoProNetDevice.hpp"
@@ -41,6 +42,8 @@ static const uint32_t EGODEPTH_IMU_TCP_PACKET_SIZE      = 328;
 static const uint32_t EGOPRO_EC130_IMU_TCP_PACKET_SIZE = 268;
 static const uint16_t EGOPRO_SIDE_LEFT_COLOR_RTSP_PORT  = 8891;
 static const uint16_t EGOPRO_SIDE_RIGHT_COLOR_RTSP_PORT = 8892;
+static const uint16_t EGO6B_MIDDLE_LEFT_COLOR_RTSP_PORT  = 8893;
+static const uint16_t EGO6B_MIDDLE_RIGHT_COLOR_RTSP_PORT = 8894;
 // EGODepth-only RTSP streams. Color group Left/Right reuse 8888/8889; Top color reuses 8891 and the single
 // depth-module Color reuses 8892 (the EGOPro side ports are absent on EGODepth). Depth and dual IR each get
 // their own port.
@@ -145,7 +148,10 @@ std::shared_ptr<IDevice> EGODeviceInfo::createDevice(OBDeviceAccessMode accessMo
     (void)accessMode;  // access control is unsupported
     std::shared_ptr<IDevice> device;
     if(connectionType_ == "Ethernet") {
-        if(isEgoDepthDevice(vid_, pid_)) {
+        if(isEgo6BDevice(vid_, pid_)) {
+            device = std::make_shared<EGO6BNetDevice>(shared_from_this());
+        }
+        else if(isEgoDepthDevice(vid_, pid_)) {
             device = std::make_shared<EGODepthNetDevice>(shared_from_this());
         }else if(pid_ == EGO_EC130_PID) {
             device = std::make_shared<EgoProEC130NetDevice>(shared_from_this());
@@ -279,6 +285,7 @@ std::vector<std::shared_ptr<IDeviceEnumInfo>> EGODeviceInfo::pickNetDevices(cons
 
             iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, EGO_LEFT_COLOR_RTSP_PORT, portInfo->port, OB_STREAM_COLOR_LEFT));
             iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, EGO_RIGHT_COLOR_RTSP_PORT, portInfo->port, OB_STREAM_COLOR_RIGHT));
+            const bool isEgo6B = isEgo6BDevice(portInfo->vid, portInfo->pid);
             if(isEgoDepthDevice(portInfo->vid, portInfo->pid)) {
                 iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, EGODEPTH_TOP_COLOR_RTSP_PORT, portInfo->port, OB_STREAM_COLOR_TOP));
                 iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, EGODEPTH_SINGLE_COLOR_RTSP_PORT, portInfo->port, OB_STREAM_COLOR));
@@ -286,11 +293,17 @@ std::vector<std::shared_ptr<IDeviceEnumInfo>> EGODeviceInfo::pickNetDevices(cons
                 iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, EGODEPTH_IR_LEFT_RTSP_PORT, portInfo->port, OB_STREAM_IR_LEFT));
                 iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, EGODEPTH_IR_RIGHT_RTSP_PORT, portInfo->port, OB_STREAM_IR_RIGHT));
             }
-            else if(isEgoProDevice(portInfo->vid, portInfo->pid)) {
+            else if(isEgo6B || isEgoProDevice(portInfo->vid, portInfo->pid)) {
                 iter->emplace_back(
                     std::make_shared<RTSPStreamPortInfo>(*portInfo, EGOPRO_SIDE_LEFT_COLOR_RTSP_PORT, portInfo->port, OB_STREAM_COLOR_SIDE_LEFT));
                 iter->emplace_back(
                     std::make_shared<RTSPStreamPortInfo>(*portInfo, EGOPRO_SIDE_RIGHT_COLOR_RTSP_PORT, portInfo->port, OB_STREAM_COLOR_SIDE_RIGHT));
+                if(isEgo6B) {
+                    iter->emplace_back(
+                        std::make_shared<RTSPStreamPortInfo>(*portInfo, EGO6B_MIDDLE_LEFT_COLOR_RTSP_PORT, portInfo->port, OB_STREAM_COLOR_MIDDLE_LEFT));
+                    iter->emplace_back(
+                        std::make_shared<RTSPStreamPortInfo>(*portInfo, EGO6B_MIDDLE_RIGHT_COLOR_RTSP_PORT, portInfo->port, OB_STREAM_COLOR_MIDDLE_RIGHT));
+                }
             }
 
             // Audio is an independent RTSP stream
