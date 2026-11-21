@@ -12,7 +12,10 @@
 #include "common/DeviceSeriesInfo.hpp"
 #include "component/fwlog/FirmwareLogManager.hpp"
 #include "component/QualityReportManager.hpp"
+#include "component/custommetadata/CustomMetadataManager.hpp"
 #include "component/fwrecord/FwRecordProfileManager.hpp"
+#include "component/fwrecord/FwRecordingDirectoryManager.hpp"
+#include "component/fwrecord/RecordingSessionResultManager.hpp"
 #include "component/timezone/HostTimeInfoManager.hpp"
 #include "environment/EnvConfig.hpp"
 #include "hid/DirectionKeyService.hpp"
@@ -20,7 +23,6 @@
 #include "hid/SharedDataStreamPort.hpp"
 #include "monitor/EgoDeviceMonitor.hpp"
 #include "property/CommonPropertyAccessors.hpp"
-#include "property/FilterPropertyAccessors.hpp"
 #include "property/PropertyServer.hpp"
 #include "property/UvcPropertyAccessor.hpp"
 #include "property/VendorPropertyAccessor.hpp"
@@ -90,6 +92,10 @@ void EGO6BDevice::init() {
     auto propertyServer = getPropertyServer();
     auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
     propertyServer->registerProperty(OB_STRUCT_DEVICE_MODEL_TYPE, "r", "r", vendorAccessor.get());
+    propertyServer->registerProperty(OB_STRUCT_EGO_STATE_REPORT, "r", "r", vendorAccessor.get());
+    propertyServer->registerProperty(OB_STRUCT_RECORDING_SESSION_RESULT, "", "rw", vendorAccessor.get());
+    registerComponent(OB_DEV_COMPONENT_RECORDING_SESSION_RESULT_MANAGER,
+                      std::make_shared<RecordingSessionResultManager>(this, vendorAccessor.get()));
 }
 
 void EGO6BDevice::initSensorStreamProfile(const std::shared_ptr<ISensor> &sensor) {
@@ -282,18 +288,21 @@ void EGO6BDevice::initProperties() {
         propertyServer->registerProperty(OB_PROP_COLOR_POWER_LINE_FREQUENCY_INT, "rw", "rw", uvcAccessor);
 
         auto vendorAccessor = std::make_shared<LazySuperPropertyAccessor>([this]() {
-            auto port = getSourcePort(getSensorPortInfo(OB_SENSOR_COLOR_LEFT));
-            if(auto uvcPort = std::dynamic_pointer_cast<UvcDevicePort>(port)) {
-                uvcPort->updateXuUnit(OB_EGO_XU_UNIT);
-            }
-            return std::make_shared<VendorPropertyAccessor>(this, port);
+            return getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR).get();
         });
         propertyServer->registerProperty(OB_PROP_COLOR_EXPOSURE_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_COLOR_ANTI_FLICKER_BOOL, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_STRUCT_VERSION, "", "r", vendorAccessor);
         propertyServer->registerProperty(OB_STRUCT_HOST_TIME_INFO, "", "w", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_DEVICE_SERIAL_NUMBER, "r", "r", vendorAccessor);
         propertyServer->registerProperty(OB_STRUCT_DEVICE_USER_NAME, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_STRUCT_DEVICE_TIME, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_GET_TF_CARD_CAPACITY, "r", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_DEVICE_TEMPERATURE, "r", "r", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_REBOOT_DEVICE_BOOL, "w", "w", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_RECORDING_PROMPT_INT, "rw", "w", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_DEVICE_IN_RECOVERY_MODE_BOOL, "r", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_BOOT_INTO_RECOVERY_MODE_BOOL, "w", "w", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_GYRO_ODR_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_ACCEL_ODR_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_GYRO_FULL_SCALE_INT, "rw", "rw", vendorAccessor);
@@ -305,13 +314,29 @@ void EGO6BDevice::initProperties() {
         propertyServer->registerProperty(OB_PROP_ACCEL_SWITCH_BOOL, "", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_GYRO_SWITCH_BOOL, "", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_FW_RECORDING_STATE_BOOL, "", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_FW_RECORDING_FILE_SPLIT_DURATION_MIN_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_RECORDING_DESTINATION_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_FW_RECORDING_FORMAT_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_FW_RECORDING_AUDIO_ENABLE_BOOL, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_SD_CARD_IMAGE_CAPTURE_BOOL, "w", "w", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_VIDEO_GOP_INT, "rw", "rw", vendorAccessor);
+        auto recordingDirectoryAccessor = std::make_shared<FwRecordingDirectoryManager>(this, vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_FW_RECORDING_DIRECTORY, "rw", "rw", recordingDirectoryAccessor);
+        propertyServer->registerProperty(OB_PROP_RECORDING_BUTTON_USE_CONFIGURED_DIRECTORY_BOOL, "rw", "rw", recordingDirectoryAccessor);
+        propertyServer->registerProperty(OB_STRUCT_FW_RECORDING_FILE_NAME, "rw", "rw", recordingDirectoryAccessor);
         propertyServer->registerProperty(OB_PROP_NTP_SERVER_IP, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_NTP_SYNC_INTERVAL_SEC_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, "w", "w", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_QUALITY_INSPECTION_ENABLED_BOOL, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_RAW_DATA_QUALITY_INSPECTION_REPORTS, "r", "r", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_DEVICE_VOICE_PROMPT_LANGUAGE_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_BLUETOOTH_PAIRING_INFO, "r", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_WIFI_CONFIG, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_BLUETOOTH_CLEAR_PAIRING_INT, "w", "w", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_WRIST_WEAR_SIDE_INT, "r", "r", vendorAccessor);
+        auto customMetadataManager = std::make_shared<CustomMetadataManager>(this, vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_CUSTOM_METADATA_JSON, "w", "w", customMetadataManager);
+        registerComponent(OB_DEV_COMPONENT_CUSTOM_METADATA_MANAGER, customMetadataManager);
         propertyServer->registerProperty(OB_STRUCT_MULTI_DEVICE_SYNC_CONFIG, "rw", "rw", vendorAccessor);
         registerComponent(OB_DEV_COMPONENT_DEVICE_SYNC_CONFIGURATOR, [this]() {
             static const std::vector<OBMultiDeviceSyncMode> supportedSyncModes = {
@@ -327,6 +352,15 @@ void EGO6BDevice::initProperties() {
         propertyServer->registerProperty(OB_PROP_SD_CARD_RECORDING_ENCRYPTION_ENABLE_BOOL, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_RAW_DATA_SD_CARD_RECORDING_ENCRYPTION_PUBLIC_KEY, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_RAW_DATA_FW_RECORDING_PROFILE_LIST, "", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_RAW_DATA_FW_RECORDING_MCAP_TOPIC_LIST, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_RAW_DATA_FW_RECORDING_PART_LIST, "r", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_RAW_DATA_ALIGN_CALIB_YAML, "r", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_RAW_DATA_IMU_CALIB_YAML, "r", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_RAW_DATA_CONVERT_PARAMS, "r", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_RAW_DATA_EXPORT_LOG, "r", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_COLOR_BITRATE_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_COLOR_DYNAMIC_BITRATE_ENABLE_BOOL, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_COLOR_AE_MAX_EXPOSURE_INT, "rw", "rw", vendorAccessor);
     }
     registerComponent(OB_DEV_COMPONENT_PROPERTY_SERVER, propertyServer, false);
     registerComponent(OB_DEV_COMPONENT_FW_LOG_MANAGER, [this]() { return std::make_shared<FirmwareLogManager>(this); });
