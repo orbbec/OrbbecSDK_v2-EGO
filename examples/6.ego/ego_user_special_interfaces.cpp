@@ -29,11 +29,17 @@
 #else
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <linux/fs.h>
+#include <sys/syscall.h>
+#endif
 #endif
 
 namespace {
 
 namespace quality_report {
+
+constexpr auto kExportIdleTimeout = std::chrono::minutes(2);
 
 struct DownloadSummary {
     uint32_t downloaded = 0;
@@ -232,12 +238,19 @@ public:
         return file;
     }
 
-    PublishResult publish(const NativeName &temporary, const NativeName &name) const {
+    PublishResult publish(NativeName &temporary, const NativeName &name) const {
 #ifdef _WIN32
         if(MoveFileExW((path_ + temporary).c_str(), (path_ + name).c_str(), 0)) {
+            temporary.clear();
             return PublishResult::Saved;
         }
 #else
+#if defined(__linux__) && defined(SYS_renameat2) && defined(RENAME_NOREPLACE)
+        if(syscall(SYS_renameat2, fd_, temporary.c_str(), fd_, name.c_str(), static_cast<unsigned int>(RENAME_NOREPLACE)) == 0) {
+            temporary.clear();
+            return PublishResult::Saved;
+        }
+#endif
         if(linkat(fd_, temporary.c_str(), fd_, name.c_str(), 0) == 0) {
             return PublishResult::Saved;
         }
@@ -298,10 +311,16 @@ public:
                                 uint32_t size, const char *detail, void *userData) {
             static_cast<QualityReportOutput *>(userData)->onPacket(name, state, data, size, detail);
         };
+        lastProgress_ = std::chrono::steady_clock::now();
         device.startQualityReportExport(receive, this);
         try {
             std::unique_lock<std::mutex> lock(mutex_);
-            completed_.wait(lock, [&] { return done_; });
+            while(!done_) {
+                completed_.wait_until(lock, lastProgress_ + kExportIdleTimeout, [&] { return done_; });
+                if(!done_ && std::chrono::steady_clock::now() >= lastProgress_ + kExportIdleTimeout) {
+                    throw std::runtime_error("Quality report export made no progress for 2 minutes");
+                }
+            }
         }
         catch(...) {
             device.stopQualityReportExport();
@@ -318,6 +337,7 @@ public:
 private:
     void onPacket(const char *name, ob_quality_report_packet_state state, const uint8_t *data, uint32_t size, const char *detail) {
         std::lock_guard<std::mutex> lock(mutex_);
+        lastProgress_ = std::chrono::steady_clock::now();
         if(!error_) {
             try {
                 switch(state) {
@@ -405,11 +425,6 @@ private:
             }
             else if(!report.temporary.empty()) {
                 outcome = directory_.publish(report.temporary, report.destination);
-#ifdef _WIN32
-                if(outcome == PublishResult::Saved) {
-                    report.temporary.clear();
-                }
-#endif
                 if(outcome == PublishResult::Failed) {
                     report.error = "Could not publish the quality report";
                 }
@@ -441,6 +456,7 @@ private:
     std::FILE *file_ = nullptr;
     std::mutex mutex_;
     std::condition_variable completed_;
+    std::chrono::steady_clock::time_point lastProgress_;
     std::exception_ptr error_;
     bool directoryOpened_ = false;
     bool done_ = false;
