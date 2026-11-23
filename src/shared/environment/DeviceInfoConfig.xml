@@ -365,7 +365,7 @@
     </EGODeviceList>
 
     <EGO6BDeviceList>
-        <!-- EGO6B has six RGB cameras and no depth or IR sensors. -->
+        <!-- EGO6B has six RGB cameras and a dedicated Depth stream. -->
         <Device>EGO6B</Device>
     </EGO6BDeviceList>
 

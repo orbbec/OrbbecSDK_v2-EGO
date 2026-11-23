@@ -18,6 +18,8 @@
 #include "component/fwrecord/RecordingSessionResultManager.hpp"
 #include "component/timezone/HostTimeInfoManager.hpp"
 #include "environment/EnvConfig.hpp"
+#include "firmwareupdater/FirmwareUpdater.hpp"
+#include "frame/Frame.hpp"
 #include "hid/DirectionKeyService.hpp"
 #include "hid/EgoStateService.hpp"
 #include "hid/SharedDataStreamPort.hpp"
@@ -30,6 +32,7 @@
 #include "sensor/imu/AccelSensor.hpp"
 #include "sensor/imu/GyroSensor.hpp"
 #include "sensor/imu/ImuStreamer.hpp"
+#include "sensor/video/VideoSensor.hpp"
 #include "stream/StreamProfileFactory.hpp"
 #include "timestamp/DeviceClockSynchronizer.hpp"
 #include "syncconfig/DeviceSyncConfigurator.hpp"
@@ -39,6 +42,7 @@
 #include "utils/Utils.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -46,6 +50,26 @@
 namespace libobsensor {
 
 namespace {
+// The firmware switches this Y16 endpoint between depth and raw disparity.
+class EGO6BDepthSensor : public VideoSensor {
+public:
+    EGO6BDepthSensor(IDevice *owner, const std::shared_ptr<ISourcePort> &backend) : VideoSensor(owner, OB_SENSOR_DEPTH, backend) {}
+
+    void markOutputDisparityFrame(bool enable) {
+        outputDisparityFrame_.store(enable, std::memory_order_relaxed);
+    }
+
+protected:
+    void outputFrame(std::shared_ptr<Frame> frame) override {
+        auto videoFrame = frame->as<VideoFrame>();
+        videoFrame->setPixelType(outputDisparityFrame_.load(std::memory_order_relaxed) ? OB_PIXEL_DISPARITY : OB_PIXEL_DEPTH);
+        VideoSensor::outputFrame(std::move(frame));
+    }
+
+private:
+    std::atomic_bool outputDisparityFrame_{ false };
+};
+
 std::shared_ptr<const StreamProfile> normalizeH265AliasProfile(const std::shared_ptr<const StreamProfile> &profile) {
     return profile && profile->getFormat() == OB_FORMAT_HEVC ? profile->clone(OB_FORMAT_H265) : profile;
 }
@@ -83,6 +107,11 @@ void EGO6BDevice::init() {
                       std::make_shared<DeviceClockSynchronizer>(this, deviceTimeFreq_, deviceTimeFreq_));
     registerComponent(OB_DEV_COMPONENT_FW_RECORD_PROFILE_MANAGER, [this]() { return std::make_shared<FwRecordProfileManager>(this); });
     registerComponent(OB_DEV_COMPONENT_SENSOR_STREAM_STRATEGY, [this]() { return std::make_shared<EGOStreamStrategy>(this); });
+    registerComponent(OB_DEV_COMPONENT_FIRMWARE_UPDATER, [this]() {
+        std::shared_ptr<FirmwareUpdater> firmwareUpdater;
+        TRY_EXECUTE({ firmwareUpdater = std::make_shared<FirmwareUpdater>(this); })
+        return firmwareUpdater;
+    });
 
     auto hostTimeInfoManager = std::make_shared<HostTimeInfoManager>(this);
     registerComponent(OB_DEV_COMPONENT_HOST_TIME_INFO_MANAGER, hostTimeInfoManager);
@@ -116,9 +145,7 @@ void EGO6BDevice::initSensorList() {
     const auto &ports    = enumInfo_->getSourcePortInfoList();
     const auto  uvcPorts = getSortedUvcPorts(ports);
 
-    // EGO6B uses the same physical UVC layout as the six-camera hardware contract: the first UVC
-    // function carries cam_id 0..4, and the fourth function carries the independent side-left stream.
-    // The intervening functions are not EGO6B sensors and are deliberately not registered.
+    // Sorted UVC functions: multiplexed Color, Depth, unused here, and independent SideLeft Color.
     if(uvcPorts.size() >= 4) {
         const auto colorGroupPort = uvcPorts[0];
         const auto sideLeftPort   = uvcPorts[3];
@@ -208,6 +235,36 @@ void EGO6BDevice::initSensorList() {
             }
             return std::make_shared<EgoDeviceMonitor>(this, port);
         });
+
+        const auto depthPort = uvcPorts[1];
+        registerComponent(
+            OB_DEV_COMPONENT_DEPTH_SENSOR,
+            [this, depthPort]() {
+                auto sensor = std::make_shared<EGO6BDepthSensor>(this, getSourcePort(depthPort));
+                sensor->enableTimestampAnomalyDetection(false);
+                sensor->setFrameTimestampCalculator(std::make_shared<FrameTimestampCalculatorOverUvcSCR>(this, frameTimeFreq_));
+
+                bool hardwareD2D = true;
+                BEGIN_TRY_EXECUTE({ hardwareD2D = getPropertyServer()->getPropertyValueT<bool>(OB_PROP_DISPARITY_TO_DEPTH_BOOL); })
+                CATCH_EXCEPTION_AND_EXECUTE({})
+                sensor->markOutputDisparityFrame(!hardwareD2D);
+
+                if(auto processor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_DEPTH_FRAME_PROCESSOR, false)) {
+                    sensor->setFrameProcessor(processor.get());
+                    OBPropertyValue value{};
+                    value.intValue = hardwareD2D;
+                    processor->setPropertyValue(OB_PROP_DISPARITY_TO_DEPTH_BOOL, value);
+                }
+
+                initSensorStreamProfile(sensor);
+                return sensor;
+            },
+            true);
+        registerSensorPortInfo(OB_SENSOR_DEPTH, depthPort);
+        registerComponent(OB_DEV_COMPONENT_DEPTH_FRAME_PROCESSOR, [this]() {
+            auto factory = getComponentT<FrameProcessorFactory>(OB_DEV_COMPONENT_FRAME_PROCESSOR_FACTORY);
+            return factory->createFrameProcessor(OB_SENSOR_DEPTH);
+        });
     }
 
     const auto audioIt = std::find_if(ports.begin(), ports.end(), [](const std::shared_ptr<const SourcePortInfo> &port) {
@@ -290,6 +347,34 @@ void EGO6BDevice::initProperties() {
         auto vendorAccessor = std::make_shared<LazySuperPropertyAccessor>([this]() {
             return getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR).get();
         });
+        if(std::find(sensors.begin(), sensors.end(), OB_SENSOR_DEPTH) != sensors.end()) {
+            auto depthUvcAccessor = std::make_shared<LazyPropertyAccessor>([this]() {
+                return std::make_shared<UvcPropertyAccessor>(getSourcePort(getSensorPortInfo(OB_SENSOR_DEPTH)));
+            });
+            propertyServer->registerProperty(OB_PROP_STOP_DEPTH_STREAM_BOOL, "", "w", vendorAccessor);
+            propertyServer->registerProperty(OB_PROP_DEPTH_AUTO_EXPOSURE_BOOL, "rw", "rw", vendorAccessor);
+            propertyServer->registerProperty(OB_PROP_DEPTH_AUTO_EXPOSURE_PRIORITY_INT, "rw", "rw", vendorAccessor);
+            propertyServer->registerProperty(OB_PROP_DEPTH_EXPOSURE_INT, "rw", "rw", vendorAccessor);
+            propertyServer->registerProperty(OB_PROP_DEPTH_GAIN_INT, "rw", "rw", depthUvcAccessor);
+            propertyServer->registerProperty(OB_PROP_DISPARITY_TO_DEPTH_BOOL, "rw", "rw", vendorAccessor);
+            propertyServer->registerAccessCallback(
+                OB_PROP_DISPARITY_TO_DEPTH_BOOL,
+                [this](uint32_t, const uint8_t *data, size_t dataSize, PropertyOperationType operationType) {
+                    if(operationType != PROP_OP_WRITE || !data || dataSize < sizeof(uint32_t)) {
+                        return;
+                    }
+                    auto sensor = getComponentT<EGO6BDepthSensor>(OB_DEV_COMPONENT_DEPTH_SENSOR, false);
+                    if(sensor) {
+                        const bool hardwareD2D = *reinterpret_cast<const uint32_t *>(data) != 0;
+                        sensor->markOutputDisparityFrame(!hardwareD2D);
+                        if(auto processor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_DEPTH_FRAME_PROCESSOR, false)) {
+                            OBPropertyValue value{};
+                            value.intValue = hardwareD2D;
+                            processor->setPropertyValue(OB_PROP_DISPARITY_TO_DEPTH_BOOL, value);
+                        }
+                    }
+                });
+        }
         propertyServer->registerProperty(OB_PROP_COLOR_EXPOSURE_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_COLOR_ANTI_FLICKER_BOOL, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_STRUCT_VERSION, "", "r", vendorAccessor);

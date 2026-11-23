@@ -44,12 +44,12 @@ static const uint16_t EGOPRO_SIDE_LEFT_COLOR_RTSP_PORT  = 8891;
 static const uint16_t EGOPRO_SIDE_RIGHT_COLOR_RTSP_PORT = 8892;
 static const uint16_t EGO6B_MIDDLE_LEFT_COLOR_RTSP_PORT  = 8893;
 static const uint16_t EGO6B_MIDDLE_RIGHT_COLOR_RTSP_PORT = 8894;
-// EGODepth-only RTSP streams. Color group Left/Right reuse 8888/8889; Top color reuses 8891 and the single
+// EGODepth RTSP streams. Color group Left/Right reuse 8888/8889; Top color reuses 8891 and the single
 // depth-module Color reuses 8892 (the EGOPro side ports are absent on EGODepth). Depth and dual IR each get
 // their own port.
 static const uint16_t EGODEPTH_TOP_COLOR_RTSP_PORT    = 8891;
 static const uint16_t EGODEPTH_SINGLE_COLOR_RTSP_PORT = 8892;
-static const uint16_t EGODEPTH_DEPTH_RTSP_PORT        = 8554;
+static const uint16_t EGO_DEPTH_RTSP_PORT             = 8554;  // Shared by EGODepth and EGO6B.
 static const uint16_t EGODEPTH_IR_LEFT_RTSP_PORT      = 8555;
 static const uint16_t EGODEPTH_IR_RIGHT_RTSP_PORT     = 8556;
 
@@ -73,7 +73,7 @@ enum class EGOUsbDeviceSeries {
 static const std::map<EGOUsbDeviceSeries, size_t> kRequiredUvcCountBySeries = {
     { EGOUsbDeviceSeries::EGO, 2 },
     // EGO6B keeps the EGO-depth-compatible physical UVC layout: multiplexed Color group at the
-    // first function and the independent side-left Color at the fourth function.
+    // first function, Depth at the second, and independent side-left Color at the fourth.
     { EGOUsbDeviceSeries::EGO6B, 4 },
     { EGOUsbDeviceSeries::EGOPro, 1 },
     { EGOUsbDeviceSeries::EGODepth, 4 },
@@ -286,10 +286,11 @@ std::vector<std::shared_ptr<IDeviceEnumInfo>> EGODeviceInfo::pickNetDevices(cons
             iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, EGO_LEFT_COLOR_RTSP_PORT, portInfo->port, OB_STREAM_COLOR_LEFT));
             iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, EGO_RIGHT_COLOR_RTSP_PORT, portInfo->port, OB_STREAM_COLOR_RIGHT));
             const bool isEgo6B = isEgo6BDevice(portInfo->vid, portInfo->pid);
-            if(isEgoDepthDevice(portInfo->vid, portInfo->pid)) {
+            const bool isEgoDepth = isEgoDepthDevice(portInfo->vid, portInfo->pid);
+            if(isEgoDepth) {
                 iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, EGODEPTH_TOP_COLOR_RTSP_PORT, portInfo->port, OB_STREAM_COLOR_TOP));
                 iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, EGODEPTH_SINGLE_COLOR_RTSP_PORT, portInfo->port, OB_STREAM_COLOR));
-                iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, EGODEPTH_DEPTH_RTSP_PORT, portInfo->port, OB_STREAM_DEPTH));
+                iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, EGO_DEPTH_RTSP_PORT, portInfo->port, OB_STREAM_DEPTH));
                 iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, EGODEPTH_IR_LEFT_RTSP_PORT, portInfo->port, OB_STREAM_IR_LEFT));
                 iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, EGODEPTH_IR_RIGHT_RTSP_PORT, portInfo->port, OB_STREAM_IR_RIGHT));
             }
@@ -299,6 +300,7 @@ std::vector<std::shared_ptr<IDeviceEnumInfo>> EGODeviceInfo::pickNetDevices(cons
                 iter->emplace_back(
                     std::make_shared<RTSPStreamPortInfo>(*portInfo, EGOPRO_SIDE_RIGHT_COLOR_RTSP_PORT, portInfo->port, OB_STREAM_COLOR_SIDE_RIGHT));
                 if(isEgo6B) {
+                    iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, EGO_DEPTH_RTSP_PORT, portInfo->port, OB_STREAM_DEPTH));
                     iter->emplace_back(
                         std::make_shared<RTSPStreamPortInfo>(*portInfo, EGO6B_MIDDLE_LEFT_COLOR_RTSP_PORT, portInfo->port, OB_STREAM_COLOR_MIDDLE_LEFT));
                     iter->emplace_back(

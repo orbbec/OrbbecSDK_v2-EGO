@@ -8,7 +8,7 @@
 
 namespace libobsensor {
 
-// Six-RGB EGO device.  The device exposes no depth or IR sensors.
+// Six-RGB EGO device with a dedicated Depth interface.
 class EGO6BDevice : public DeviceBase {
 public:
     explicit EGO6BDevice(const std::shared_ptr<const IDeviceEnumInfo> &info);
