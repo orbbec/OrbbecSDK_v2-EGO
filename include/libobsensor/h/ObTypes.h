@@ -2450,6 +2450,13 @@ typedef struct {
     uint64_t exposureTimeUs; /**< Absolute UTC microseconds since 1970-01-01T00:00:00Z. */
 } OBScheduledExposureTime, ob_scheduled_exposure_time;
 
+/** @brief Device time synchronization source. */
+typedef enum {
+    OB_TIME_SYNC_MODE_BLE_PPS = 1, /**< Bluetooth Low Energy and PPS. */
+    OB_TIME_SYNC_MODE_USB_PPS = 2, /**< USB and PPS. */
+    OB_TIME_SYNC_MODE_TSF     = 3, /**< Timing Synchronization Function. */
+} OBTimeSyncMode, ob_time_sync_mode;
+
 /** @brief UTC and common TSF readings for the same instant. */
 typedef struct {
     uint64_t utcTimeUs; /**< Unix epoch UTC time in microseconds. */

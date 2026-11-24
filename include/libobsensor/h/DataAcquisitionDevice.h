@@ -89,6 +89,22 @@ OB_EXPORT void ob_device_set_ntp_sync_interval_sec(ob_device *device, int32_t in
 OB_EXPORT int32_t ob_device_get_ntp_sync_interval_sec(ob_device *device, ob_error **error);
 
 /**
+ * @brief Set the device time synchronization mode.
+ * @param[in] device The device.
+ * @param[in] mode The requested mode.
+ * @param[out] error Set if the mode is invalid or the request fails.
+ */
+OB_EXPORT void ob_device_set_time_sync_mode(ob_device *device, ob_time_sync_mode mode, ob_error **error);
+
+/**
+ * @brief Read the configured time synchronization mode.
+ * @param[in] device The device.
+ * @param[out] mode The configured mode, written only on success.
+ * @param[out] error Set if the request fails or the device returns an unknown mode.
+ */
+OB_EXPORT void ob_device_get_time_sync_mode(const ob_device *device, ob_time_sync_mode *mode, ob_error **error);
+
+/**
  * @brief Schedule future exposure at an absolute UTC time.
  * @param[in] device The data-acquisition device.
  * @param[in] exposure_time_us Microseconds since 1970-01-01T00:00:00Z.

@@ -913,6 +913,9 @@ typedef enum {
     /** Enable generation of quality inspection reports. */
     OB_PROP_QUALITY_INSPECTION_ENABLED_BOOL = 319,
 
+    /** @brief Device time synchronization mode, an @ref ob_time_sync_mode value. Read and write. */
+    OB_PROP_TIME_SYNC_MODE_INT = 320,
+
     /**
      * @brief Baseline calibration parameters
      */

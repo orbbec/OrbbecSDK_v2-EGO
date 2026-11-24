@@ -539,6 +539,22 @@ public:
         return intervalSec;
     }
 
+    /** @brief Set the device time synchronization mode. */
+    void setTimeSyncMode(OBTimeSyncMode mode) const {
+        ob_error *error = nullptr;
+        ob_device_set_time_sync_mode(impl_, mode, &error);
+        Error::handle(&error);
+    }
+
+    /** @brief Read the configured time synchronization mode. */
+    OBTimeSyncMode getTimeSyncMode() const {
+        ob_error      *error = nullptr;
+        OBTimeSyncMode mode{};
+        ob_device_get_time_sync_mode(impl_, &mode, &error);
+        Error::handle(&error);
+        return mode;
+    }
+
     /** @brief Schedule exposure at a future absolute UTC time in Unix epoch microseconds. */
     void setScheduledExposureTime(uint64_t exposureTimeUs) const {
         ob_error *error = nullptr;

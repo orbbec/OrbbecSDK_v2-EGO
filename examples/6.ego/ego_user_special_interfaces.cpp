@@ -477,6 +477,19 @@ constexpr SyncModeOption kSyncModes[] = {
     { "ntp-triggering", OB_MULTI_DEVICE_SYNC_MODE_NTP_TRIGGERING },
 };
 
+constexpr char kSetTimeSyncModeUsage[] = "Usage: set-time-sync-mode <ble-pps|usb-pps|tsf>";
+
+struct TimeSyncModeOption {
+    const char    *name;
+    OBTimeSyncMode mode;
+};
+
+constexpr TimeSyncModeOption kTimeSyncModes[] = {
+    { "ble-pps", OB_TIME_SYNC_MODE_BLE_PPS },
+    { "usb-pps", OB_TIME_SYNC_MODE_USB_PPS },
+    { "tsf", OB_TIME_SYNC_MODE_TSF },
+};
+
 void printCommands(bool interactive = false) {
     std::cout << "Commands:\n"
                  "  get-ip                          Read the configured NTP server IP address.\n"
@@ -485,6 +498,8 @@ void printCommands(bool interactive = false) {
                  "  get-interval                    Read the NTP synchronization interval in seconds.\n"
                  "  set-interval <seconds>          Set the NTP sync interval and verify it by reading it back.\n"
                  "                                  Example: set-interval 60\n"
+                 "  get-time-sync-mode              Read the configured time synchronization mode.\n"
+                 "  set-time-sync-mode <ble-pps|usb-pps|tsf>  Set the time synchronization mode and verify it by reading it back.\n"
                  "  get-sync-mode                   Read the current multi-device sync mode.\n"
                  "  set-sync-mode <mode>            Set the multi-device sync mode.\n"
                  "                                  primary = primary device\n"
@@ -688,19 +703,53 @@ void runVoicePromptLanguageCommand(const ob::DataAcquisitionDevice &device, cons
     std::cout << (input ? "Verified" : "Current") << " voice prompt language: " << voicePromptLanguageName(current) << " (" << current << ")\n";
 }
 
+OBTimeSyncMode parseTimeSyncMode(const std::string &name) {
+    for(const auto &option: kTimeSyncModes) {
+        if(name == option.name) {
+            return option.mode;
+        }
+    }
+    throw std::invalid_argument(kSetTimeSyncModeUsage);
+}
+
+void runTimeSyncModeCommand(const ob::DataAcquisitionDevice &device, const char *input) {
+    OBTimeSyncMode requested{};
+    if(input) {
+        requested = parseTimeSyncMode(input);
+        device.setTimeSyncMode(requested);
+    }
+
+    const auto current = device.getTimeSyncMode();
+    if(input && current != requested) {
+        throw std::runtime_error(std::string("Time synchronization mode read-back mismatch: requested ") + input + ", got "
+                                 + std::to_string(static_cast<int32_t>(current)));
+    }
+    for(const auto &option: kTimeSyncModes) {
+        if(option.mode == current) {
+            std::cout << (input ? "Verified" : "Configured") << " time synchronization mode: " << option.name << " ("
+                      << static_cast<int32_t>(current) << ")\n";
+            return;
+        }
+    }
+    throw std::runtime_error("Unexpected time synchronization mode");
+}
+
 void validateCommand(const std::string &command, const char *input) {
     const bool readsOnly = command == "get-ip" || command == "get-interval" || command == "get-sync-mode"
                            || command == "get-voice-prompt-language" || command == "get-quality-inspection" || command == "get-utc-tsf-anchor"
-                           || command == "get-scheduled-first-exposure";
+                           || command == "get-scheduled-first-exposure" || command == "get-time-sync-mode";
     const bool needsValue = command == "set-ip" || command == "set-interval" || command == "set-sync-mode" || command == "set-voice-prompt-language"
                             || command == "schedule-after-ms" || command == "schedule-at-us" || command == "set-quality-inspection"
-                            || command == "download-quality-reports";
+                            || command == "download-quality-reports" || command == "set-time-sync-mode";
     if(!readsOnly && !needsValue) {
         throw std::invalid_argument("Unknown command: " + command);
     }
     if(needsValue && !input) {
         if(command == "set-sync-mode") {
             throw std::invalid_argument(kSetSyncModeUsage);
+        }
+        if(command == "set-time-sync-mode") {
+            throw std::invalid_argument(kSetTimeSyncModeUsage);
         }
         throw std::invalid_argument(command + " requires one value");
     }
@@ -737,6 +786,9 @@ void runCommand(const ob::DataAcquisitionDevice &device, const std::string &comm
         else {
             std::cout << "NTP synchronization interval: " << device.getNtpSyncIntervalSec() << " s\n";
         }
+    }
+    else if(command == "get-time-sync-mode" || command == "set-time-sync-mode") {
+        runTimeSyncModeCommand(device, input);
     }
     else if(command == "get-sync-mode" || command == "set-sync-mode") {
         runSyncModeCommand(device, input);
