@@ -21,6 +21,19 @@
 
 namespace libobsensor {
 
+namespace {
+
+std::shared_ptr<const NetSourcePortInfo> findNetControlPort(const IDeviceEnumInfo &info) {
+    for(const auto &port: info.getSourcePortInfoList()) {
+        if(port && port->portType == SOURCE_PORT_NET_VENDOR) {
+            return std::dynamic_pointer_cast<const NetSourcePortInfo>(port);
+        }
+    }
+    return nullptr;
+}
+
+}  // namespace
+
 void printDeviceList(std::string title, const DeviceEnumInfoList &deviceList) {
     LOG_INFO(title + ": ({})", deviceList.size());
     for(auto &deviceInfo: deviceList) {
@@ -355,16 +368,31 @@ void DeviceManager::onDeviceChanged(const DeviceEnumInfoList &removed, const Dev
     if(!removed.empty()) {
         std::unique_lock<std::mutex> lock(createdDevicesMutex_);
         for(const auto &info: removed) {
-            auto iter = createdDevices_.find(info->getUid());
+            const auto uid = info->getUid();
+            auto iter = createdDevices_.find(uid);
             if(iter != createdDevices_.end()) {
                 auto dev = iter->second.lock();
                 if(dev) {
+                    if(info->getConnectionType() == "Ethernet") {
+                        const auto removedPort = findNetControlPort(*info);
+                        const auto deviceBase = std::dynamic_pointer_cast<const DeviceBase>(dev);
+                        const auto creationInfo = deviceBase ? deviceBase->getCreationEnumInfo() : nullptr;
+                        const auto connectedPort = creationInfo ? findNetControlPort(*creationInfo) : nullptr;
+
+                        if(removedPort && connectedPort && !removedPort->address.empty() && removedPort->address != "0.0.0.0"
+                           && !connectedPort->address.empty() && connectedPort->address != "0.0.0.0" && removedPort->address != connectedPort->address) {
+                            LOG_INFO("Keep device handle after endpoint removal: uid={}, removedIp={}, connectedIp={}", uid, removedPort->address,
+                                     connectedPort->address);
+                            continue;
+                        }
+                    }
+
                     dev->registerRebootCallback(nullptr);
                     dev->deactivate(true);
                 }
                 createdDevices_.erase(iter);
             }
-            deviceActivityManager_->removeActivity(info->getUid());
+            deviceActivityManager_->removeActivity(uid);
         }
         printDeviceList("Removed device(s) list", removed);
     }

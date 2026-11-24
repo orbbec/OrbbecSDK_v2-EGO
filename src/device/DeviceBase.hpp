@@ -32,6 +32,10 @@ public:
 
     virtual void postInitialize() override;
 
+    const std::shared_ptr<const IDeviceEnumInfo> &getCreationEnumInfo() const {
+        return enumInfo_;
+    }
+
     void reset() override;
     void reboot() override;
     void deactivate(bool forceAbortPendingIo = false) override;
