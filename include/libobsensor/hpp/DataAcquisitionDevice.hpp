@@ -546,6 +546,23 @@ public:
         Error::handle(&error);
     }
 
+    /** @brief Read the UTC and common TSF anchor for the current configuration. */
+    OBUtcTsfAnchor getUtcTsfAnchor() const {
+        ob_error      *error = nullptr;
+        OBUtcTsfAnchor anchor{};
+        ob_device_get_utc_tsf_anchor(impl_, &anchor, &error);
+        Error::handle(&error);
+        return anchor;
+    }
+
+    /** @brief Read the current recording's scheduled first exposure in UTC epoch microseconds, or zero if no schedule is available. */
+    uint64_t getScheduledFirstExposureTimeUs() const {
+        ob_error  *error  = nullptr;
+        const auto timeUs = ob_device_get_scheduled_first_exposure_time_us(impl_, &error);
+        Error::handle(&error);
+        return timeUs;
+    }
+
     /**
      * @brief Get the device model type.
      */

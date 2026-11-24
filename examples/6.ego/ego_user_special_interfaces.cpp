@@ -501,7 +501,9 @@ void printCommands(bool interactive = false) {
                  "  schedule-after-ms <delay-ms>    Schedule exposure after a positive delay using the host clock.\n"
                  "                                  Example: schedule-after-ms 5000 (5 seconds from now)\n"
                  "  schedule-at-us <utc-epoch-us>   Schedule exposure at a future UTC time in Unix epoch microseconds.\n"
-                 "                                  Use the same future timestamp on each device for a multi-device test.\n";
+                 "                                  Use the same future timestamp on each device for a multi-device test.\n"
+                 "  get-utc-tsf-anchor              Read the UTC and common TSF anchor after configuration.\n"
+                 "  get-scheduled-first-exposure    Read the scheduled first exposure after starting recording.\n";
     if(interactive) {
         std::cout << "  exit                            Close the sample.\n";
     }
@@ -688,7 +690,8 @@ void runVoicePromptLanguageCommand(const ob::DataAcquisitionDevice &device, cons
 
 void validateCommand(const std::string &command, const char *input) {
     const bool readsOnly = command == "get-ip" || command == "get-interval" || command == "get-sync-mode"
-                           || command == "get-voice-prompt-language" || command == "get-quality-inspection";
+                           || command == "get-voice-prompt-language" || command == "get-quality-inspection" || command == "get-utc-tsf-anchor"
+                           || command == "get-scheduled-first-exposure";
     const bool needsValue = command == "set-ip" || command == "set-interval" || command == "set-sync-mode" || command == "set-voice-prompt-language"
                             || command == "schedule-after-ms" || command == "schedule-at-us" || command == "set-quality-inspection"
                             || command == "download-quality-reports";
@@ -762,6 +765,27 @@ void runCommand(const ob::DataAcquisitionDevice &device, const std::string &comm
         }
         if(summary.downloaded == 0 && summary.skipped == 0) {
             std::cout << "No completed quality reports\n";
+        }
+    }
+    else if(command == "get-utc-tsf-anchor" || command == "get-scheduled-first-exposure") {
+        const bool readAnchor = command == "get-utc-tsf-anchor";
+        const auto property   = readAnchor ? OB_STRUCT_UTC_TSF_ANCHOR : OB_STRUCT_SCHEDULED_FIRST_EXPOSURE_TIME;
+        if(!device.isPropertySupported(property, OB_PERMISSION_READ) || device.isPropertySupported(property, OB_PERMISSION_WRITE)) {
+            throw std::runtime_error("Expected a read-only Ego timing property for " + command);
+        }
+
+        if(readAnchor) {
+            const auto anchor = device.getUtcTsfAnchor();
+            std::cout << "UTC/TSF anchor: UTC = " << anchor.utcTimeUs << " epoch us, common TSF = " << anchor.tsfTimeUs << " us\n";
+        }
+        else {
+            const auto timeUs = device.getScheduledFirstExposureTimeUs();
+            if(timeUs == 0) {
+                std::cout << "No scheduled first exposure is available for the current recording.\n";
+            }
+            else {
+                std::cout << "Scheduled first exposure: " << timeUs << " UTC epoch us\n";
+            }
         }
     }
     else {

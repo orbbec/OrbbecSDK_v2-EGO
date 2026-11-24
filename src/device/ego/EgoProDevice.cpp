@@ -576,6 +576,8 @@ void EgoProDevice::initProperties() {
         propertyServer->registerProperty(OB_PROP_NTP_SERVER_IP, "rw", "rw", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_PROP_NTP_SYNC_INTERVAL_SEC_INT, "rw", "rw", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, "w", "w", vendorPropertyAccessor);
+        propertyServer->registerProperty(OB_STRUCT_UTC_TSF_ANCHOR, "r", "r", vendorPropertyAccessor);
+        propertyServer->registerProperty(OB_STRUCT_SCHEDULED_FIRST_EXPOSURE_TIME, "r", "r", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_STRUCT_MULTI_DEVICE_SYNC_CONFIG, "rw", "rw", vendorPropertyAccessor);
         registerComponent(OB_DEV_COMPONENT_DEVICE_SYNC_CONFIGURATOR, [this]() {
             static const std::vector<OBMultiDeviceSyncMode> supportedSyncModes = {

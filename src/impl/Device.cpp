@@ -93,6 +93,21 @@ uint32_t readLittleEndianUint32(const uint8_t *data) {
            | (static_cast<uint32_t>(data[3]) << 24);
 }
 
+uint64_t readLittleEndianUint64(const uint8_t *data) {
+    const auto low  = readLittleEndianUint32(data);
+    const auto high = readLittleEndianUint32(data + sizeof(uint32_t));
+    return (static_cast<uint64_t>(high) << 32) | low;
+}
+
+std::vector<uint8_t> readEgoTimingProperty(ob_device *device, OBPropertyID propertyId, size_t expectedSize) {
+    auto propertyServer = device->device->getPropertyServer();
+    auto payload        = propertyServer->getStructureData(propertyId, libobsensor::PROP_ACCESS_USER);
+    if(payload.size() != expectedSize) {
+        THROW_INVALID_DATA_EXCEPTION("Unexpected Ego timing property payload size for property " + std::to_string(propertyId));
+    }
+    return payload;
+}
+
 OBBluetoothPairingInfo parseBluetoothPairingInfo(const std::vector<uint8_t> &payload) {
     if(payload.size() < kBluetoothPairingPayloadHeaderSize) {
         THROW_IO_EXCEPTION_WITH_ERROR("Bluetooth pairing payload is shorter than the header", OB_ERROR_DEVICE_RESPONSE_WRONG_DATA_SIZE);
@@ -1027,6 +1042,23 @@ void ob_device_set_scheduled_exposure_time(ob_device *device, uint64_t exposure_
     propertyServer->setStructureData(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, payload, libobsensor::PROP_ACCESS_USER);
 }
 HANDLE_EXCEPTIONS_NO_RETURN(device, exposure_time_us)
+
+void ob_device_get_utc_tsf_anchor(ob_device *device, ob_utc_tsf_anchor *anchor, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    VALIDATE_NOT_NULL(anchor);
+
+    const auto payload = readEgoTimingProperty(device, OB_STRUCT_UTC_TSF_ANCHOR, 2 * sizeof(uint64_t));
+    *anchor            = { readLittleEndianUint64(payload.data()), readLittleEndianUint64(payload.data() + sizeof(uint64_t)) };
+}
+HANDLE_EXCEPTIONS_NO_RETURN(device, anchor)
+
+uint64_t ob_device_get_scheduled_first_exposure_time_us(ob_device *device, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+
+    const auto payload = readEgoTimingProperty(device, OB_STRUCT_SCHEDULED_FIRST_EXPOSURE_TIME, sizeof(uint64_t));
+    return readLittleEndianUint64(payload.data());
+}
+HANDLE_EXCEPTIONS_AND_RETURN(0, device)
 
 void ob_device_set_device_user_name(ob_device *device, const char *name, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);

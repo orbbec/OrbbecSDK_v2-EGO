@@ -412,6 +412,8 @@ void EGO6BDevice::initProperties() {
         propertyServer->registerProperty(OB_PROP_NTP_SERVER_IP, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_NTP_SYNC_INTERVAL_SEC_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, "w", "w", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_UTC_TSF_ANCHOR, "r", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_SCHEDULED_FIRST_EXPOSURE_TIME, "r", "r", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_QUALITY_INSPECTION_ENABLED_BOOL, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_RAW_DATA_QUALITY_INSPECTION_REPORTS, "r", "r", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_DEVICE_VOICE_PROMPT_LANGUAGE_INT, "rw", "rw", vendorAccessor);

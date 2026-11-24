@@ -2450,6 +2450,12 @@ typedef struct {
     uint64_t exposureTimeUs; /**< Absolute UTC microseconds since 1970-01-01T00:00:00Z. */
 } OBScheduledExposureTime, ob_scheduled_exposure_time;
 
+/** @brief UTC and common TSF readings for the same instant. */
+typedef struct {
+    uint64_t utcTimeUs; /**< Unix epoch UTC time in microseconds. */
+    uint64_t tsfTimeUs; /**< Common TSF time in microseconds. */
+} OBUtcTsfAnchor, ob_utc_tsf_anchor;
+
 /**
  * @brief Bluetooth pairing state.
  */

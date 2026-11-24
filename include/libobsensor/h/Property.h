@@ -1159,6 +1159,18 @@ typedef enum {
     OB_STRUCT_WIFI_CONFIG = 1124,
 
     /**
+     * @brief Read the UTC and common TSF anchor for the current configuration. Read only.
+     * @details The payload contains two little-endian uint64_t fields in microseconds, UTC first and common TSF second.
+     */
+    OB_STRUCT_UTC_TSF_ANCHOR = 1128,
+
+    /**
+     * @brief Read the scheduled first exposure time for the current recording. Read only.
+     * @details The payload is one little-endian uint64_t in Unix epoch UTC microseconds, or zero if no schedule is available.
+     */
+    OB_STRUCT_SCHEDULED_FIRST_EXPOSURE_TIME = 1129,
+
+    /**
      * @brief Color camera auto exposure
      */
     OB_PROP_COLOR_AUTO_EXPOSURE_BOOL = 2000,

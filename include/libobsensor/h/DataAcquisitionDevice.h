@@ -97,6 +97,22 @@ OB_EXPORT int32_t ob_device_get_ntp_sync_interval_sec(ob_device *device, ob_erro
 OB_EXPORT void ob_device_set_scheduled_exposure_time(ob_device *device, uint64_t exposure_time_us, ob_error **error);
 
 /**
+ * @brief Read the UTC and common TSF anchor for the current configuration.
+ * @param[in] device The device.
+ * @param[out] anchor The anchor, written only on success.
+ * @param[out] error Set on failure.
+ */
+OB_EXPORT void ob_device_get_utc_tsf_anchor(ob_device *device, ob_utc_tsf_anchor *anchor, ob_error **error);
+
+/**
+ * @brief Read the scheduled start of the first exposure for the current recording.
+ * @param[in] device The device.
+ * @param[out] error Set on failure.
+ * @return Unix epoch UTC microseconds. Zero with no error means no schedule is available.
+ */
+OB_EXPORT uint64_t ob_device_get_scheduled_first_exposure_time_us(ob_device *device, ob_error **error);
+
+/**
  * @brief Get the device model type.
  *
  * The device returns a fixed 32-byte null-terminated UTF-8 buffer.
