@@ -294,7 +294,7 @@ void completeUpload(const ob::DataAcquisitionDevice &device, const std::string &
 }
 
 void cancelUpload(const ob::DataAcquisitionDevice &device, const std::string &sessionFile, const UploadSession &session) {
-    const auto result = device.cancelSdcardUpload(session.orderId);
+    const auto result = device.cancelSdcardMultipartUpload(session.orderId);
     checkDeviceStatus(result.get(), "Cancel upload");
     if(result->phase != OB_SDCARD_UPLOAD_PHASE_CANCELLED) {
         throw std::runtime_error("Device cancellation is pending. Query the same session to confirm before COS cleanup");

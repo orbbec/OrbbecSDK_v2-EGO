@@ -248,9 +248,9 @@ public:
     }
 
     /** Stop device-side upload for this order. */
-    SdcardUploadResult cancelSdcardUpload(const std::string &uploadOrderId) const {
+    SdcardUploadResult cancelSdcardMultipartUpload(const std::string &uploadOrderId) const {
         ob_error *error = nullptr;
-        SdcardUploadResult result(ob_device_cancel_sdcard_upload(impl_, uploadOrderId.c_str(), &error), &ob_device_free_sdcard_upload_result);
+        SdcardUploadResult result(ob_device_cancel_sdcard_multipart_upload(impl_, uploadOrderId.c_str(), &error), &ob_device_free_sdcard_upload_result);
         Error::handle(&error);
         return result;
     }

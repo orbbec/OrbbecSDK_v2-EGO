@@ -608,7 +608,7 @@ OB_EXPORT ob_sdcard_upload_query *ob_device_query_sdcard_multipart_upload(
 OB_EXPORT void ob_device_stop_sdcard_multipart_upload_query(ob_sdcard_upload_query *query);
 
 /** Cancel device-side upload. The caller handles cleanup of the cloud upload session. */
-OB_EXPORT const ob_sdcard_upload_result *ob_device_cancel_sdcard_upload(
+OB_EXPORT const ob_sdcard_upload_result *ob_device_cancel_sdcard_multipart_upload(
     ob_device *device, const char *upload_order_id, ob_error **error);
 
 /** Release the result of a background upload command. */

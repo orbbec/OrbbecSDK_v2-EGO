@@ -980,7 +980,7 @@ void ob_device_stop_sdcard_multipart_upload_query(ob_sdcard_upload_query *query)
     }
 }
 
-const ob_sdcard_upload_result *ob_device_cancel_sdcard_upload(ob_device *device, const char *upload_order_id, ob_error **error) BEGIN_API_CALL {
+const ob_sdcard_upload_result *ob_device_cancel_sdcard_multipart_upload(ob_device *device, const char *upload_order_id, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);
     const auto owner = device->device;
     return requireSdcardMultipartPort(owner)->cancelUpload(upload_order_id);
