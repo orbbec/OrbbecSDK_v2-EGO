@@ -1076,14 +1076,6 @@ void ob_device_get_utc_tsf_anchor(ob_device *device, ob_utc_tsf_anchor *anchor, 
 }
 HANDLE_EXCEPTIONS_NO_RETURN(device, anchor)
 
-uint64_t ob_device_get_scheduled_first_exposure_time_us(ob_device *device, ob_error **error) BEGIN_API_CALL {
-    VALIDATE_NOT_NULL(device);
-
-    const auto payload = readEgoTimingProperty(device, OB_STRUCT_SCHEDULED_FIRST_EXPOSURE_TIME, sizeof(uint64_t));
-    return readLittleEndianUint64(payload.data());
-}
-HANDLE_EXCEPTIONS_AND_RETURN(0, device)
-
 void ob_device_set_device_user_name(ob_device *device, const char *name, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);
     VALIDATE_NOT_NULL(name);

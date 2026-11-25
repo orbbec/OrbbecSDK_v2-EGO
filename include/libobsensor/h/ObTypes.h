@@ -2457,10 +2457,10 @@ typedef enum {
     OB_TIME_SYNC_MODE_TSF     = 3, /**< Timing Synchronization Function. */
 } OBTimeSyncMode, ob_time_sync_mode;
 
-/** @brief UTC and common TSF readings for the same instant. */
+/** @brief UTC-to-TSF offset returned by OB_STRUCT_UTC_TSF_ANCHOR. */
 typedef struct {
-    uint64_t utcTimeUs; /**< Unix epoch UTC time in microseconds. */
-    uint64_t tsfTimeUs; /**< Common TSF time in microseconds. */
+    uint64_t utcTsfOffset; /**< UTC-to-TSF offset in microseconds. */
+    uint64_t reserved;     /**< Reserved. */
 } OBUtcTsfAnchor, ob_utc_tsf_anchor;
 
 /**
