@@ -451,7 +451,168 @@ OB_EXPORT void ob_device_play_audio_file(ob_device *device, const char *file_pat
 /** @brief Stop the active EGO audio playback and close its output session. */
 OB_EXPORT void ob_device_stop_audio_playback(ob_device *device, ob_error **error);
 
-// ---- SD-card file service (EGO network device) --------------------------
+// ---- SD-card file service ------------------------------------------------
+
+typedef enum ob_sdcard_upload_phase {
+    OB_SDCARD_UPLOAD_PHASE_UNKNOWN = 0,
+    OB_SDCARD_UPLOAD_PHASE_STAGING,
+    OB_SDCARD_UPLOAD_PHASE_QUEUED,
+    OB_SDCARD_UPLOAD_PHASE_UPLOADING,
+    OB_SDCARD_UPLOAD_PHASE_READY_TO_MERGE,
+    OB_SDCARD_UPLOAD_PHASE_FAILED,
+    OB_SDCARD_UPLOAD_PHASE_CANCELLED
+} ob_sdcard_upload_phase;
+
+typedef enum ob_sdcard_upload_part_state {
+    OB_SDCARD_UPLOAD_PART_UNKNOWN = 0,
+    OB_SDCARD_UPLOAD_PART_PENDING,
+    OB_SDCARD_UPLOAD_PART_UPLOADING,
+    OB_SDCARD_UPLOAD_PART_SUCCEEDED,
+    OB_SDCARD_UPLOAD_PART_FAILED,
+    OB_SDCARD_UPLOAD_PART_NOT_EXECUTED
+} ob_sdcard_upload_part_state;
+
+typedef enum ob_sdcard_upload_submit_state {
+    OB_SDCARD_UPLOAD_SUBMIT_UNKNOWN = 0,
+    OB_SDCARD_UPLOAD_SUBMIT_STAGED,
+    OB_SDCARD_UPLOAD_SUBMIT_ACCEPTED
+} ob_sdcard_upload_submit_state;
+
+typedef enum ob_sdcard_upload_method {
+    OB_SDCARD_UPLOAD_PUT = 0,
+    OB_SDCARD_UPLOAD_POST
+} ob_sdcard_upload_method;
+
+typedef struct ob_sdcard_upload_header {
+    const char *name;
+    const char *value;
+} ob_sdcard_upload_header;
+
+typedef struct ob_sdcard_upload_status {
+    int32_t code;
+    const char *message;
+} ob_sdcard_upload_status;
+
+typedef struct ob_sdcard_upload_part_result {
+    uint32_t part_number;
+    ob_sdcard_upload_part_state state;
+    uint64_t sent_bytes;
+    uint32_t http_status;
+    const char *etag; /**< Value returned by the cloud, including any quotes. */
+    ob_sdcard_upload_status error;
+} ob_sdcard_upload_part_result;
+
+/**
+ * @brief Result of a background upload command.
+ * @details status applies to this command. A successful submission fills submit_state.
+ * A successful query fills phase, progress, task_error and any requested page of parts.
+ * uploaded_bytes counts only parts successfully uploaded to the cloud. A successful
+ * cancellation returns the resulting phase. Views in an owned result are valid
+ * until release. Views in a query callback are valid for that callback only.
+ */
+typedef struct ob_sdcard_upload_result {
+    ob_sdcard_upload_status status;
+    ob_sdcard_upload_submit_state submit_state;
+    ob_sdcard_upload_phase phase;
+    uint64_t total_bytes;
+    uint64_t uploaded_bytes;
+    uint32_t total_parts;
+    uint32_t succeeded_parts;
+    uint32_t failed_parts;
+    ob_sdcard_upload_status task_error;
+    const ob_sdcard_upload_part_result *parts;
+    uint32_t part_count;
+    const char *next_page_token; /**< NULL at the end of the result list. */
+} ob_sdcard_upload_result;
+
+/** Check whether the SDK has a multipart upload component for this device and connection. */
+OB_EXPORT bool ob_device_is_sdcard_multipart_upload_supported(ob_device *device, ob_error **error);
+
+/** One planned byte range. Part numbers start at 1 and offsets start at 0. */
+typedef struct ob_sdcard_upload_part_range {
+    uint32_t part_number;
+    uint64_t offset;
+    uint64_t length;
+} ob_sdcard_upload_part_range;
+
+/** Unsigned upload plan. Parts remain valid until the plan is released. */
+typedef struct ob_sdcard_upload_plan {
+    uint64_t file_size;
+    const ob_sdcard_upload_part_range *parts;
+    uint32_t part_count;
+} ob_sdcard_upload_plan;
+
+/**
+ * @brief Query an SD-card file's size and calculate its multipart byte ranges.
+ * @param[in] path SD-card-relative path to an existing, nonempty file.
+ * @return The caller-owned plan. Release it with ob_device_free_sdcard_multipart_upload_plan().
+ * @details This operation requires multipart support. It reads only file metadata.
+ */
+OB_EXPORT const ob_sdcard_upload_plan *ob_device_get_sdcard_multipart_upload_plan(ob_device *device, const char *path, ob_error **error);
+
+/** Release an upload plan returned by ob_device_get_sdcard_multipart_upload_plan(). */
+OB_EXPORT void ob_device_free_sdcard_multipart_upload_plan(const ob_sdcard_upload_plan *plan);
+
+/** A signed cloud request for a range from the upload plan. */
+typedef struct ob_sdcard_upload_signed_part {
+    ob_sdcard_upload_part_range range;
+    ob_sdcard_upload_method method;
+    const char *url;
+    const ob_sdcard_upload_header *headers;
+    uint32_t header_count;
+} ob_sdcard_upload_signed_part;
+
+typedef struct ob_sdcard_upload_query_options {
+    bool include_parts;
+    const char *page_token; /**< NULL for the first page. */
+    uint32_t poll_interval_ms; /**< Summary interval in ms. Zero requests a single query. */
+} ob_sdcard_upload_query_options;
+
+typedef struct ob_sdcard_upload_query_t ob_sdcard_upload_query;
+
+/**
+ * @brief Receive a query result or an SDK error on a worker thread.
+ * @details Pointers are borrowed for this callback only. final_update is true on
+ * one-shot completion, a terminal task phase, a query rejection or a transport error.
+ * Copy data needed after return. Do not throw across the C callback boundary.
+ */
+typedef void (*ob_sdcard_upload_query_callback)(const ob_sdcard_upload_result *result, const ob_error *error, bool final_update, void *user_data);
+
+/**
+ * @brief Submit all signed parts for an upload. The SDK partitions the plan into device requests.
+ * @details Success means the device has accepted the complete plan and will upload
+ * it in the background. After an uncertain submission, retry with the same order ID
+ * and signed part contents. The SDK retains no plan after this call.
+ * The caller owns the result, including on device rejection (status.code != 0).
+ * SDK, transport and invalid response errors are reported via error.
+ */
+OB_EXPORT const ob_sdcard_upload_result *ob_device_submit_sdcard_upload_batch(
+    ob_device *device, const char *upload_order_id, const char *path, uint64_t file_size,
+    const ob_sdcard_upload_signed_part *parts, uint32_t part_count, ob_error **error);
+
+/**
+ * @brief Start callback-based querying using an application upload order ID.
+ * @details NULL options polls the summary every 1000 ms, starting immediately.
+ * include_parts requests one page once. The worker may call back before this call returns.
+ * Release the returned handle with ob_device_stop_sdcard_multipart_upload_query().
+ */
+OB_EXPORT ob_sdcard_upload_query *ob_device_query_sdcard_multipart_upload(
+    ob_device *device, const char *upload_order_id, const ob_sdcard_upload_query_options *options,
+    ob_sdcard_upload_query_callback callback, void *user_data, ob_error **error);
+
+/**
+ * @brief Stop querying and release its handle. This only stops local monitoring.
+ * @details Outside the callback, waits for in-flight work to finish. From the
+ * callback, allows the current callback to return and suppresses future callbacks.
+ */
+OB_EXPORT void ob_device_stop_sdcard_multipart_upload_query(ob_sdcard_upload_query *query);
+
+/** Cancel device-side upload. The caller handles cleanup of the cloud upload session. */
+OB_EXPORT const ob_sdcard_upload_result *ob_device_cancel_sdcard_upload(
+    ob_device *device, const char *upload_order_id, ob_error **error);
+
+/** Release the result of a background upload command. */
+OB_EXPORT void ob_device_free_sdcard_upload_result(const ob_sdcard_upload_result *result);
 
 /**
  * @brief Query whether a path exists on the device SD card.

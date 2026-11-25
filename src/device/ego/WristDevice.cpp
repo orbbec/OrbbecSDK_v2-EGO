@@ -35,6 +35,7 @@
 #include "component/custommetadata/CustomMetadataManager.hpp"
 #include "component/timezone/HostTimeInfoManager.hpp"
 #include "component/usbfileservice/UsbFileServiceManager.hpp"
+#include "component/httpfileservice/SdcardMultipartUploadPort.hpp"
 
 #include "FilterFactory.hpp"
 #include "publicfilters/FormatConverterProcess.hpp"
@@ -142,6 +143,16 @@ void WristDevice::init() {
         auto propertyServer = getPropertyServer();
         auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
         propertyServer->registerProperty(OB_PROP_RECORDING_TASK_MARKER_BOOL, "w", "w", vendorAccessor.get());
+    }
+
+    if(getFirmwareVersionInt() >= SdcardMultipartUploadPort::minimumFirmwareVersion) {
+        auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR, false);
+        if(vendorAccessor) {
+            auto accessor = vendorAccessor.get();
+            registerComponent(OB_DEV_COMPONENT_SDCARD_MULTIPART_UPLOAD, [this, accessor]() {
+                return std::make_shared<SdcardMultipartUploadPort>(this, accessor);
+            });
+        }
     }
 
     if(getFirmwareVersionInt() >= 10206) {

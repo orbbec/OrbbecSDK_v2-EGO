@@ -23,6 +23,7 @@ public:
     ~UsbFileServiceManager() noexcept override;
     IDevice *getOwner() const override;
     SdcardFileInfo getFileInfo(const std::string &path) const override;
+    static SdcardFileInfo queryFileInfo(VendorPropertyAccessor &accessor, const std::string &path);
     std::vector<SdcardFileEntry> listFiles(const std::string &path, bool recursive) const override;
     void downloadToLocal(const std::string &, const std::string &, SdcardDownloadProgressCallback, bool) override;
     void downloadToUrl(const std::string &devicePath, const std::string &remoteUrl,
@@ -35,7 +36,7 @@ public:
 private:
     struct UploadOperation { std::atomic_bool cancelled{ false }; std::atomic_bool terminal{ false }; uint64_t taskId = 0; };
     enum { kMaxConcurrentUploads = 2 };
-    std::vector<uint8_t> makePathRequest(const std::string &path) const;
+    static std::vector<uint8_t> makePathRequest(const std::string &path);
     uint64_t startUpload(const std::string &path, const std::string &url) const;
     void runUpload(const std::string &path, const std::string &url, SdcardDownloadProgressCallback cb,
                    const std::shared_ptr<UploadOperation> &operation);

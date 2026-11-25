@@ -73,6 +73,12 @@ if(${OpenCV_FOUND})
     
 endif()
 
+# Available without OpenCV.
+option(OB_BUILD_EGO_SDCARD_MULTIPART_EXAMPLE "Include the EGO SD-card multipart upload sample" ON)
+if(OB_BUILD_EGO_SDCARD_MULTIPART_EXAMPLE)
+    add_subdirectory(6.ego/sdcard_multipart_upload)
+endif()
+
 # lidar examples
 add_subdirectory(lidar_examples)
 

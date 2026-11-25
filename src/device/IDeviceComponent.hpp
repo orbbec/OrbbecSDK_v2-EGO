@@ -145,7 +145,8 @@ private:
     X(OB_DEV_COMPONENT_MAG_ENCODER_STREAMER, "mag encoder streamer")                                 \
     X(OB_DEV_COMPONENT_MAG_ENCODER_SENSOR, "mag encoder sensor")                                     \
     X(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, "SD-card file service manager")                   \
-    X(OB_DEV_COMPONENT_QUALITY_REPORT_MANAGER, "quality report manager")
+    X(OB_DEV_COMPONENT_QUALITY_REPORT_MANAGER, "quality report manager")                             \
+    X(OB_DEV_COMPONENT_SDCARD_MULTIPART_UPLOAD, "SD-card multipart upload")
 
 // generate enum
 typedef enum {

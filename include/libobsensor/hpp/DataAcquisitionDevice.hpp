@@ -19,6 +19,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ob {
@@ -47,6 +48,10 @@ struct SdcardUploadTaskListResult {
 };
 
 using SdcardUploadTaskListCallback = std::function<void(const SdcardUploadTaskListResult &)>;
+using SdcardUploadResult = std::unique_ptr<const ob_sdcard_upload_result, decltype(&ob_device_free_sdcard_upload_result)>;
+using SdcardUploadPlan = std::unique_ptr<const ob_sdcard_upload_plan, decltype(&ob_device_free_sdcard_multipart_upload_plan)>;
+using SdcardUploadQueryCallback = std::function<void(const ob_sdcard_upload_result *, const ob_error *, bool finalUpdate)>;
+using SdcardUploadQuery = std::unique_ptr<ob_sdcard_upload_query, std::function<void(ob_sdcard_upload_query *)>>;
 
 class DataAcquisitionDevice : public Device {
 public:
@@ -179,6 +184,76 @@ public:
     }
 
     // ── SD-card file service ───────────────────────────────────────────────
+
+    bool isSdcardMultipartUploadSupported() const {
+        ob_error *error = nullptr;
+        const auto supported = ob_device_is_sdcard_multipart_upload_supported(impl_, &error);
+        Error::handle(&error);
+        return supported;
+    }
+
+    /** Return the unsigned multipart byte ranges for a nonempty file on the device SD card. */
+    SdcardUploadPlan getSdcardMultipartUploadPlan(const std::string &path) const {
+        ob_error *error = nullptr;
+        SdcardUploadPlan plan(ob_device_get_sdcard_multipart_upload_plan(impl_, path.c_str(), &error), &ob_device_free_sdcard_multipart_upload_plan);
+        Error::handle(&error);
+        return plan;
+    }
+
+    /** Submit all signed parts and return when the device accepts the complete plan. */
+    SdcardUploadResult submitSdcardUploadBatch(const std::string &uploadOrderId, const std::string &path, uint64_t fileSize,
+                                               const ob_sdcard_upload_signed_part *parts, uint32_t partCount) const {
+        ob_error *error = nullptr;
+        SdcardUploadResult result(ob_device_submit_sdcard_upload_batch(impl_, uploadOrderId.c_str(), path.c_str(), fileSize,
+                                                                     parts, partCount, &error), &ob_device_free_sdcard_upload_result);
+        Error::handle(&error);
+        return result;
+    }
+
+    /** Start a summary subscription or query one page. Keep the returned handle to keep querying. */
+    SdcardUploadQuery querySdcardMultipartUpload(const std::string &uploadOrderId, SdcardUploadQueryCallback callback,
+                                       const ob_sdcard_upload_query_options *options = nullptr) const {
+        if(!callback) {
+            throw std::invalid_argument("SD-card upload query requires a callback");
+        }
+        struct CallbackState : std::enable_shared_from_this<CallbackState> {
+            explicit CallbackState(SdcardUploadQueryCallback cb) : callback(std::move(cb)) {}
+            SdcardUploadQueryCallback callback;
+        };
+        auto state = std::make_shared<CallbackState>(std::move(callback));
+        SdcardUploadQuery query(nullptr, [state](ob_sdcard_upload_query *handle) mutable {
+            ob_device_stop_sdcard_multipart_upload_query(handle);
+            state.reset();
+        });
+        const auto bridge = [](const ob_sdcard_upload_result *result, const ob_error *queryError, bool finalUpdate, void *userData) {
+            const auto active = static_cast<CallbackState *>(userData)->shared_from_this();
+            if(finalUpdate) {
+                auto finalCallback = std::move(active->callback);
+                finalCallback(result, queryError, true);
+            }
+            else {
+                try {
+                    active->callback(result, queryError, false);
+                }
+                catch(...) {
+                    active->callback = nullptr;
+                    throw;
+                }
+            }
+        };
+        ob_error *error = nullptr;
+        query.reset(ob_device_query_sdcard_multipart_upload(impl_, uploadOrderId.c_str(), options, bridge, state.get(), &error));
+        Error::handle(&error);
+        return query;
+    }
+
+    /** Stop device-side upload for this order. */
+    SdcardUploadResult cancelSdcardUpload(const std::string &uploadOrderId) const {
+        ob_error *error = nullptr;
+        SdcardUploadResult result(ob_device_cancel_sdcard_upload(impl_, uploadOrderId.c_str(), &error), &ob_device_free_sdcard_upload_result);
+        Error::handle(&error);
+        return result;
+    }
 
     /**
      * @brief Query whether a path exists on the device SD card.

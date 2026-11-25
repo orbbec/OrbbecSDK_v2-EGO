@@ -1,0 +1,15 @@
+{
+  "device": "usb:AZEL764005B",
+  "sd_path": "lixby01/part0001/EGO_AZEL764005B_20261106_103114_camera_right_part0001.mp4",
+  "region": "ap-guangzhou",
+  "bucket": "test-1326643791",
+  "secret_id": "",
+  "secret_key": "",
+  "session_token": "",
+  "ca_file": "",
+  "object_key": "",
+  "session": "",
+  "exe": "",
+  "timeout": 3600,
+  "poll": 10
+}

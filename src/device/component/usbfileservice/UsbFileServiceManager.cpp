@@ -210,7 +210,7 @@ void UsbFileServiceManager::runUploadTaskListMonitor(const SdcardUploadTaskListC
 
 IDevice *UsbFileServiceManager::getOwner() const { return owner_; }
 
-std::vector<uint8_t> UsbFileServiceManager::makePathRequest(const std::string &path) const {
+std::vector<uint8_t> UsbFileServiceManager::makePathRequest(const std::string &path) {
     if(path.empty() || path.size() > static_cast<size_t>((std::numeric_limits<uint16_t>::max)())) {
         THROW_INVALID_PARAM_EXCEPTION("Invalid SD-card path length");
     }
@@ -223,7 +223,11 @@ std::vector<uint8_t> UsbFileServiceManager::makePathRequest(const std::string &p
 }
 
 SdcardFileInfo UsbFileServiceManager::getFileInfo(const std::string &path) const {
-    const auto response = accessor_->exchangeStructureData(OB_STRUCT_SDCARD_FILE_STAT, makePathRequest(path));
+    return queryFileInfo(*accessor_, path);
+}
+
+SdcardFileInfo UsbFileServiceManager::queryFileInfo(VendorPropertyAccessor &accessor, const std::string &path) {
+    const auto response = accessor.exchangeStructureData(OB_STRUCT_SDCARD_FILE_STAT, makePathRequest(path));
     if(response.size() != sizeof(SdcardFileStatResponse)) THROW_IO_EXCEPTION("USB file stat response size is invalid");
     SdcardFileStatResponse stat{};
     std::memcpy(&stat, response.data(), sizeof(stat));

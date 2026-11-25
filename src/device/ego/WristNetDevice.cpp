@@ -30,6 +30,7 @@
 #include "component/custommetadata/CustomMetadataManager.hpp"
 #include "component/timezone/HostTimeInfoManager.hpp"
 #include "component/httpfileservice/HttpFileServiceManager.hpp"
+#include "component/httpfileservice/SdcardMultipartUploadPort.hpp"
 
 #include "FilterFactory.hpp"
 #include "publicfilters/IMUCorrector.hpp"
@@ -118,6 +119,11 @@ void WristNetDevice::init() {
             auto netPortInfo = std::dynamic_pointer_cast<const NetSourcePortInfo>(enumInfo_->getSourcePortInfoList().front());
             if(netPortInfo) {
                 const auto deviceIp = netPortInfo->address;
+                if(getFirmwareVersionInt() >= SdcardMultipartUploadPort::minimumFirmwareVersion) {
+                    registerComponent(OB_DEV_COMPONENT_SDCARD_MULTIPART_UPLOAD, [this, deviceIp]() {
+                        return std::make_shared<SdcardMultipartUploadPort>(this, deviceIp);
+                    });
+                }
                 registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, deviceIp]() {
                     UploadPolicy policy;
                     policy.firmwareQueueSupported = getFirmwareVersionInt() >= 10210;

@@ -13,6 +13,7 @@
 
 #include "libobsensor/h/Device.h"
 #include "libobsensor/h/DataAcquisitionDevice.h"
+#include "libobsensor/h/Error.h"
 
 #include "ImplTypes.hpp"
 #include "exception/ObException.hpp"
@@ -39,6 +40,7 @@
 #include "component/QualityReportManager.hpp"
 #include "component/audio/IAudioPlayer.hpp"
 #include "component/httpfileservice/ISdcardFileServiceManager.hpp"
+#include "component/httpfileservice/SdcardMultipartUploadPort.hpp"
 #include "hid/EgoStateService.hpp"
 #include "hid/BatteryInfoService.hpp"
 #include "hid/DirectionKeyService.hpp"
@@ -47,9 +49,15 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <set>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -225,6 +233,15 @@ std::vector<uint8_t> getMcapTopicListData(libobsensor::IDevice *device) {
         },
         libobsensor::PROP_ACCESS_USER);
     return data;
+}
+
+std::shared_ptr<libobsensor::SdcardMultipartUploadPort> requireSdcardMultipartPort(const std::shared_ptr<libobsensor::IDevice> &device) {
+    auto component =
+        device->getComponentT<libobsensor::SdcardMultipartUploadPort>(libobsensor::OB_DEV_COMPONENT_SDCARD_MULTIPART_UPLOAD, false);
+    if(!component) {
+        THROW_UNSUPPORTED_OPERATION_EXCEPTION("SD-card multipart upload is not supported by this device");
+    }
+    return component.get();
 }
 
 }  // namespace
@@ -801,15 +818,196 @@ HANDLE_EXCEPTIONS_NO_RETURN(device)
 
 // ── SD-card file service ──────────────────────────────────────────────────
 
+bool ob_device_is_sdcard_multipart_upload_supported(ob_device *device, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    const auto port = device->device->getComponentT<libobsensor::SdcardMultipartUploadPort>(libobsensor::OB_DEV_COMPONENT_SDCARD_MULTIPART_UPLOAD, false);
+    return static_cast<bool>(port);
+}
+HANDLE_EXCEPTIONS_AND_RETURN(false, device)
+
+const ob_sdcard_upload_plan *ob_device_get_sdcard_multipart_upload_plan(ob_device *device, const char *path, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    VALIDATE_NOT_NULL(path);
+    if(*path == '\0') {
+        THROW_INVALID_PARAM_EXCEPTION("Missing SD-card file path");
+    }
+    const auto owner = device->device;
+    const auto file  = requireSdcardMultipartPort(owner)->getFileInfo(path);
+    if(!file.exists || file.isDir || file.size == 0) {
+        THROW_INVALID_PARAM_EXCEPTION("SD-card upload plan requires an existing, nonempty file");
+    }
+
+    constexpr uint64_t partSize = libobsensor::SdcardMultipartUploadPort::maxPartSize;
+    const uint64_t     count    = 1 + (file.size - 1) / partSize;
+    if(count > (std::numeric_limits<uint32_t>::max)() || count > (std::numeric_limits<size_t>::max)() / sizeof(ob_sdcard_upload_part_range)) {
+        THROW_INVALID_DATA_EXCEPTION("SD-card file requires more parts than the SDK can represent");
+    }
+
+    std::unique_ptr<ob_sdcard_upload_plan> plan(new ob_sdcard_upload_plan{});
+    plan->file_size  = file.size;
+    plan->part_count = static_cast<uint32_t>(count);
+    std::unique_ptr<ob_sdcard_upload_part_range[]> parts(new ob_sdcard_upload_part_range[plan->part_count]);
+    uint64_t offset = 0;
+    for(uint32_t i = 0; i < plan->part_count; ++i) {
+        const auto length = std::min(partSize, file.size - offset);
+        parts[i] = { i + 1, offset, length };
+        offset += length;
+    }
+    plan->parts = parts.release();
+    return plan.release();
+}
+HANDLE_EXCEPTIONS_AND_RETURN(nullptr, device, path)
+
+void ob_device_free_sdcard_multipart_upload_plan(const ob_sdcard_upload_plan *plan) {
+    if(plan) {
+        delete[] plan->parts;
+        delete plan;
+    }
+}
+
+const ob_sdcard_upload_result *ob_device_submit_sdcard_upload_batch(ob_device *device, const char *upload_order_id, const char *path,
+                                                                    uint64_t file_size, const ob_sdcard_upload_signed_part *parts,
+                                                                    uint32_t part_count, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    const auto owner = device->device;
+    return requireSdcardMultipartPort(owner)->submitUpload(upload_order_id, path, file_size, parts, part_count);
+}
+HANDLE_EXCEPTIONS_AND_RETURN(nullptr, device)
+
+struct ob_sdcard_upload_query_t {
+    struct Control {
+        std::mutex mutex;
+        std::condition_variable wake;
+        bool stopped = false;
+
+        bool isStopped() {
+            const std::lock_guard<std::mutex> lock(mutex);
+            return stopped;
+        }
+    };
+
+    std::shared_ptr<Control> control = std::make_shared<Control>();
+    std::thread worker;
+};
+
+ob_sdcard_upload_query *ob_device_query_sdcard_multipart_upload(ob_device *device, const char *upload_order_id,
+                                                      const ob_sdcard_upload_query_options *options, ob_sdcard_upload_query_callback callback,
+                                                      void *user_data, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    VALIDATE_NOT_NULL(upload_order_id);
+    VALIDATE_NOT_NULL(callback);
+    if(*upload_order_id == '\0') {
+        THROW_INVALID_PARAM_EXCEPTION("Missing upload order ID");
+    }
+    constexpr uint32_t defaultIntervalMs = 1000;
+    const bool includeParts = options && options->include_parts;
+    const uint32_t intervalMs = options ? options->poll_interval_ms : defaultIntervalMs;
+    const std::string pageToken = options && options->page_token ? options->page_token : "";
+    if(!includeParts && !pageToken.empty()) {
+        THROW_INVALID_PARAM_EXCEPTION("A page token requires requesting upload part details");
+    }
+
+    const auto owner = device->device;
+    const auto port = requireSdcardMultipartPort(owner);
+    std::unique_ptr<ob_sdcard_upload_query> query(new ob_sdcard_upload_query);
+    const auto control = query->control;
+    const std::string uploadOrderId(upload_order_id);
+    query->worker = std::thread([control, owner, port, uploadOrderId, includeParts, intervalMs, pageToken, callback, user_data] {
+        // Hold the device for the lifetime of the worker, including during a callback.
+        (void)owner;
+        const ob_sdcard_upload_query_options queryOptions{ includeParts, pageToken.empty() ? nullptr : pageToken.c_str(), intervalMs };
+        const bool oneShot = includeParts || intervalMs == 0;
+        while(!control->isStopped()) {
+            {
+                std::unique_ptr<const ob_sdcard_upload_result, decltype(&ob_device_free_sdcard_upload_result)> result(
+                    nullptr, &ob_device_free_sdcard_upload_result);
+                ob_error *queryError = nullptr;
+                try {
+                    result.reset(port->queryUpload(uploadOrderId.c_str(), &queryOptions));
+                }
+                catch(...) {
+                    try {
+                        translate_exception("ob_device_query_sdcard_multipart_upload", "", &queryError);
+                    }
+                    catch(...) {
+                        // Keep the callback path available if allocating the error failed.
+                    }
+                }
+                const std::unique_ptr<ob_error, decltype(&ob_delete_error)> errorHolder(queryError, &ob_delete_error);
+                if(control->isStopped()) {
+                    return;
+                }
+                static const ob_error fallbackError{ OB_STATUS_ERROR, "SD-card upload query failed", "ob_device_query_sdcard_multipart_upload", "",
+                                                     OB_EXCEPTION_TYPE_UNKNOWN };
+                const bool finalUpdate = oneShot || !result || result->status.code != 0 || result->phase == OB_SDCARD_UPLOAD_PHASE_READY_TO_MERGE
+                                         || result->phase == OB_SDCARD_UPLOAD_PHASE_FAILED || result->phase == OB_SDCARD_UPLOAD_PHASE_CANCELLED;
+                try {
+                    callback(result.get(), result ? nullptr : (queryError ? queryError : &fallbackError), finalUpdate, user_data);
+                }
+                catch(...) {
+                    LOG_WARN("SD-card upload query callback threw an exception");
+                    return;
+                }
+                if(finalUpdate) {
+                    return;
+                }
+            }
+            std::unique_lock<std::mutex> lock(control->mutex);
+            if(control->wake.wait_for(lock, std::chrono::milliseconds(intervalMs), [&] { return control->stopped; })) {
+                return;
+            }
+        }
+    });
+    return query.release();
+}
+HANDLE_EXCEPTIONS_AND_RETURN(nullptr, device)
+
+void ob_device_stop_sdcard_multipart_upload_query(ob_sdcard_upload_query *query) {
+    if(!query) {
+        return;
+    }
+    const std::unique_ptr<ob_sdcard_upload_query> handle(query);
+    {
+        const std::lock_guard<std::mutex> lock(query->control->mutex);
+        query->control->stopped = true;
+    }
+    query->control->wake.notify_all();
+    if(query->worker.get_id() == std::this_thread::get_id()) {
+        query->worker.detach();
+    }
+    else {
+        query->worker.join();
+    }
+}
+
+const ob_sdcard_upload_result *ob_device_cancel_sdcard_upload(ob_device *device, const char *upload_order_id, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    const auto owner = device->device;
+    return requireSdcardMultipartPort(owner)->cancelUpload(upload_order_id);
+}
+HANDLE_EXCEPTIONS_AND_RETURN(nullptr, device)
+
+void ob_device_free_sdcard_upload_result(const ob_sdcard_upload_result *result) {
+    libobsensor::SdcardMultipartUploadPort::freeResult(result);
+}
+
 void ob_device_get_sdcard_file_info(ob_device *device, const char *path, ob_device_sdcard_file_info *info, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);
     VALIDATE_NOT_NULL(path);
     VALIDATE_NOT_NULL(info);
     auto mgr = device->device->getComponentT<libobsensor::ISdcardFileServiceManager>(libobsensor::OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, false);
-    if(!mgr) {
-        THROW_UNSUPPORTED_OPERATION_EXCEPTION("SD-card file service is not supported by this device");
+    libobsensor::SdcardFileInfo result;
+    if(mgr) {
+        result = mgr->getFileInfo(path);
     }
-    const auto result = mgr->getFileInfo(path);
+    else {
+        const auto port = device->device->getComponentT<libobsensor::SdcardMultipartUploadPort>(
+            libobsensor::OB_DEV_COMPONENT_SDCARD_MULTIPART_UPLOAD, false);
+        if(!port) {
+            THROW_UNSUPPORTED_OPERATION_EXCEPTION("SD-card file service is not supported by this device");
+        }
+        result = port->getFileInfo(path);
+    }
     info->exists = result.exists;
     info->isDir  = result.isDir;
     info->size   = result.size;

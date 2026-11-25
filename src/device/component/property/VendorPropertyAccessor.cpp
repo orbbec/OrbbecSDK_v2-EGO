@@ -437,13 +437,15 @@ std::vector<uint8_t> VendorPropertyAccessor::exchangeRawData(uint32_t propertyId
         clearBuffers();
         auto finishWrite = protocol::initFinishWriteRawDataReq(sendData_.data(), propertyId);
         responseSize = 0;
-        executeAndCheck(port, sendData_.data(), sizeof(*finishWrite), recvData_.data(), &responseSize, propertyId);
+        // The finish request can execute the command even if its reply is lost.
         writeStarted = false;
+        executeAndCheck(port, sendData_.data(), sizeof(*finishWrite), recvData_.data(), &responseSize, propertyId);
 
         clearBuffers();
         auto initRead = protocol::initGetRawDataLengthReq(sendData_.data(), propertyId, 0);
         responseSize = static_cast<uint16_t>(recvData_.size());
         executeAndCheck(port, sendData_.data(), sizeof(*initRead), recvData_.data(), &responseSize, propertyId);
+        readStarted = true;
         const auto dataSize = protocol::parseGetRawDataLengthResp(recvData_.data(), responseSize)->dataSize;
         if(dataSize > maxResponseSize) {
             THROW_INVALID_DATA_EXCEPTION("Raw data response exceeds limit");
@@ -453,7 +455,6 @@ std::vector<uint8_t> VendorPropertyAccessor::exchangeRawData(uint32_t propertyId
         if(readPacketSize == 0) {
             THROW_INVALID_DATA_EXCEPTION("Raw data response buffer is too small");
         }
-        readStarted = true;
         for(uint32_t offset = 0; offset < dataSize; offset += readPacketSize) {
             const auto chunkSize = std::min(readPacketSize, dataSize - offset);
             clearBuffers();
