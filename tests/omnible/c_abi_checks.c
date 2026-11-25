@@ -1,7 +1,7 @@
 // Copyright (c) Orbbec Inc. All Rights Reserved.
 // Licensed under the MIT License.
 
-#include "OmniBle/omnible.h"
+#include "libobsensor/h/OmniBle.h"
 #include <stddef.h>
 #include <stdio.h>
 

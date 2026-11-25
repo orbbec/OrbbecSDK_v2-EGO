@@ -1,6 +1,6 @@
 add_library(OmniBleAndroidBridge OBJECT OmniBleAndroidBridge.cpp)
 target_include_directories(OmniBleAndroidBridge PRIVATE
-    "${PROJECT_SOURCE_DIR}/include"
+    "${OMNIBLE_PUBLIC_INCLUDE_ROOT}"
     "${PROJECT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}")
 omnible_configure_target(OmniBleAndroidBridge STANDARD ${OMNIBLE_CXX_STANDARD})
@@ -17,7 +17,7 @@ add_library(OmniBle::AndroidBridge ALIAS OmniBleAndroidBridge)
 # bridge header.
 add_library(OmniBleJni SHARED OmniBleJni.cpp)
 target_include_directories(OmniBleJni PRIVATE
-    "${PROJECT_SOURCE_DIR}/include"
+    "${OMNIBLE_PUBLIC_INCLUDE_ROOT}"
     "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(OmniBleJni PRIVATE OmniBle::OmniBle log)
 target_compile_definitions(OmniBleJni PRIVATE OMNIBLE_HAS_ANDROID_BRIDGE=1)

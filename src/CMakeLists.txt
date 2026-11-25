@@ -98,7 +98,16 @@ if(OB_IS_MAIN_PROJECT)
         FILES_MATCHING
         PATTERN "*.h"
         PATTERN "*.hpp"
+        PATTERN "OmniBle.h" EXCLUDE
+        PATTERN "OmniBle.hpp" EXCLUDE
     )
+
+    if(OB_BUILD_OMNIBLE)
+        install(FILES "${OB_PUBLIC_HEADERS_DIR}/libobsensor/h/OmniBle.h"
+            DESTINATION include/libobsensor/h)
+        install(FILES "${OB_PUBLIC_HEADERS_DIR}/libobsensor/hpp/OmniBle.hpp"
+            DESTINATION include/libobsensor/hpp)
+    endif()
 
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/generated/Export.h" DESTINATION include/libobsensor/h)
     install(EXPORT ${OB_SDK_LIB_NAME}Config NAMESPACE ob:: DESTINATION lib)

@@ -1,4 +1,4 @@
-#include "OmniBle/omnible.h"
+#include "libobsensor/h/OmniBle.h"
 #include "protocol/BleProtocolCodec.h"
 #include "diagnostics/DiagnosticLogFile.h"
 #include "diagnostics/ProvisioningDiagnostics.h"

@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 3.21)
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" OMNIBLE_VERSION LIMIT_COUNT 1)
 project(OmniBle VERSION ${OMNIBLE_VERSION} LANGUAGES C CXX)
 
+if(NOT OMNIBLE_PUBLIC_INCLUDE_ROOT)
+    get_filename_component(OMNIBLE_PUBLIC_INCLUDE_ROOT "${PROJECT_SOURCE_DIR}/../../include" ABSOLUTE)
+endif()
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(OmniBleOptions)
 include(OmniBleCompiler)

@@ -1,12 +1,15 @@
 # OmniBle
 
-OmniBle 是 SDK 内置的 BLE 配网库。公开接口只有 `include/OmniBle/omnible.h` 中的 C ABI；Windows、Linux、Android 和 Apple 平台分别使用对应的原生 BLE 后端。
+OmniBle 是 SDK 内置的 BLE 配网库。公开 C ABI 位于 SDK 根目录下的 `include/libobsensor/h/OmniBle.h`，C++11 封装位于 `include/libobsensor/hpp/OmniBle.hpp`；Windows、Linux、Android 和 Apple 平台分别使用对应的原生 BLE 后端。
 
-SDK 默认构建 OmniBle。无需 BLE 配网时，可在配置 SDK 时设置 `-DOB_BUILD_OMNIBLE=OFF`。启用 `-DOB_BUILD_TESTS=ON` 后，SDK CTest 会运行 `ob_omnible_c_abi` 检查。
+SDK 默认构建 OmniBle。无需 BLE 配网时，可在配置 SDK 时设置 `-DOB_BUILD_OMNIBLE=OFF`。启用 `-DOB_BUILD_TESTS=ON` 后，SDK CTest 会运行 `ob_omnible_c_abi` 和 `ob_omnible_cpp_api` 检查。
+
+C 程序包含 `<libobsensor/h/OmniBle.h>`；C++11 程序包含 `<libobsensor/hpp/OmniBle.hpp>`，使用 `ob::ble::Session` 和 `ob::ble::ScanSnapshot`。两种接口都需要链接 `OmniBle` 库，C++ 封装不会将蓝牙实现并入 OrbbecSDK。
 
 | 目录 | 用途 |
 | --- | --- |
-| `include/OmniBle/` | 公开 C API 头文件 |
+| `../../include/libobsensor/h/OmniBle.h` | 公开 C API 头文件 |
+| `../../include/libobsensor/hpp/OmniBle.hpp` | 基于 C ABI 的 C++11 封装 |
 | `src/bindings/` | C API 实现和 Android 运行时 JNI 桥 |
 | `src/protocol/` | BLE 配网协议编解码 |
 | `src/session/` | 会话、扫描快照和操作期限 |

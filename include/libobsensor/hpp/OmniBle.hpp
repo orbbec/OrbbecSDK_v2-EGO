@@ -1,0 +1,433 @@
+// Copyright (c) Orbbec Inc. All Rights Reserved.
+// Licensed under the MIT License.
+
+#pragma once
+
+#include <libobsensor/h/OmniBle.h>
+
+#include <exception>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace ob {
+namespace ble {
+
+class Error : public std::runtime_error {
+public:
+    Error(OmniBleStatus status, const std::string &message) : std::runtime_error(message), status_(status) {}
+
+    OmniBleStatus status() const noexcept { return status_; }
+
+private:
+    OmniBleStatus status_;
+};
+
+namespace detail {
+
+inline std::string lastError(OmniBleHandle handle) {
+    size_t size = 0;
+    if(!handle || OmniBle_GetLastError(handle, nullptr, 0, &size) != OMNIBLE_STATUS_OK || size == 0) {
+        return {};
+    }
+    std::string message(size, '\0');
+    if(OmniBle_GetLastError(handle, &message[0], size, &size) != OMNIBLE_STATUS_OK) {
+        return {};
+    }
+    message.resize(size > 0 ? size - 1 : 0);
+    return message;
+}
+
+inline void check(OmniBleStatus status, OmniBleHandle handle, const char *operation) {
+    if(status == OMNIBLE_STATUS_OK) {
+        return;
+    }
+    std::string message = std::string(operation) + " failed (status " + std::to_string(static_cast<int>(status)) + ")";
+    const std::string reason = lastError(handle);
+    if(!reason.empty()) {
+        message += ": " + reason;
+    }
+    throw Error(status, message);
+}
+
+template <typename T> inline std::vector<T> copyArray(const T *data, size_t count) {
+    if(count == 0) {
+        return {};
+    }
+    if(!data) {
+        throw std::runtime_error("OmniBle returned a null array with a nonzero count");
+    }
+    return std::vector<T>(data, data + count);
+}
+
+template <typename T, typename Fetch>
+inline std::vector<T> collect(Fetch fetch, OmniBleHandle handle, const char *operation) {
+    size_t count = 0;
+    check(fetch(nullptr, &count), handle, operation);
+    for(int attempt = 0; attempt < 3; ++attempt) {
+        if(count == 0) {
+            return {};
+        }
+        std::vector<T> items(count);
+        size_t capacity = items.size();
+        const OmniBleStatus status = fetch(items.data(), &capacity);
+        if(status == OMNIBLE_STATUS_BUFFER_TOO_SMALL) {
+            count = capacity;
+            continue;
+        }
+        check(status, handle, operation);
+        items.resize(capacity);
+        return items;
+    }
+    throw Error(OMNIBLE_STATUS_BUFFER_TOO_SMALL, std::string(operation) + " results kept changing during collection");
+}
+
+template <typename T> using OwnedArray = std::unique_ptr<T, void (*)(void *)>;
+
+template <typename Callback> struct CallbackState {
+    const Callback *callback;
+    std::exception_ptr error;
+    std::mutex mutex;
+
+    void recordException() noexcept {
+        std::lock_guard<std::mutex> lock(mutex);
+        if(!error) {
+            error = std::current_exception();
+        }
+    }
+};
+
+}  // namespace detail
+
+struct BatchResult {
+    OmniBleStatus status;
+    std::vector<OmniBleBatchProvisionResult> devices;
+};
+
+struct ProtocolResult {
+    OmniBleProtocolResponseInfo info;
+    std::vector<uint8_t> payload;
+};
+
+class ScanSnapshot {
+public:
+    using ProgressCallback = std::function<void(const OmniBleBatchProvisionResult &)>;
+
+    explicit ScanSnapshot(int scanTimeoutMs = 0) : handle_(nullptr) {
+        detail::check(OmniBle_CreateScanSnapshot(scanTimeoutMs, &handle_), nullptr, "OmniBle_CreateScanSnapshot");
+    }
+
+    ~ScanSnapshot() noexcept { OmniBle_DestroyScanSnapshot(handle_); }
+
+    ScanSnapshot(const ScanSnapshot &) = delete;
+    ScanSnapshot &operator=(const ScanSnapshot &) = delete;
+
+    ScanSnapshot(ScanSnapshot &&other) noexcept : handle_(other.handle_) { other.handle_ = nullptr; }
+
+    ScanSnapshot &operator=(ScanSnapshot &&other) noexcept {
+        if(this != &other) {
+            OmniBle_DestroyScanSnapshot(handle_);
+            handle_ = other.handle_;
+            other.handle_ = nullptr;
+        }
+        return *this;
+    }
+
+    // Borrowed handle; ownership remains with this object.
+    OmniBleScanSnapshot nativeHandle() const noexcept { return handle_; }
+
+    std::vector<OmniBleDeviceInfo> devices() const {
+        return detail::collect<OmniBleDeviceInfo>(
+            [this](OmniBleDeviceInfo *items, size_t *count) { return OmniBle_GetScanSnapshotDevices(handle_, items, count); },
+            nullptr, "OmniBle_GetScanSnapshotDevices");
+    }
+
+    std::pair<size_t, size_t> refresh(int scanTimeoutMs = 0) {
+        size_t refreshed = 0;
+        size_t missing = 0;
+        detail::check(OmniBle_RefreshScanSnapshot(handle_, scanTimeoutMs, &refreshed, &missing), nullptr, "OmniBle_RefreshScanSnapshot");
+        return std::make_pair(refreshed, missing);
+    }
+
+    // A failed device does not discard the other devices' terminal results.
+    BatchResult provisionWifiBatch(const std::vector<size_t> &deviceIndices, const std::string &ssid, const std::string &password,
+                                   size_t connectionLimit = 0, const ProgressCallback &callback = ProgressCallback()) const {
+        OmniBleBatchProvisionRequest request = { deviceIndices.empty() ? nullptr : deviceIndices.data(), deviceIndices.size(), ssid.c_str(),
+                                                 password.c_str(), connectionLimit };
+        BatchResult result = { OMNIBLE_STATUS_OK, std::vector<OmniBleBatchProvisionResult>(deviceIndices.size()) };
+        size_t count = result.devices.size();
+        detail::CallbackState<ProgressCallback> state = { &callback, nullptr, {} };
+        result.status = OmniBle_ProvisionWifiBatch(handle_, &request, result.devices.empty() ? nullptr : result.devices.data(), &count,
+                                                   callback ? &ScanSnapshot::progressCallback : nullptr, callback ? &state : nullptr);
+        if(state.error) {
+            std::rethrow_exception(state.error);
+        }
+        if(result.status != OMNIBLE_STATUS_OK && count == 0) {
+            detail::check(result.status, nullptr, "OmniBle_ProvisionWifiBatch");
+        }
+        result.devices.resize(count);
+        return result;
+    }
+
+private:
+    static void progressCallback(const OmniBleBatchProvisionResult *result, void *userData) noexcept {
+        auto &state = *static_cast<detail::CallbackState<ProgressCallback> *>(userData);
+        try {
+            (*state.callback)(*result);
+        }
+        catch(...) {
+            state.recordException();
+        }
+    }
+
+    OmniBleScanSnapshot handle_;
+};
+
+class Session {
+public:
+    using ScanCallback = std::function<void(const OmniBleDeviceInfo &, OmniBleScanEventType)>;
+
+    Session() : handle_(nullptr) { detail::check(OmniBle_Create(&handle_), nullptr, "OmniBle_Create"); }
+
+    ~Session() noexcept { OmniBle_Destroy(handle_); }
+
+    Session(const Session &) = delete;
+    Session &operator=(const Session &) = delete;
+
+    Session(Session &&other) noexcept : handle_(other.handle_) { other.handle_ = nullptr; }
+
+    Session &operator=(Session &&other) noexcept {
+        if(this != &other) {
+            OmniBle_Destroy(handle_);
+            handle_ = other.handle_;
+            other.handle_ = nullptr;
+        }
+        return *this;
+    }
+
+    // Borrowed handle; ownership remains with this object.
+    OmniBleHandle nativeHandle() const noexcept { return handle_; }
+
+    void connectByName(const std::string &name, int scanTimeoutMs = 0) {
+        detail::check(OmniBle_ConnectByName(handle_, name.c_str(), scanTimeoutMs), handle_, "OmniBle_ConnectByName");
+    }
+
+    void connectByAddress(const std::string &address, int scanTimeoutMs = 0) {
+        detail::check(OmniBle_ConnectByAddress(handle_, address.c_str(), scanTimeoutMs), handle_, "OmniBle_ConnectByAddress");
+    }
+
+    void connectFromSnapshot(const ScanSnapshot &snapshot, size_t deviceIndex) {
+        detail::check(OmniBle_ConnectFromScanSnapshot(handle_, snapshot.nativeHandle(), deviceIndex), handle_, "OmniBle_ConnectFromScanSnapshot");
+    }
+
+    void disconnect() { detail::check(OmniBle_Disconnect(handle_), handle_, "OmniBle_Disconnect"); }
+
+    bool isConnected() const {
+        int connected = 0;
+        detail::check(OmniBle_IsConnected(handle_, &connected), handle_, "OmniBle_IsConnected");
+        return connected != 0;
+    }
+
+    uint16_t mtu() const {
+        uint16_t value = 0;
+        detail::check(OmniBle_GetMtu(handle_, &value), handle_, "OmniBle_GetMtu");
+        return value;
+    }
+
+    std::vector<OmniBleDeviceInfo> scanDevices(int scanTimeoutMs = 0) {
+        return detail::collect<OmniBleDeviceInfo>(
+            [this, scanTimeoutMs](OmniBleDeviceInfo *items, size_t *count) { return OmniBle_ScanDevices(handle_, scanTimeoutMs, items, count); },
+            handle_, "OmniBle_ScanDevices");
+    }
+
+    std::vector<OmniBleDeviceInfo> scanDevicesRealtime(int scanTimeoutMs, const ScanCallback &callback) {
+        OmniBleDeviceInfo *items = nullptr;
+        size_t count = 0;
+        detail::CallbackState<ScanCallback> state = { &callback, nullptr, {} };
+        const OmniBleStatus status = OmniBle_ScanDevicesRealtime(handle_, scanTimeoutMs, callback ? &Session::scanCallback : nullptr,
+                                                                 callback ? &state : nullptr, &items, &count);
+        detail::OwnedArray<OmniBleDeviceInfo> owner(items, &OmniBle_FreeMemory);
+        if(state.error) {
+            std::rethrow_exception(state.error);
+        }
+        detail::check(status, handle_, "OmniBle_ScanDevicesRealtime");
+        return detail::copyArray(items, count);
+    }
+
+    std::vector<OmniBleCharacteristicInfo> characteristics() const {
+        return detail::collect<OmniBleCharacteristicInfo>(
+            [this](OmniBleCharacteristicInfo *items, size_t *count) { return OmniBle_ListCharacteristics(handle_, items, count); },
+            handle_, "OmniBle_ListCharacteristics");
+    }
+
+    std::vector<uint8_t> read(const std::string &serviceUuid, const std::string &characteristicUuid) const {
+        uint8_t *data = nullptr;
+        size_t size = 0;
+        const OmniBleStatus status = OmniBle_Read(handle_, serviceUuid.c_str(), characteristicUuid.c_str(), &data, &size);
+        detail::OwnedArray<uint8_t> owner(data, &OmniBle_FreeMemory);
+        detail::check(status, handle_, "OmniBle_Read");
+        return detail::copyArray(data, size);
+    }
+
+    void writeRequest(const std::string &serviceUuid, const std::string &characteristicUuid, const std::vector<uint8_t> &data) {
+        detail::check(OmniBle_WriteRequest(handle_, serviceUuid.c_str(), characteristicUuid.c_str(), data.empty() ? nullptr : data.data(),
+                                           data.size()), handle_, "OmniBle_WriteRequest");
+    }
+
+    void writeCommand(const std::string &serviceUuid, const std::string &characteristicUuid, const std::vector<uint8_t> &data) {
+        detail::check(OmniBle_WriteCommand(handle_, serviceUuid.c_str(), characteristicUuid.c_str(), data.empty() ? nullptr : data.data(),
+                                           data.size()), handle_, "OmniBle_WriteCommand");
+    }
+
+    void configureChannel(const OmniBleProtocolChannelConfig &config) {
+        detail::check(OmniBle_ProtocolConfigureChannel(handle_, &config), handle_, "OmniBle_ProtocolConfigureChannel");
+    }
+
+    ProtocolResult transceive(uint16_t opcode, const std::vector<uint8_t> &request) {
+        ProtocolResult result = {};
+        uint8_t *data = nullptr;
+        size_t size = 0;
+        const OmniBleStatus status = OmniBle_ProtocolTransceive(handle_, opcode, request.empty() ? nullptr : request.data(), request.size(),
+                                                                &data, &size, &result.info);
+        detail::OwnedArray<uint8_t> owner(data, &OmniBle_FreeMemory);
+        detail::check(status, handle_, "OmniBle_ProtocolTransceive");
+        result.payload = detail::copyArray(data, size);
+        return result;
+    }
+
+    OmniBleProtocolResponseInfo setWifiConfig(const std::string &ssid, const std::string &password) {
+        OmniBleProtocolResponseInfo info = {};
+        detail::check(OmniBle_SetWifiConfig(handle_, ssid.c_str(), password.c_str(), &info), handle_, "OmniBle_SetWifiConfig");
+        return info;
+    }
+
+    std::string getIpAddress(OmniBleProtocolResponseInfo *info = nullptr) {
+        char buffer[OMNIBLE_IP_FIELD_LENGTH + 1] = {};
+        size_t required = 0;
+        OmniBleStatus status = OmniBle_GetIpAddress(handle_, buffer, sizeof(buffer), &required, info);
+        if(status == OMNIBLE_STATUS_BUFFER_TOO_SMALL && required > sizeof(buffer)) {
+            std::vector<char> larger(required);
+            status = OmniBle_GetIpAddress(handle_, larger.data(), larger.size(), &required, info);
+            detail::check(status, handle_, "OmniBle_GetIpAddress");
+            return larger.data();
+        }
+        detail::check(status, handle_, "OmniBle_GetIpAddress");
+        return buffer;
+    }
+
+    std::vector<uint8_t> waitForNotification(const std::string &serviceUuid, const std::string &characteristicUuid, int timeoutMs = 0) {
+        uint8_t *data = nullptr;
+        size_t size = 0;
+        const OmniBleStatus status = OmniBle_WaitForNotification(handle_, serviceUuid.c_str(), characteristicUuid.c_str(), timeoutMs,
+                                                                 &data, &size);
+        detail::OwnedArray<uint8_t> owner(data, &OmniBle_FreeMemory);
+        detail::check(status, handle_, "OmniBle_WaitForNotification");
+        return detail::copyArray(data, size);
+    }
+
+    std::vector<uint8_t> writeRequestAndWaitForNotification(const std::string &writeService, const std::string &writeCharacteristic,
+                                                             const std::vector<uint8_t> &request, const std::string &notifyService,
+                                                             const std::string &notifyCharacteristic, int timeoutMs = 0) {
+        uint8_t *data = nullptr;
+        size_t size = 0;
+        const OmniBleStatus status = OmniBle_WriteRequestAndWaitForNotification(
+            handle_, writeService.c_str(), writeCharacteristic.c_str(), request.empty() ? nullptr : request.data(), request.size(),
+            notifyService.c_str(), notifyCharacteristic.c_str(), timeoutMs, &data, &size);
+        detail::OwnedArray<uint8_t> owner(data, &OmniBle_FreeMemory);
+        detail::check(status, handle_, "OmniBle_WriteRequestAndWaitForNotification");
+        return detail::copyArray(data, size);
+    }
+
+    std::vector<uint8_t> writeCommandAndWaitForNotification(const std::string &writeService, const std::string &writeCharacteristic,
+                                                             const std::vector<uint8_t> &request, const std::string &notifyService,
+                                                             const std::string &notifyCharacteristic, int timeoutMs = 0) {
+        uint8_t *data = nullptr;
+        size_t size = 0;
+        const OmniBleStatus status = OmniBle_WriteCommandAndWaitForNotification(
+            handle_, writeService.c_str(), writeCharacteristic.c_str(), request.empty() ? nullptr : request.data(), request.size(),
+            notifyService.c_str(), notifyCharacteristic.c_str(), timeoutMs, &data, &size);
+        detail::OwnedArray<uint8_t> owner(data, &OmniBle_FreeMemory);
+        detail::check(status, handle_, "OmniBle_WriteCommandAndWaitForNotification");
+        return detail::copyArray(data, size);
+    }
+
+    std::vector<uint8_t> writeRequestAndPollRead(const std::string &writeService, const std::string &writeCharacteristic,
+                                                 const std::vector<uint8_t> &request, const std::string &readService,
+                                                 const std::string &readCharacteristic, int timeoutMs = 0) {
+        uint8_t *data = nullptr;
+        size_t size = 0;
+        const OmniBleStatus status = OmniBle_WriteRequestAndPollRead(
+            handle_, writeService.c_str(), writeCharacteristic.c_str(), request.empty() ? nullptr : request.data(), request.size(),
+            readService.c_str(), readCharacteristic.c_str(), timeoutMs, &data, &size);
+        detail::OwnedArray<uint8_t> owner(data, &OmniBle_FreeMemory);
+        detail::check(status, handle_, "OmniBle_WriteRequestAndPollRead");
+        return detail::copyArray(data, size);
+    }
+
+    OmniBleWifiConfigResponse configureWifi(const std::string &ssid, const std::string &password, int timeoutMs = 0) {
+        OmniBleWifiConfigResponse response = {};
+        detail::check(OmniBle_ConfigureWifi(handle_, ssid.c_str(), password.c_str(), timeoutMs, &response), handle_, "OmniBle_ConfigureWifi");
+        return response;
+    }
+
+    OmniBleIpResponse requestIp(int timeoutMs = 0) {
+        OmniBleIpResponse response = {};
+        detail::check(OmniBle_RequestIp(handle_, timeoutMs, &response), handle_, "OmniBle_RequestIp");
+        return response;
+    }
+
+    std::vector<OmniBleWifiScanResult> scanWifi(const std::string &ssidPrefix = std::string(),
+                                                uint16_t scanTimeSeconds = OMNIBLE_A003_DEFAULT_SCAN_TIME_SECONDS,
+                                                uint16_t fragmentSize = OMNIBLE_A003_FRAGMENT_SIZE, int timeoutMs = 0,
+                                                uint8_t *deviceStatus = nullptr) {
+        OmniBleWifiScanResult *data = nullptr;
+        size_t count = 0;
+        const OmniBleStatus status = OmniBle_ScanWifi(handle_, ssidPrefix.c_str(), scanTimeSeconds, fragmentSize, timeoutMs,
+                                                      &data, &count, deviceStatus);
+        detail::OwnedArray<OmniBleWifiScanResult> owner(data, &OmniBle_FreeMemory);
+        detail::check(status, handle_, "OmniBle_ScanWifi");
+        return detail::copyArray(data, count);
+    }
+
+    void syncWristBluetoothNames(const std::vector<std::string> &names) {
+        std::vector<const char *> pointers;
+        pointers.reserve(names.size());
+        for(const auto &name : names) {
+            pointers.push_back(name.c_str());
+        }
+        detail::check(OmniBle_SyncWristBluetoothNames(handle_, pointers.empty() ? nullptr : pointers.data(), pointers.size()), handle_,
+                      "OmniBle_SyncWristBluetoothNames");
+    }
+
+    std::string lastError() const { return detail::lastError(handle_); }
+
+private:
+    static void scanCallback(const OmniBleDeviceInfo *device, OmniBleScanEventType eventType, void *userData) noexcept {
+        auto &state = *static_cast<detail::CallbackState<ScanCallback> *>(userData);
+        try {
+            (*state.callback)(*device, eventType);
+        }
+        catch(...) {
+            state.recordException();
+        }
+    }
+
+    OmniBleHandle handle_;
+};
+
+inline void enableDiagnostics(const std::string &logFilePath = std::string(), bool trace = false) {
+    OmniBle_EnableDiagnostics(logFilePath.empty() ? nullptr : logFilePath.c_str(), trace ? 1 : 0);
+}
+
+#if defined(__ANDROID__)
+inline void initializeJavaVm(void *javaVm) {
+    detail::check(OmniBle_Android_InitializeJavaVM(javaVm), nullptr, "OmniBle_Android_InitializeJavaVM");
+}
+#endif
+
+}  // namespace ble
+}  // namespace ob

@@ -2,7 +2,7 @@
 // Licensed under the MIT License.
 
 /**
- * @file omnible.h
+ * @file OmniBle.h
  * @brief Public C API for BLE discovery, GATT operations, and Wi-Fi provisioning.
  */
 #pragma once

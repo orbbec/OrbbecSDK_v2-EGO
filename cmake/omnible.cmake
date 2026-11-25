@@ -3,6 +3,8 @@
 
 # Build the bundled OmniBle product.
 set(OMNIBLE_BUILD_PUBLIC_API ON CACHE STRING "" FORCE)
+set(OMNIBLE_PUBLIC_INCLUDE_ROOT "${OB_PUBLIC_HEADERS_DIR}")
+set(OMNIBLE_BUNDLED_IN_OBSDK ON)
 
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../3rdparty/omnible" "${CMAKE_BINARY_DIR}/omnible")
 

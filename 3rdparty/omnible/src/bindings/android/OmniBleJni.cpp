@@ -2,7 +2,7 @@
 
 #include <android/log.h>
 
-#include "OmniBle/omnible.h"
+#include "libobsensor/h/OmniBle.h"
 #include "platform/android/AndroidBackend.h"
 #if defined(OMNIBLE_HAS_ANDROID_BRIDGE)
 #include "OmniBleAndroidBridge.h"
