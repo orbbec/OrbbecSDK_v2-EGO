@@ -512,6 +512,8 @@ void printCommands(bool interactive = false) {
                  "                                  0 = Chinese, 1 = English, 2 = Vietnamese (requires firmware support)\n"
                  "  set-quality-inspection <on|off> Set quality inspection and verify it by reading it back.\n"
                  "  get-quality-inspection          Read the current quality inspection state.\n"
+                 "  set-wifi-enabled <on|off>       Enable or disable device-side Wi-Fi and verify it by reading it back.\n"
+                 "  get-wifi-enabled               Read the device-side Wi-Fi enable state.\n"
                  "  download-quality-reports <dir>  Export completed JSON reports into a local directory.\n"
                  "  schedule-after-ms <delay-ms>    Schedule exposure after a positive delay using the host clock.\n"
                  "                                  Example: schedule-after-ms 5000 (5 seconds from now)\n"
@@ -733,12 +735,34 @@ void runTimeSyncModeCommand(const ob::DataAcquisitionDevice &device, const char 
     throw std::runtime_error("Unexpected time synchronization mode");
 }
 
+void runWifiEnabledCommand(const ob::DataAcquisitionDevice &device, const char *input) {
+    constexpr auto property = OB_PROP_DEVICE_WIFI_ENABLE_BOOL;
+    if(!device.isPropertySupported(property, OB_PERMISSION_READ)
+       || (input && !device.isPropertySupported(property, OB_PERMISSION_WRITE))) {
+        throw std::runtime_error("Device-side Wi-Fi enable is unavailable on this device or firmware");
+    }
+
+    const bool requested = input && std::string(input) == "on";
+    if(input) {
+        device.setWifiEnabled(requested);
+    }
+
+    const auto current = device.isWifiEnabled();
+    if(input && current != requested) {
+        throw std::runtime_error(std::string("Device-side Wi-Fi read-back mismatch: requested ") + input
+                                 + ", got " + (current ? "on" : "off"));
+    }
+    std::cout << "Device-side Wi-Fi: " << (current ? "on" : "off") << '\n';
+}
+
 void validateCommand(const std::string &command, const char *input) {
     const bool readsOnly = command == "get-ip" || command == "get-interval" || command == "get-sync-mode"
-                           || command == "get-voice-prompt-language" || command == "get-quality-inspection" || command == "get-utc-tsf-anchor"
+                           || command == "get-voice-prompt-language" || command == "get-quality-inspection" || command == "get-wifi-enabled"
+                           || command == "get-utc-tsf-anchor"
                            || command == "get-time-sync-mode";
     const bool needsValue = command == "set-ip" || command == "set-interval" || command == "set-sync-mode" || command == "set-voice-prompt-language"
                             || command == "schedule-after-ms" || command == "schedule-at-us" || command == "set-quality-inspection"
+                            || command == "set-wifi-enabled"
                             || command == "download-quality-reports" || command == "set-time-sync-mode";
     if(!readsOnly && !needsValue) {
         throw std::invalid_argument("Unknown command: " + command);
@@ -757,6 +781,9 @@ void validateCommand(const std::string &command, const char *input) {
     }
     if(command == "set-quality-inspection" && std::string(input) != "on" && std::string(input) != "off") {
         throw std::invalid_argument("Usage: set-quality-inspection <on|off>");
+    }
+    if(command == "set-wifi-enabled" && std::string(input) != "on" && std::string(input) != "off") {
+        throw std::invalid_argument("Usage: set-wifi-enabled <on|off>");
     }
     if(command == "download-quality-reports" && !*input) {
         throw std::invalid_argument("Usage: download-quality-reports <output-directory>");
@@ -806,6 +833,9 @@ void runCommand(const ob::DataAcquisitionDevice &device, const std::string &comm
                                      + ", got " + (current ? "on" : "off"));
         }
         std::cout << "Quality inspection: " << (current ? "on" : "off") << '\n';
+    }
+    else if(command == "get-wifi-enabled" || command == "set-wifi-enabled") {
+        runWifiEnabledCommand(device, input);
     }
     else if(command == "download-quality-reports") {
         quality_report::QualityReportOutput output(input);

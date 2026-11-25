@@ -917,6 +917,14 @@ typedef enum {
     OB_PROP_TIME_SYNC_MODE_INT = 320,
 
     /**
+     * @brief Enable or disable the device-side Wi-Fi function.
+     *
+     * @attention Read and write. The property is supported by firmware that
+     *             exposes device-side Wi-Fi control.
+     */
+    OB_PROP_DEVICE_WIFI_ENABLE_BOOL = 321,
+
+    /**
      * @brief Baseline calibration parameters
      */
     OB_STRUCT_BASELINE_CALIBRATION_PARAM = 1002,

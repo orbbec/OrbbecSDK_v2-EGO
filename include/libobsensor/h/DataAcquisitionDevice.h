@@ -168,6 +168,12 @@ OB_EXPORT void ob_device_set_wifi_config(ob_device *device, const ob_wifi_config
  */
 OB_EXPORT void ob_device_get_wifi_config(ob_device *device, ob_wifi_config *config, ob_error **error);
 
+/** @brief Enable or disable the device-side Wi-Fi function. */
+OB_EXPORT void ob_device_set_wifi_enabled(ob_device *device, bool enabled, ob_error **error);
+
+/** @brief Get whether the device-side Wi-Fi function is enabled. */
+OB_EXPORT bool ob_device_is_wifi_enabled(ob_device *device, ob_error **error);
+
 OB_EXPORT void ob_device_set_sd_card_recording_encryption_enabled(ob_device *device, bool enabled, ob_error **error);
 
 OB_EXPORT bool ob_device_get_sd_card_recording_encryption_enabled(ob_device *device, ob_error **error);

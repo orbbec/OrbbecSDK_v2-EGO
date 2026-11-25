@@ -1390,6 +1390,30 @@ void ob_device_get_wifi_config(ob_device *device, ob_wifi_config *config, ob_err
 }
 HANDLE_EXCEPTIONS_NO_RETURN(device, config)
 
+void ob_device_set_wifi_enabled(ob_device *device, bool enabled, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+
+    auto propertyServer = device->device->getPropertyServer();
+    if(!propertyServer->isPropertySupported(OB_PROP_DEVICE_WIFI_ENABLE_BOOL, libobsensor::PROP_OP_WRITE,
+                                            libobsensor::PROP_ACCESS_USER)) {
+        THROW_UNSUPPORTED_OPERATION_EXCEPTION("Device-side Wi-Fi enable is not supported");
+    }
+    propertyServer->setPropertyValueT<bool>(OB_PROP_DEVICE_WIFI_ENABLE_BOOL, enabled, libobsensor::PROP_ACCESS_USER);
+}
+HANDLE_EXCEPTIONS_NO_RETURN(device, enabled)
+
+bool ob_device_is_wifi_enabled(ob_device *device, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+
+    auto propertyServer = device->device->getPropertyServer();
+    if(!propertyServer->isPropertySupported(OB_PROP_DEVICE_WIFI_ENABLE_BOOL, libobsensor::PROP_OP_READ,
+                                            libobsensor::PROP_ACCESS_USER)) {
+        THROW_UNSUPPORTED_OPERATION_EXCEPTION("Device-side Wi-Fi enable is not supported");
+    }
+    return propertyServer->getPropertyValueT<bool>(OB_PROP_DEVICE_WIFI_ENABLE_BOOL, libobsensor::PROP_ACCESS_USER);
+}
+HANDLE_EXCEPTIONS_AND_RETURN(false, device)
+
 void ob_device_set_sd_card_recording_encryption_enabled(ob_device *device, bool enabled, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);
     auto propertyServer = device->device->getPropertyServer();

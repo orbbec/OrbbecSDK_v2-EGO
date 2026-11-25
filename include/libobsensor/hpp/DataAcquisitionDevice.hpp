@@ -700,6 +700,21 @@ public:
         return config;
     }
 
+    /** @brief Enable or disable the device-side Wi-Fi function. */
+    void setWifiEnabled(bool enabled) const {
+        ob_error *error = nullptr;
+        ob_device_set_wifi_enabled(impl_, enabled, &error);
+        Error::handle(&error);
+    }
+
+    /** @brief Get whether the device-side Wi-Fi function is enabled. */
+    bool isWifiEnabled() const {
+        ob_error *error = nullptr;
+        const auto enabled = ob_device_is_wifi_enabled(impl_, &error);
+        Error::handle(&error);
+        return enabled;
+    }
+
     /**
      * @brief Start exporting firmware log files.
      *
