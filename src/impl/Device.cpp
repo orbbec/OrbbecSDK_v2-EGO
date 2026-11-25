@@ -93,10 +93,13 @@ uint32_t readLittleEndianUint32(const uint8_t *data) {
            | (static_cast<uint32_t>(data[3]) << 24);
 }
 
-uint64_t readLittleEndianUint64(const uint8_t *data) {
+int64_t readLittleEndianInt64(const uint8_t *data) {
     const auto low  = readLittleEndianUint32(data);
     const auto high = readLittleEndianUint32(data + sizeof(uint32_t));
-    return (static_cast<uint64_t>(high) << 32) | low;
+    const uint64_t bits = (static_cast<uint64_t>(high) << 32) | low;
+    int64_t value;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
 }
 
 std::vector<uint8_t> readEgoTimingProperty(ob_device *device, OBPropertyID propertyId, size_t expectedSize) {
@@ -1071,8 +1074,8 @@ void ob_device_get_utc_tsf_anchor(ob_device *device, ob_utc_tsf_anchor *anchor, 
     VALIDATE_NOT_NULL(device);
     VALIDATE_NOT_NULL(anchor);
 
-    const auto payload = readEgoTimingProperty(device, OB_STRUCT_UTC_TSF_ANCHOR, 2 * sizeof(uint64_t));
-    *anchor            = { readLittleEndianUint64(payload.data()), readLittleEndianUint64(payload.data() + sizeof(uint64_t)) };
+    const auto payload = readEgoTimingProperty(device, OB_STRUCT_UTC_TSF_ANCHOR, 2 * sizeof(int64_t));
+    *anchor            = { readLittleEndianInt64(payload.data()), readLittleEndianInt64(payload.data() + sizeof(int64_t)) };
 }
 HANDLE_EXCEPTIONS_NO_RETURN(device, anchor)
 

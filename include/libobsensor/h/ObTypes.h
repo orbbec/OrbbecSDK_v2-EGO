@@ -2459,8 +2459,8 @@ typedef enum {
 
 /** @brief UTC-to-TSF offset returned by OB_STRUCT_UTC_TSF_ANCHOR. */
 typedef struct {
-    uint64_t utcTsfOffset; /**< UTC-to-TSF offset in microseconds. */
-    uint64_t reserved;     /**< Reserved. */
+    int64_t utcTsfOffset; /**< UTC-to-TSF offset in microseconds. */
+    int64_t reserved;     /**< Reserved. */
 } OBUtcTsfAnchor, ob_utc_tsf_anchor;
 
 /**

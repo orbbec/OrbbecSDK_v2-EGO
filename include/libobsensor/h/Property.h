@@ -1163,7 +1163,7 @@ typedef enum {
 
     /**
      * @brief Read the UTC-to-TSF offset for the current configuration. Read only.
-     * @details The opcode is 3. The payload contains two little-endian uint64_t fields: utcTsfOffset first and a reserved field second.
+     * @details The opcode is 3. The payload contains two little-endian int64_t fields: utcTsfOffset first and a reserved field second.
      */
     OB_STRUCT_UTC_TSF_ANCHOR = 1128,
 
