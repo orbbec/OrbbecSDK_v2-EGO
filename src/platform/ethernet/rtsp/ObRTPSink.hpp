@@ -192,10 +192,8 @@ private:
     const uint32_t maxFrameNum_;
     const uint32_t maxFrameDataSize_;
 
-    std::atomic<bool>     awaitingKeyFrame_{ false };
     std::atomic<uint64_t> droppedPoolExhaustionFrames_{ 0 };
     std::atomic<uint64_t> droppedBacklogFrames_{ 0 };
-    std::atomic<uint64_t> droppedAwaitingKeyFrames_{ 0 };
     std::atomic<uint64_t> truncatedFrames_{ 0 };
     std::atomic<uint64_t> truncatedBytes_{ 0 };
     std::atomic<uint64_t> receivedFrames_{ 0 };

@@ -286,9 +286,6 @@ void ObRTPSink::afterGettingFrame(unsigned frameSize, unsigned numTruncatedBytes
         if(rtpReceiveBufferConfig_.mode == RTPReceiveMode::ProfileDropOldest && numTruncatedBytes != 0) {
             truncatedFrames_.fetch_add(1, std::memory_order_relaxed);
             truncatedBytes_.fetch_add(numTruncatedBytes, std::memory_order_relaxed);
-            if(rtpReceiveBufferConfig_.waitForKeyFrameAfterDrop && isCompressedVideo()) {
-                awaitingKeyFrame_.store(true, std::memory_order_relaxed);
-            }
             break;
         }
         utils::unusedVar(numTruncatedBytes);
@@ -310,9 +307,6 @@ void ObRTPSink::afterGettingFrame(unsigned frameSize, unsigned numTruncatedBytes
             }
             if(!appendCurrentNalToAccessUnit(frameSize, presentationTime)) {
                 recycleCurrentBuffer();
-                if(rtpReceiveBufferConfig_.waitForKeyFrameAfterDrop) {
-                    awaitingKeyFrame_.store(true, std::memory_order_relaxed);
-                }
                 break;
             }
 
@@ -321,14 +315,6 @@ void ObRTPSink::afterGettingFrame(unsigned frameSize, unsigned numTruncatedBytes
             recycleCurrentBuffer();
             if(!accessUnitComplete) {
                 break;
-            }
-
-            if(rtpReceiveBufferConfig_.mode == RTPReceiveMode::ProfileDropOldest && awaitingKeyFrame_.load(std::memory_order_relaxed)) {
-                if(!accessUnitKeyFrame_) {
-                    recycleAccessUnitBuffer();
-                    break;
-                }
-                awaitingKeyFrame_.store(false, std::memory_order_relaxed);
             }
 
             accessUnitBuffer_->setKeyFrame(accessUnitKeyFrame_);
@@ -365,13 +351,6 @@ void ObRTPSink::afterGettingFrame(unsigned frameSize, unsigned numTruncatedBytes
         currentBuffer_->setTimestamp(static_cast<uint64_t>(tsp));
         currentBuffer_->setKeyFrame(isKeyFrame(*currentBuffer_));
 
-        if(rtpReceiveBufferConfig_.mode == RTPReceiveMode::ProfileDropOldest && awaitingKeyFrame_.load(std::memory_order_relaxed)) {
-            if(!currentBuffer_->isKeyFrame()) {
-                droppedAwaitingKeyFrames_.fetch_add(1, std::memory_order_relaxed);
-                break;
-            }
-            awaitingKeyFrame_.store(false, std::memory_order_relaxed);
-        }
         currentBuffer_->setEnqueueSteadyTimeUs(utils::getSteadyTimeUs());
 
         {
@@ -410,9 +389,6 @@ Boolean ObRTPSink::continuePlaying() {
             outputRTPBufferQueue_.pop();
             if(rtpReceiveBufferConfig_.mode == RTPReceiveMode::ProfileDropOldest) {
                 droppedPoolExhaustionFrames_.fetch_add(1, std::memory_order_relaxed);
-                if(rtpReceiveBufferConfig_.waitForKeyFrameAfterDrop && isCompressedVideo()) {
-                    awaitingKeyFrame_.store(true, std::memory_order_relaxed);
-                }
             }
             if(rtpReceiveBufferConfig_.mode == RTPReceiveMode::Legacy) {
                 ++legacyPoolExhaustionDropsSinceLastLog_;
@@ -426,6 +402,11 @@ Boolean ObRTPSink::continuePlaying() {
                 }
             }
         }
+    }
+
+    if(!currentBuffer_) {
+        LOG_ERROR("RTSP receive buffer unavailable; cannot request next frame: stream={}", streamId_ ? streamId_ : "");
+        return False;
     }
 
     // Request the next frame of data from our input source.  "afterGettingFrame()" will get called later, when it arrives:
@@ -539,7 +520,6 @@ void ObRTPSink::outputFrameFunc() {
     auto lastStatsLog = std::chrono::steady_clock::now();
     uint64_t lastReportedDroppedPool     = 0;
     uint64_t lastReportedDroppedBacklog  = 0;
-    uint64_t lastReportedDroppedAwaitKey = 0;
     uint64_t lastReportedTruncatedFrames = 0;
     while(!destroy_) {
         std::shared_ptr<ObRTPBuffer> output;
@@ -560,19 +540,6 @@ void ObRTPSink::outputFrameFunc() {
                     discarded.emplace_back(outputRTPBufferQueue_.front());
                     outputRTPBufferQueue_.pop();
                     droppedBacklogFrames_.fetch_add(1, std::memory_order_relaxed);
-                    if(rtpReceiveBufferConfig_.waitForKeyFrameAfterDrop && isCompressedVideo()) {
-                        awaitingKeyFrame_.store(true, std::memory_order_relaxed);
-                    }
-                }
-                while(!outputRTPBufferQueue_.empty() && awaitingKeyFrame_.load(std::memory_order_relaxed)
-                      && !outputRTPBufferQueue_.front()->isKeyFrame()) {
-                    discarded.emplace_back(outputRTPBufferQueue_.front());
-                    outputRTPBufferQueue_.pop();
-                    droppedAwaitingKeyFrames_.fetch_add(1, std::memory_order_relaxed);
-                }
-                if(!outputRTPBufferQueue_.empty() && awaitingKeyFrame_.load(std::memory_order_relaxed)
-                   && outputRTPBufferQueue_.front()->isKeyFrame()) {
-                    awaitingKeyFrame_.store(false, std::memory_order_relaxed);
                 }
             }
 
@@ -673,19 +640,17 @@ void ObRTPSink::outputFrameFunc() {
            && std::chrono::steady_clock::now() - lastStatsLog >= std::chrono::seconds(5)) {
             const auto droppedPool     = droppedPoolExhaustionFrames_.load(std::memory_order_relaxed);
             const auto droppedBacklog  = droppedBacklogFrames_.load(std::memory_order_relaxed);
-            const auto droppedAwaitKey = droppedAwaitingKeyFrames_.load(std::memory_order_relaxed);
             const auto truncatedFrames = truncatedFrames_.load(std::memory_order_relaxed);
             if(droppedPool != lastReportedDroppedPool || droppedBacklog != lastReportedDroppedBacklog
-               || droppedAwaitKey != lastReportedDroppedAwaitKey || truncatedFrames != lastReportedTruncatedFrames) {
-                LOG_WARN("RTSP buffer stats: stream={}, received={}, delivered={}, droppedPool={}, droppedBacklog={}, droppedAwaitKey={}, "
+               || truncatedFrames != lastReportedTruncatedFrames) {
+                LOG_WARN("RTSP buffer stats: stream={}, received={}, delivered={}, droppedPool={}, droppedBacklog={}, "
                          "truncatedFrames={}, truncatedBytes={}, queuePeak={}, maxQueueDelayUs={}",
                          streamId_ ? streamId_ : "", receivedFrames_.load(std::memory_order_relaxed), deliveredFrames_.load(std::memory_order_relaxed),
-                         droppedPool, droppedBacklog, droppedAwaitKey, truncatedFrames,
+                         droppedPool, droppedBacklog, truncatedFrames,
                          truncatedBytes_.load(std::memory_order_relaxed), outputQueuePeak_.load(std::memory_order_relaxed),
                          maxQueueDelayUs_.load(std::memory_order_relaxed));
                 lastReportedDroppedPool     = droppedPool;
                 lastReportedDroppedBacklog  = droppedBacklog;
-                lastReportedDroppedAwaitKey = droppedAwaitKey;
                 lastReportedTruncatedFrames = truncatedFrames;
             }
             lastStatsLog = std::chrono::steady_clock::now();
