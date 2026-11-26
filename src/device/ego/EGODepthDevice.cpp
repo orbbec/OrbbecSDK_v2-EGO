@@ -326,7 +326,7 @@ void EGODepthDevice::initSensorList() {
                 [this, sensorType, frameProcessorComponent, camId]() {
                     auto demuxer = getComponentT<EGOStreamDemuxer>(OB_DEV_COMPONENT_EGODEPTH_COLOR_DEMUXER);
                     auto port    = demuxer->createVirtualPort(camId);
-                    auto sensor  = std::make_shared<EGOVideoSensor>(this, sensorType, port, OB_PROP_STOP_COLOR_STREAM_BOOL);
+                    auto sensor  = std::make_shared<EGOVideoSensor>(this, sensorType, port, OB_PROP_STOP_COLOR_STREAM_BOOL, true, false);
 
                     sensor->enableTimestampAnomalyDetection(false);
 
@@ -485,7 +485,7 @@ void EGODepthDevice::initSensorList() {
             OB_DEV_COMPONENT_COLOR_SENSOR,
             [this, singleColorPortInfo]() {
                 auto port   = getSourcePort(singleColorPortInfo);
-                auto sensor = std::make_shared<EGOVideoSensor>(this, OB_SENSOR_COLOR, port, OB_PROP_STOP_COLOR_STREAM_BOOL);
+                auto sensor = std::make_shared<EGOVideoSensor>(this, OB_SENSOR_COLOR, port, OB_PROP_STOP_COLOR_STREAM_BOOL, true, false);
 
                 sensor->enableTimestampAnomalyDetection(false);
 

@@ -5,6 +5,7 @@
 #include "EGODepthDepthWorkModeManager.hpp"
 #include "EGODepthPresetManager.hpp"
 #include "EGODepthStreamProfileFilter.hpp"
+#include "EGONetVideoSensor.hpp"
 #include "environment/EnvConfig.hpp"
 #include "stream/StreamProfileFactory.hpp"
 #include "sensor/video/VideoSensor.hpp"
@@ -253,7 +254,8 @@ void EGODepthNetDevice::registerNetVideoSensor(OBStreamType streamType, OBSensor
         sensorComponent,
         [this, portInfo, sensorType, frameProcessorComponent, isColorType]() {
             auto port   = getSourcePort(portInfo);
-            auto sensor = std::make_shared<VideoSensor>(this, sensorType, port);
+            // Enable EGO SEI parsing without changing the existing RTP access-unit path.
+            auto sensor = std::make_shared<EGONetVideoSensor>(this, sensorType, port, false, false);
             sensor->enableTimestampAnomalyDetection(false);
 
             if(isColorType) {

@@ -23,13 +23,23 @@ constexpr char kEgoSeiUuids[][kEgoSeiUuidSize + 1] = {
     "EGO-4B000000_0R,",
     "EGO-4B000000_LS,",
     "EGO-4B000000_RS,",
+    "EGO-D3B000000_L,",
+    "EGO-D3B000000_R,",
+    "EGO-D3B000000_U,",
+    "EGO-D3B000000_D,",
 };
 constexpr size_t kEgoSeiUuidCount = sizeof(kEgoSeiUuids) / sizeof(kEgoSeiUuids[0]);
 static_assert(kEgoSeiUuidCount <= 32, "UUID log mask supports at most 32 UUIDs");
 constexpr size_t  kMaxSeiPayloadSize = 1024;
 
-void logSeiUuid(const uint8_t *uuid, size_t uuidIndex, size_t payloadSize) {
-    const bool matched = uuidIndex < kEgoSeiUuidCount;
+bool isEgoSeiUuid(const uint8_t *uuid, size_t uuidIndex) {
+    // Keep the known UUIDs explicit, but also accept model-specific EGO UUIDs.
+    // EGODepth/EC130/UMI firmware can use a different camera suffix while
+    // retaining the EGO UUID namespace and the same key/value payload.
+    return uuidIndex < kEgoSeiUuidCount || (uuid[0] == 'E' && uuid[1] == 'G' && uuid[2] == 'O');
+}
+
+void logSeiUuid(const uint8_t *uuid, size_t uuidIndex, size_t payloadSize, bool matched) {
     if(matched) {
         // Log each supported UUID once per process, including when streams run concurrently.
         static std::atomic<uint32_t> loggedUuids{ 0 };
@@ -163,8 +173,9 @@ bool parseEgoPayload(RbspReader &reader, size_t payloadSize, EGOSeiMetadata *met
             break;
         }
     }
-    logSeiUuid(uuid, uuidIndex, payloadSize);
-    if(uuidIndex == kEgoSeiUuidCount) {
+    const bool matched = isEgoSeiUuid(uuid, uuidIndex);
+    logSeiUuid(uuid, uuidIndex, payloadSize, matched);
+    if(!matched) {
         skipBytes(reader, payloadSize - kEgoSeiUuidSize);
         return false;
     }
