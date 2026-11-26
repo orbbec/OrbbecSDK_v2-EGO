@@ -335,6 +335,8 @@ const ob_sdcard_upload_result *SdcardMultipartUploadPort::exchange(Operation ope
         httpSuffix = "background/cancel";
         usbOp      = "cancelUpload";
         break;
+    default:
+        THROW_INVALID_PARAM_EXCEPTION("Invalid SD-card multipart upload operation");
     }
     if(accessor_) {
         request["op"] = usbOp;
