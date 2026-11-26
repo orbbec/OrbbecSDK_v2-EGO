@@ -519,28 +519,14 @@ void ObRTPSink::recycleAccessUnitBuffer() {
 void ObRTPSink::outputFrameFunc() {
     auto lastStatsLog = std::chrono::steady_clock::now();
     uint64_t lastReportedDroppedPool     = 0;
-    uint64_t lastReportedDroppedBacklog  = 0;
     uint64_t lastReportedTruncatedFrames = 0;
     while(!destroy_) {
         std::shared_ptr<ObRTPBuffer> output;
-        std::vector<std::shared_ptr<ObRTPBuffer>> discarded;
         {
             std::unique_lock<std::mutex> lk(outputRTPBufferQueueMutex_);
             frameAvailableCv_.wait(lk, [&]() { return !outputRTPBufferQueue_.empty() || destroy_; });
             if(destroy_) {
                 break;
-            }
-
-            if(rtpReceiveBufferConfig_.mode == RTPReceiveMode::ProfileDropOldest) {
-                const uint64_t nowUs = utils::getSteadyTimeUs();
-                const uint64_t maxDelayUs = static_cast<uint64_t>(rtpReceiveBufferConfig_.maxReadyQueueDelayMs) * 1000ULL;
-                while(outputRTPBufferQueue_.size() > 1 && maxDelayUs != 0
-                      && nowUs > outputRTPBufferQueue_.front()->getEnqueueSteadyTimeUs()
-                      && nowUs - outputRTPBufferQueue_.front()->getEnqueueSteadyTimeUs() > maxDelayUs) {
-                    discarded.emplace_back(outputRTPBufferQueue_.front());
-                    outputRTPBufferQueue_.pop();
-                    droppedBacklogFrames_.fetch_add(1, std::memory_order_relaxed);
-                }
             }
 
             if(!outputRTPBufferQueue_.empty()) {
@@ -553,13 +539,6 @@ void ObRTPSink::outputFrameFunc() {
                         updateMaximum(maxQueueDelayUs_, nowUs - enqueuedUs);
                     }
                 }
-            }
-        }
-
-        if(!discarded.empty()) {
-            std::unique_lock<std::mutex> lk(reclaimedRTPBufferMutex_);
-            for(auto &buffer: discarded) {
-                reclaimedRTPBufferQueue_.push(buffer);
             }
         }
 
@@ -639,18 +618,15 @@ void ObRTPSink::outputFrameFunc() {
         if(rtpReceiveBufferConfig_.mode == RTPReceiveMode::ProfileDropOldest
            && std::chrono::steady_clock::now() - lastStatsLog >= std::chrono::seconds(5)) {
             const auto droppedPool     = droppedPoolExhaustionFrames_.load(std::memory_order_relaxed);
-            const auto droppedBacklog  = droppedBacklogFrames_.load(std::memory_order_relaxed);
             const auto truncatedFrames = truncatedFrames_.load(std::memory_order_relaxed);
-            if(droppedPool != lastReportedDroppedPool || droppedBacklog != lastReportedDroppedBacklog
-               || truncatedFrames != lastReportedTruncatedFrames) {
-                LOG_WARN("RTSP buffer stats: stream={}, received={}, delivered={}, droppedPool={}, droppedBacklog={}, "
+            if(droppedPool != lastReportedDroppedPool || truncatedFrames != lastReportedTruncatedFrames) {
+                LOG_WARN("RTSP buffer stats: stream={}, received={}, delivered={}, droppedPool={}, "
                          "truncatedFrames={}, truncatedBytes={}, queuePeak={}, maxQueueDelayUs={}",
                          streamId_ ? streamId_ : "", receivedFrames_.load(std::memory_order_relaxed), deliveredFrames_.load(std::memory_order_relaxed),
-                         droppedPool, droppedBacklog, truncatedFrames,
+                         droppedPool, truncatedFrames,
                          truncatedBytes_.load(std::memory_order_relaxed), outputQueuePeak_.load(std::memory_order_relaxed),
                          maxQueueDelayUs_.load(std::memory_order_relaxed));
                 lastReportedDroppedPool     = droppedPool;
-                lastReportedDroppedBacklog  = droppedBacklog;
                 lastReportedTruncatedFrames = truncatedFrames;
             }
             lastStatsLog = std::chrono::steady_clock::now();

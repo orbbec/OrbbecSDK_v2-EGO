@@ -193,7 +193,6 @@ private:
     const uint32_t maxFrameDataSize_;
 
     std::atomic<uint64_t> droppedPoolExhaustionFrames_{ 0 };
-    std::atomic<uint64_t> droppedBacklogFrames_{ 0 };
     std::atomic<uint64_t> truncatedFrames_{ 0 };
     std::atomic<uint64_t> truncatedBytes_{ 0 };
     std::atomic<uint64_t> receivedFrames_{ 0 };

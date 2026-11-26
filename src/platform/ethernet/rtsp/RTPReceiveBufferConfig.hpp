@@ -18,7 +18,6 @@ struct RTPReceiveBufferConfig {
     uint32_t       minBufferCount           = 4;
     uint32_t       maxPayloadBytes          = 0;
     uint64_t       perSinkMemoryBudgetBytes = 256ULL * 1024ULL * 1024ULL;
-    uint32_t       maxReadyQueueDelayMs     = 80;
     // When enabled, H.264/H.265 NAL units are accumulated and delivered
     // once per RTP access unit (RTP marker bit). Disabled by default to
     // preserve the existing per-callback delivery behavior.
