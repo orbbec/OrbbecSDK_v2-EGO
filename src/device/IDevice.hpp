@@ -11,7 +11,6 @@
 
 namespace libobsensor {
 class ISdcardFileServiceManager;
-class QualityReportManager;
 
 struct DeviceInfo {
     // identifier of the device
@@ -181,8 +180,6 @@ struct ob_device_t {
     // registration, even if disconnection removes it from the device registry.
     std::mutex sdcardUploadTaskListMutex;
     std::shared_ptr<libobsensor::ISdcardFileServiceManager> sdcardUploadTaskListManager;
-    std::mutex qualityReportExportMutex;
-    std::shared_ptr<libobsensor::QualityReportManager> qualityReportExportManager;
 };
 
 struct ob_device_info_t {

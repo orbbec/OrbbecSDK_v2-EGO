@@ -1146,8 +1146,6 @@ typedef enum {
      */
     OB_STRUCT_SCHEDULED_EXPOSURE_TIME = 1111,
 
-    /** Raw export of completed quality inspection JSON reports. */
-    OB_RAW_DATA_QUALITY_INSPECTION_REPORTS = 1112,
 
     /**
      * @brief File name used for firmware SD-card recordings.

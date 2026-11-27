@@ -26,7 +26,6 @@
 #include "property/CommonPropertyAccessors.hpp"
 #include "property/FilterPropertyAccessors.hpp"
 #include "component/fwlog/FirmwareLogManager.hpp"
-#include "component/QualityReportManager.hpp"
 #include "component/fwrecord/FwRecordProfileManager.hpp"
 #include "component/fwrecord/FwRecordingDirectoryManager.hpp"
 #include "component/fwrecord/RecordingSessionResultManager.hpp"
@@ -582,7 +581,6 @@ void EgoProNetDevice::initProperties() {
     propertyServer->registerProperty(OB_RAW_DATA_CONVERT_PARAMS, "r", "r", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_RAW_DATA_EXPORT_LOG, "r", "r", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_PROP_QUALITY_INSPECTION_ENABLED_BOOL, "rw", "rw", vendorPropertyAccessor);
-    propertyServer->registerProperty(OB_RAW_DATA_QUALITY_INSPECTION_REPORTS, "r", "r", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_PROP_COLOR_BITRATE_INT, "rw", "rw", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_PROP_COLOR_DYNAMIC_BITRATE_ENABLE_BOOL, "rw", "rw", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_PROP_COLOR_AE_MAX_EXPOSURE_INT, "rw", "rw", vendorPropertyAccessor);
@@ -645,7 +643,6 @@ void EgoProNetDevice::initProperties() {
 
     registerComponent(OB_DEV_COMPONENT_PROPERTY_SERVER, propertyServer, false);
     registerComponent(OB_DEV_COMPONENT_FW_LOG_MANAGER, [this]() { return std::make_shared<FirmwareLogManager>(this); });
-    registerComponent(OB_DEV_COMPONENT_QUALITY_REPORT_MANAGER, [this]() { return std::make_shared<QualityReportManager>(this); });
 
     // [EGO-WIP] The following commands send to port 8090 and crash the firmware TCP service.
     // Re-enable once firmware implements these properties.

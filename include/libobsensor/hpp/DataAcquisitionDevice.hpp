@@ -55,18 +55,6 @@ using SdcardUploadQuery = std::unique_ptr<ob_sdcard_upload_query, std::function<
 
 class DataAcquisitionDevice : public Device {
 public:
-    void startQualityReportExport(ob_quality_report_packet_callback callback, void *userData = nullptr) const {
-        ob_error *error = nullptr;
-        ob_device_start_quality_report_export(impl_, callback, userData, &error);
-        Error::handle(&error);
-    }
-
-    void stopQualityReportExport() const {
-        ob_error *error = nullptr;
-        ob_device_stop_quality_report_export(impl_, &error);
-        Error::handle(&error);
-    }
-
     /**
      * @brief Callback function for device direction key events.
      *
@@ -123,9 +111,6 @@ public:
         stopSdcardUploadTaskListNoThrow();
         stopFirmwareLogExportNoThrow();
         if(impl_) {
-            ob_error *error = nullptr;
-            ob_device_stop_quality_report_export(impl_, &error);
-            Error::handle(&error, false);
         }
     }
 

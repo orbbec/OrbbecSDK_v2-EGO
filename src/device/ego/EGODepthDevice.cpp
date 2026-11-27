@@ -34,7 +34,6 @@
 #include "property/FilterPropertyAccessors.hpp"
 #include "component/property/InternalProperty.hpp"
 #include "component/fwlog/FirmwareLogManager.hpp"
-#include "component/QualityReportManager.hpp"
 #include "component/fwrecord/FwRecordProfileManager.hpp"
 #include "EGOStreamStrategy.hpp"
 #include "component/fwrecord/FwRecordingDirectoryManager.hpp"
@@ -788,7 +787,6 @@ void EGODepthDevice::initProperties() {
         propertyServer->registerProperty(OB_RAW_DATA_IMU_CALIB_YAML, "r", "r", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_RAW_DATA_EXPORT_LOG, "r", "r", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_PROP_QUALITY_INSPECTION_ENABLED_BOOL, "rw", "rw", vendorPropertyAccessor);
-        propertyServer->registerProperty(OB_RAW_DATA_QUALITY_INSPECTION_REPORTS, "r", "r", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_RAW_DATA_DEVICE_EXTENSION_INFORMATION, "", "r", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_PROP_COLOR_BITRATE_INT, "rw", "rw", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_PROP_COLOR_DYNAMIC_BITRATE_ENABLE_BOOL, "rw", "rw", vendorPropertyAccessor);
@@ -841,7 +839,6 @@ void EGODepthDevice::initProperties() {
 
     registerComponent(OB_DEV_COMPONENT_PROPERTY_SERVER, propertyServer, false);
     registerComponent(OB_DEV_COMPONENT_FW_LOG_MANAGER, [this]() { return std::make_shared<FirmwareLogManager>(this); });
-    registerComponent(OB_DEV_COMPONENT_QUALITY_REPORT_MANAGER, [this]() { return std::make_shared<QualityReportManager>(this); });
 
     if(propertyServer->isPropertySupported(OB_PROP_DEVICE_COMMUNICATION_TYPE_INT, PROP_OP_WRITE, PROP_ACCESS_INTERNAL)) {
         propertyServer->setPropertyValueT(OB_PROP_DEVICE_COMMUNICATION_TYPE_INT, OB_COMM_USB);

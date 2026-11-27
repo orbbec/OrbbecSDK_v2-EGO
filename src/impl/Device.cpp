@@ -37,7 +37,6 @@
 #include "component/fwrecord/RecordingSessionResultManager.hpp"
 #include "ICustomMetadataManager.hpp"
 #include "component/fwlog/FirmwareLogManager.hpp"
-#include "component/QualityReportManager.hpp"
 #include "component/audio/IAudioPlayer.hpp"
 #include "component/httpfileservice/ISdcardFileServiceManager.hpp"
 #include "component/httpfileservice/SdcardMultipartUploadPort.hpp"
@@ -564,17 +563,8 @@ ob_device *ob_device_list_get_device_by_uid_ex(const ob_device_list *list, const
 }
 HANDLE_EXCEPTIONS_AND_RETURN(nullptr, list, uid, accessMode)
 
-static void stopQualityReportExportForHandle(ob_device *device) {
-    std::lock_guard<std::mutex> lock(device->qualityReportExportMutex);
-    if(device->qualityReportExportManager) {
-        device->qualityReportExportManager->stop();
-        device->qualityReportExportManager.reset();
-    }
-}
-
 void ob_delete_device(ob_device *device, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);
-    stopQualityReportExportForHandle(device);
     std::shared_ptr<libobsensor::ISdcardFileServiceManager> taskListManager;
     {
         std::lock_guard<std::mutex> lock(device->sdcardUploadTaskListMutex);
@@ -1625,30 +1615,6 @@ void ob_device_set_raw_data(ob_device *device, ob_property_id property_id, const
     propertyServer->setRawData(property_id, rawData, libobsensor::PROP_ACCESS_USER);
 }
 HANDLE_EXCEPTIONS_NO_RETURN(device, property_id, data, data_size)
-
-void ob_device_start_quality_report_export(ob_device *device, ob_quality_report_packet_callback callback,
-                                            void *user_data, ob_error **error) BEGIN_API_CALL {
-    VALIDATE_NOT_NULL(device);
-    VALIDATE_NOT_NULL(callback);
-    std::lock_guard<std::mutex> lock(device->qualityReportExportMutex);
-    if(device->qualityReportExportManager) {
-        THROW_RESOURCE_BUSY_EXCEPTION("Stop the current quality report export before starting another one");
-    }
-    auto manager = device->device->getComponentT<libobsensor::QualityReportManager>(libobsensor::OB_DEV_COMPONENT_QUALITY_REPORT_MANAGER, false);
-    if(!manager) {
-        THROW_UNSUPPORTED_OPERATION_EXCEPTION("Quality report export is not supported by this device");
-    }
-    manager->start(callback, user_data);
-    // Keep the worker reachable even if disconnect clears the device's component registry.
-    device->qualityReportExportManager = manager.get();
-}
-HANDLE_EXCEPTIONS_NO_RETURN(device, user_data)
-
-void ob_device_stop_quality_report_export(ob_device *device, ob_error **error) BEGIN_API_CALL {
-    VALIDATE_NOT_NULL(device);
-    stopQualityReportExportForHandle(device);
-}
-HANDLE_EXCEPTIONS_NO_RETURN(device)
 
 void ob_device_start_firmware_log_export(ob_device *device, ob_fw_log_packet_callback callback, void *user_data, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);
