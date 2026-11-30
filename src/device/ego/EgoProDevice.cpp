@@ -37,6 +37,8 @@
 #include "component/fwrecord/RecordingSessionResultManager.hpp"
 #include "component/custommetadata/CustomMetadataManager.hpp"
 #include "component/timezone/HostTimeInfoManager.hpp"
+#include "component/usbfileservice/UsbFileServiceManager.hpp"
+#include "component/httpfileservice/SdcardMultipartUploadPort.hpp"
 #include "common/DeviceSeriesInfo.hpp"
 
 #include "FilterFactory.hpp"
@@ -81,6 +83,18 @@ void EgoProDevice::init() {
 
     fetchDeviceInfo();
     fetchExtensionInfo();
+
+    if(getFirmwareVersionInt() >= 10116) {
+        auto accessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR, false).get();
+        if(accessor) {
+            registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, accessor]() {
+                return std::make_shared<UsbFileServiceManager>(this, accessor, true);
+            });
+            registerComponent(OB_DEV_COMPONENT_SDCARD_MULTIPART_UPLOAD, [this, accessor]() {
+                return std::make_shared<SdcardMultipartUploadPort>(this, accessor);
+            });
+        }
+    }
 
     if(getFirmwareVersionInt() >= 10008) {
         auto algParamManager = std::make_shared<DataAcquisitionAlgParamManager>(this);
