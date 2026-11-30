@@ -11,6 +11,7 @@
 #include "sensor/imu/ImuStreamer.hpp"
 #include "sensor/imu/AccelSensor.hpp"
 #include "sensor/imu/GyroSensor.hpp"
+#include "hid/DirectionKeyService.hpp"
 #include "hid/EgoStateService.hpp"
 #include "hid/SharedDataStreamPort.hpp"
 
@@ -52,6 +53,8 @@
 namespace libobsensor {
 
 namespace {
+constexpr uint16_t wristHub1Pid = 0x1214;
+
 #if defined(BUILD_NET_PAL)
 constexpr uint32_t wristVendorConnectTimeoutMs = 2000;
 constexpr uint32_t wristVendorCommTimeoutMs    = 5000;
@@ -330,6 +333,13 @@ void WristNetDevice::initSensorList() {
                                                               std::make_shared<ImuCalculatorBMI088>());
             return imuStreamer;
         });
+
+        if(enumInfo_->getPid() == wristHub1Pid) {
+            registerComponent(OB_DEV_COMPONENT_DIRECTION_KEY_SERVICE, [this]() {
+                auto sharedHidPort = getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM);
+                return std::make_shared<DirectionKeyService>(this, sharedHidPort->createClientPort());
+            });
+        }
 
         registerComponent(OB_DEV_COMPONENT_EGO_STATE_SERVICE, [this]() {
             auto sharedHidPort = getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM);
