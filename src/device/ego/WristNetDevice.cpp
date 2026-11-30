@@ -86,6 +86,7 @@ WristNetDevice::WristNetDevice(const std::shared_ptr<const IDeviceEnumInfo> &inf
 WristNetDevice::~WristNetDevice() noexcept {}
 
 void WristNetDevice::init() {
+    const bool isWristHub1 = enumInfo_->getPid() == wristHub1Pid;
     initProperties();
 
     fetchDeviceInfo();
@@ -95,7 +96,7 @@ void WristNetDevice::init() {
         auto fwRecordingTextPropertyAccessor = std::make_shared<FwRecordingDirectoryManager>(this, vendorPropertyAccessor.get());
         propertyServer->registerProperty(OB_STRUCT_FW_RECORDING_DIRECTORY, "rw", "rw", fwRecordingTextPropertyAccessor);
         propertyServer->registerProperty(OB_PROP_RECORDING_BUTTON_USE_CONFIGURED_DIRECTORY_BOOL, "rw", "rw", fwRecordingTextPropertyAccessor);
-        if(getFirmwareVersionInt() >= 10108) {  // Firmware 1.1.8 and newer
+        if(isWristHub1 || getFirmwareVersionInt() >= 10108) {
             propertyServer->registerProperty(OB_STRUCT_FW_RECORDING_FILE_NAME, "rw", "rw", fwRecordingTextPropertyAccessor);
         }
     }
@@ -106,7 +107,7 @@ void WristNetDevice::init() {
 
         fetchAllVideoStreamProfileList();
 
-        if(getFirmwareVersionInt() >= 10109) {
+        if(isWristHub1 || getFirmwareVersionInt() >= 10109) {
             auto algParamManager = std::make_shared<DataAcquisitionAlgParamManager>(this);
             registerComponent(OB_DEV_COMPONENT_ALG_PARAM_MANAGER, algParamManager);
         }
@@ -117,18 +118,18 @@ void WristNetDevice::init() {
         registerComponent(OB_DEV_COMPONENT_FW_RECORD_PROFILE_MANAGER, [this]() { return std::make_shared<FwRecordProfileManager>(this); });
 
         // SD-card HTTP file service (port 8080) — requires firmware >= 1.1.8
-        if(getFirmwareVersionInt() >= 10108) {
+        if(isWristHub1 || getFirmwareVersionInt() >= 10108) {
             auto netPortInfo = std::dynamic_pointer_cast<const NetSourcePortInfo>(enumInfo_->getSourcePortInfoList().front());
             if(netPortInfo) {
                 const auto deviceIp = netPortInfo->address;
-                if(getFirmwareVersionInt() >= SdcardMultipartUploadPort::minimumFirmwareVersion) {
+                if(isWristHub1 || getFirmwareVersionInt() >= SdcardMultipartUploadPort::minimumFirmwareVersion) {
                     registerComponent(OB_DEV_COMPONENT_SDCARD_MULTIPART_UPLOAD, [this, deviceIp]() {
                         return std::make_shared<SdcardMultipartUploadPort>(this, deviceIp);
                     });
                 }
-                registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, deviceIp]() {
+                registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, deviceIp, isWristHub1]() {
                     UploadPolicy policy;
-                    policy.firmwareQueueSupported = getFirmwareVersionInt() >= 10210;
+                    policy.firmwareQueueSupported = isWristHub1 || getFirmwareVersionInt() >= 10210;
                     LOG_INFO("WristNetDevice: firmware={}, upload queue policy={} (firmware queue requires >= 1.2.10)",
                              deviceInfo_->fwVersion_, policy.firmwareQueueSupported ? "firmware" : "legacy SDK (2 slots)");
                     return std::make_shared<HttpFileServiceManager>(this, deviceIp, policy);
@@ -178,7 +179,7 @@ void WristNetDevice::init() {
         propertyServer->registerProperty(OB_STRUCT_DEVICE_MODEL_TYPE, "r", "r", vendorPropertyAccessor.get());
     }
 
-    if(getFirmwareVersionInt() > 10102) {
+    if(isWristHub1 || getFirmwareVersionInt() > 10102) {
         auto propertyServer = getPropertyServer();
         auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
         propertyServer->registerProperty(OB_STRUCT_EGO_STATE_REPORT, "r", "r", vendorAccessor.get());
@@ -187,20 +188,20 @@ void WristNetDevice::init() {
                           std::make_shared<RecordingSessionResultManager>(this, vendorAccessor.get()));
     }
 
-    if(getFirmwareVersionInt() >= 10109) {
+    if(isWristHub1 || getFirmwareVersionInt() >= 10109) {
         auto propertyServer = getPropertyServer();
         auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
         propertyServer->registerProperty(OB_STRUCT_MULTI_DEVICE_SYNC_CONFIG, "rw", "rw", vendorAccessor.get());
         registerComponent(OB_DEV_COMPONENT_DEVICE_SYNC_CONFIGURATOR, std::make_shared<DeviceSyncConfigurator>(this, wristSupportedSyncModes));
     }
 
-    if(getFirmwareVersionInt() >= 10202) {
+    if(isWristHub1 || getFirmwareVersionInt() >= 10202) {
         auto propertyServer = getPropertyServer();
         auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
         propertyServer->registerProperty(OB_PROP_RECORDING_TASK_MARKER_BOOL, "w", "w", vendorAccessor.get());
     }
 
-    if(getFirmwareVersionInt() >= 10207) {
+    if(isWristHub1 || getFirmwareVersionInt() >= 10207) {
         auto propertyServer = getPropertyServer();
         auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
         propertyServer->registerProperty(OB_PROP_FW_RECORDING_AUDIO_ENABLE_BOOL, "rw", "rw", vendorAccessor.get());

@@ -76,6 +76,7 @@ WristDevice::WristDevice(const std::shared_ptr<const IDeviceEnumInfo> &info) : D
 WristDevice::~WristDevice() noexcept {}
 
 void WristDevice::init() {
+    const bool isWristHub1 = enumInfo_->getPid() == 0x1214;
     initSensorList();
     initProperties();
 
@@ -86,14 +87,14 @@ void WristDevice::init() {
         auto fwRecordingTextPropertyAccessor = std::make_shared<FwRecordingDirectoryManager>(this, vendorPropertyAccessor.get());
         propertyServer->registerProperty(OB_STRUCT_FW_RECORDING_DIRECTORY, "rw", "rw", fwRecordingTextPropertyAccessor);
         propertyServer->registerProperty(OB_PROP_RECORDING_BUTTON_USE_CONFIGURED_DIRECTORY_BOOL, "rw", "rw", fwRecordingTextPropertyAccessor);
-        if(getFirmwareVersionInt() >= 10108) {  // Firmware 1.1.8 and newer
+        if(isWristHub1 || getFirmwareVersionInt() >= 10108) {
             propertyServer->registerProperty(OB_STRUCT_FW_RECORDING_FILE_NAME, "rw", "rw", fwRecordingTextPropertyAccessor);
         }
     }
     registerRecoveryModeProperty();
     fetchExtensionInfo();
 
-    if(getFirmwareVersionInt() >= 10109) {
+    if(isWristHub1 || getFirmwareVersionInt() >= 10109) {
         auto algParamManager = std::make_shared<DataAcquisitionAlgParamManager>(this);
         registerComponent(OB_DEV_COMPONENT_ALG_PARAM_MANAGER, algParamManager);
     }
@@ -122,7 +123,7 @@ void WristDevice::init() {
         propertyServer->registerProperty(OB_STRUCT_DEVICE_MODEL_TYPE, "r", "r", vendorPropertyAccessor.get());
     }
 
-    if(getFirmwareVersionInt() > 10102) {
+    if(isWristHub1 || getFirmwareVersionInt() > 10102) {
         auto propertyServer = getPropertyServer();
         auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
         propertyServer->registerProperty(OB_STRUCT_EGO_STATE_REPORT, "r", "r", vendorAccessor.get());
@@ -131,20 +132,20 @@ void WristDevice::init() {
                           std::make_shared<RecordingSessionResultManager>(this, vendorAccessor.get()));
     }
 
-    if(getFirmwareVersionInt() >= 10109) {
+    if(isWristHub1 || getFirmwareVersionInt() >= 10109) {
         auto propertyServer = getPropertyServer();
         auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
         propertyServer->registerProperty(OB_STRUCT_MULTI_DEVICE_SYNC_CONFIG, "rw", "rw", vendorAccessor.get());
         registerComponent(OB_DEV_COMPONENT_DEVICE_SYNC_CONFIGURATOR, std::make_shared<DeviceSyncConfigurator>(this, wristSupportedSyncModes));
     }
 
-    if(getFirmwareVersionInt() >= 10202) {
+    if(isWristHub1 || getFirmwareVersionInt() >= 10202) {
         auto propertyServer = getPropertyServer();
         auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
         propertyServer->registerProperty(OB_PROP_RECORDING_TASK_MARKER_BOOL, "w", "w", vendorAccessor.get());
     }
 
-    if(getFirmwareVersionInt() >= SdcardMultipartUploadPort::minimumFirmwareVersion) {
+    if(isWristHub1 || getFirmwareVersionInt() >= SdcardMultipartUploadPort::minimumFirmwareVersion) {
         auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR, false);
         if(vendorAccessor) {
             auto accessor = vendorAccessor.get();
@@ -154,12 +155,12 @@ void WristDevice::init() {
         }
     }
 
-    if(getFirmwareVersionInt() >= 10206) {
+    if(isWristHub1 || getFirmwareVersionInt() >= 10206) {
         auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR, false);
         if(vendorAccessor) {
             auto vendorAccessorPtr = vendorAccessor.get();
-            registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, vendorAccessorPtr]() {
-                const bool firmwareQueueSupported = getFirmwareVersionInt() >= 10210;
+            registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, vendorAccessorPtr, isWristHub1]() {
+                const bool firmwareQueueSupported = isWristHub1 || getFirmwareVersionInt() >= 10210;
                 LOG_INFO("WristDevice: firmware={}, upload queue policy={} (firmware queue requires >= 1.2.10)",
                          deviceInfo_->fwVersion_, firmwareQueueSupported ? "firmware" : "legacy SDK (2 slots)");
                 return std::make_shared<UsbFileServiceManager>(this, vendorAccessorPtr, firmwareQueueSupported);
@@ -167,7 +168,7 @@ void WristDevice::init() {
         }
     }
 
-    if(getFirmwareVersionInt() >= 10207) {
+    if(isWristHub1 || getFirmwareVersionInt() >= 10207) {
         auto propertyServer = getPropertyServer();
         auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
         propertyServer->registerProperty(OB_PROP_FW_RECORDING_AUDIO_ENABLE_BOOL, "rw", "rw", vendorAccessor.get());
