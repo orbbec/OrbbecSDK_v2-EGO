@@ -56,7 +56,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
-#include <unordered_map>
+#include <unordered_map>   
 #include <vector>
 
 // ── Tencent COS V5 pre-signing ────────────────────────────────────────────
@@ -500,7 +500,7 @@ int main() try {
             if(type && std::string(type).compare(0, 3, "USB") == 0) {
                 rawDevice = deviceList->getDevice(index);
                 std::cout << "Using USB device: " << deviceList->getName(index)
-                          << " (" << type << "; SD-card file service requires firmware 1.2.6+)." << std::endl;
+                          << " (" << type << "; firmware " << rawDevice->getDeviceInfo()->getFirmwareVersion() << ")." << std::endl;
                 break;
             }
         }
@@ -516,7 +516,8 @@ int main() try {
             return EXIT_FAILURE;
         }
         rawDevice = context.createNetDevice(ip.c_str(), kDefaultDevicePort);
-        std::cout << "Connected to network device " << ip << ':' << kDefaultDevicePort << std::endl;
+        std::cout << "Connected to network device " << ip << ':' << kDefaultDevicePort
+                  << " (firmware " << rawDevice->getDeviceInfo()->getFirmwareVersion() << ")." << std::endl;
     }
     else {
         std::cerr << "Unknown connection mode. Use u or n." << std::endl;
