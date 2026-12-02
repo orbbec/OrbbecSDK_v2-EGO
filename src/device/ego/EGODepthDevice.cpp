@@ -37,6 +37,8 @@
 #include "component/fwrecord/FwRecordProfileManager.hpp"
 #include "EGOStreamStrategy.hpp"
 #include "component/fwrecord/FwRecordingDirectoryManager.hpp"
+#include "component/usbfileservice/UsbFileServiceManager.hpp"
+#include "component/httpfileservice/SdcardMultipartUploadPort.hpp"
 #include "component/custommetadata/CustomMetadataManager.hpp"
 #include "component/timezone/HostTimeInfoManager.hpp"
 #include "common/DeviceSeriesInfo.hpp"
@@ -141,6 +143,22 @@ void EGODepthDevice::init() {
     auto propertyServer         = getPropertyServer();
     auto vendorPropertyAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
     propertyServer->registerProperty(OB_STRUCT_DEVICE_MODEL_TYPE, "r", "r", vendorPropertyAccessor.get());
+
+    // SD-card file query/list/delete, upload-to-URL, and background multipart
+    // upload are available on EgoDepth USB firmware >= 1.1.6. USB download to a
+    // local host file is unsupported; uploads are performed by the device to a URL.
+    // Use the SDK's legacy two-slot upload queue until EgoDepth firmware queue
+    // support has been explicitly confirmed for this product line.
+    if(getFirmwareVersionInt() >= 10106) {
+        auto vendorAccessor = vendorPropertyAccessor.get();
+        registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, vendorAccessor]() {
+            LOG_INFO("EGODepthDevice: firmware={}, upload queue policy=legacy SDK (2 slots)", deviceInfo_->fwVersion_);
+            return std::make_shared<UsbFileServiceManager>(this, vendorAccessor, false);
+        });
+        registerComponent(OB_DEV_COMPONENT_SDCARD_MULTIPART_UPLOAD, [this, vendorAccessor]() {
+            return std::make_shared<SdcardMultipartUploadPort>(this, vendorAccessor);
+        });
+    }
 
     fixSensorList();
 }
