@@ -2,7 +2,7 @@
 // Licensed under the MIT License.
 
 #include "EGO6BNetDevice.hpp"
-#include "DataAcquisitionAlgParamManager.hpp"
+#include "EGODepthDepthWorkModeManager.hpp"
 #include "EGOStreamStrategy.hpp"
 #include "EGONetVideoSensor.hpp"
 #include "environment/EnvConfig.hpp"
@@ -11,6 +11,8 @@
 #include "sensor/imu/ImuStreamer.hpp"
 #include "sensor/imu/AccelSensor.hpp"
 #include "sensor/imu/GyroSensor.hpp"
+#include "sensor/imu/MagSensor.hpp"
+#include "sensor/imu/MagStreamer.hpp"
 #include "sensor/audio/AudioSensor.hpp"
 #include "hid/EgoStateService.hpp"
 #include "hid/BatteryInfoService.hpp"
@@ -32,6 +34,7 @@
 #include "component/custommetadata/CustomMetadataManager.hpp"
 #include "component/timezone/HostTimeInfoManager.hpp"
 #include "component/httpfileservice/HttpFileServiceManager.hpp"
+#include "component/httpfileservice/SdcardMultipartUploadPort.hpp"
 #include "common/DeviceSeriesInfo.hpp"
 
 #include "FilterFactory.hpp"
@@ -42,8 +45,7 @@
 #include "utils/Utils.hpp"
 
 #include "firmwareupdater/FirmwareUpdater.hpp"
-#include "monitor/EgoDeviceMonitor.hpp"
-#include "monitor/DeviceActivityRecorder.hpp"
+#include "monitor/DeviceMonitor.hpp"
 
 #if defined(BUILD_NET_PAL)
 #include "ethernet/RTSPStreamPort.hpp"
@@ -74,6 +76,7 @@ std::shared_ptr<const StreamProfile> normalizeH265AliasProfile(const std::shared
 
 EGO6BNetDevice::EGO6BNetDevice(const std::shared_ptr<const IDeviceEnumInfo> &info) : DeviceBase(info) {
     init();
+    checkAndStartHeartbeat();
     LOG_DEBUG("EGOProNetDevice Construct.....");
 }
 
@@ -84,6 +87,9 @@ EGO6BNetDevice::~EGO6BNetDevice() noexcept {
 void EGO6BNetDevice::init() {
     initProperties();
 
+    // EGO6B network supports depth work-mode switching, but intentionally does not expose Preset management.
+    registerComponent(OB_DEV_COMPONENT_DEPTH_WORK_MODE_MANAGER, std::make_shared<EGODepthDepthWorkModeManager>(this));
+
     fetchDeviceInfo();
     fetchExtensionInfo();
 
@@ -92,32 +98,25 @@ void EGO6BNetDevice::init() {
 
         fetchAllVideoStreamProfileList();
 
-        if(getFirmwareVersionInt() >= 10008) {
-            auto algParamManager = std::make_shared<DataAcquisitionAlgParamManager>(this);
-            registerComponent(OB_DEV_COMPONENT_ALG_PARAM_MANAGER, algParamManager);
-        }
-        
         deviceTimeFreq_ = 1000000;
         auto deviceClockSynchronizer = std::make_shared<DeviceClockSynchronizer>(this, deviceTimeFreq_, deviceTimeFreq_);
         registerComponent(OB_DEV_COMPONENT_DEVICE_CLOCK_SYNCHRONIZER, deviceClockSynchronizer);
         registerComponent(OB_DEV_COMPONENT_FW_RECORD_PROFILE_MANAGER, [this]() { return std::make_shared<FwRecordProfileManager>(this); });
 
-        // SD-card HTTP file service (port 8080) requires firmware >= 1.1.1.
-        if(getFirmwareVersionInt() >= 10101) {
-            auto netPortInfo = std::dynamic_pointer_cast<const NetSourcePortInfo>(enumInfo_->getSourcePortInfoList().front());
-            if(netPortInfo) {
-                const auto deviceIp = netPortInfo->address;
-                registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, deviceIp]() {
-                    return std::make_shared<HttpFileServiceManager>(this, deviceIp);
-                });
-            }
-            else {
-                LOG_WARN("EGO6BNetDevice: HTTP file service unavailable — network port info is missing");
-            }
+        auto netPortInfo = std::dynamic_pointer_cast<const NetSourcePortInfo>(enumInfo_->getSourcePortInfoList().front());
+        if(netPortInfo) {
+            const auto deviceIp = netPortInfo->address;
+            registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, deviceIp]() {
+                UploadPolicy uploadPolicy;
+                uploadPolicy.firmwareQueueSupported = true;
+                return std::make_shared<HttpFileServiceManager>(this, deviceIp, uploadPolicy);
+            });
+            registerComponent(OB_DEV_COMPONENT_SDCARD_MULTIPART_UPLOAD, [this, deviceIp]() {
+                return std::make_shared<SdcardMultipartUploadPort>(this, deviceIp);
+            });
         }
         else {
-            LOG_DEBUG("EGO6BNetDevice: HTTP file service is not supported by this firmware (requires >= 1.1.1, got {})",
-                      deviceInfo_->fwVersion_);
+            LOG_WARN("EGO6BNetDevice: HTTP file service unavailable — network port info is missing");
         }
     }
 
@@ -128,29 +127,18 @@ void EGO6BNetDevice::init() {
         return firmwareUpdater;
     });
 
-    registerComponent(
-        OB_DEV_COMPONENT_DEVICE_ACTIVITY_RECORDER,
-        [this]() {
-            std::shared_ptr<DeviceActivityRecorder> activityRecorder;
-            TRY_EXECUTE({ activityRecorder = std::make_shared<DeviceActivityRecorder>(this); })
-            return activityRecorder;
-        },
-        false);
-
     auto hostTimeInfoManager = std::make_shared<HostTimeInfoManager>(this);
     registerComponent(OB_DEV_COMPONENT_HOST_TIME_INFO_MANAGER, hostTimeInfoManager);
     BEGIN_TRY_EXECUTE({ hostTimeInfoManager->setHostTimeInfoToDevice(); })
     CATCH_EXCEPTION_AND_EXECUTE({ LOG_WARN("Failed to initialize host time information for EGO Pro network device"); })
 
-    if(getFirmwareVersionInt() >= 10004) {
-        auto propertyServer         = getPropertyServer();
-        auto vendorPropertyAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
-        propertyServer->registerProperty(OB_STRUCT_DEVICE_MODEL_TYPE, "r", "r", vendorPropertyAccessor.get());
-        propertyServer->registerProperty(OB_STRUCT_EGO_STATE_REPORT, "r", "r", vendorPropertyAccessor.get());
-        propertyServer->registerProperty(OB_STRUCT_RECORDING_SESSION_RESULT, "", "rw", vendorPropertyAccessor.get());
-        registerComponent(OB_DEV_COMPONENT_RECORDING_SESSION_RESULT_MANAGER,
-                          std::make_shared<RecordingSessionResultManager>(this, vendorPropertyAccessor.get()));
-    }
+    auto propertyServer         = getPropertyServer();
+    auto vendorPropertyAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
+    propertyServer->registerProperty(OB_STRUCT_DEVICE_MODEL_TYPE, "r", "r", vendorPropertyAccessor.get());
+    propertyServer->registerProperty(OB_STRUCT_EGO_STATE_REPORT, "r", "r", vendorPropertyAccessor.get());
+    propertyServer->registerProperty(OB_STRUCT_RECORDING_SESSION_RESULT, "", "rw", vendorPropertyAccessor.get());
+    registerComponent(OB_DEV_COMPONENT_RECORDING_SESSION_RESULT_MANAGER,
+                      std::make_shared<RecordingSessionResultManager>(this, vendorPropertyAccessor.get()));
 }
 
 void EGO6BNetDevice::fetchDeviceInfo() {
@@ -354,8 +342,6 @@ void EGO6BNetDevice::initSensorList() {
         });
 
         registerComponent(OB_DEV_COMPONENT_IMU_STREAMER, [this, imuPortInfo]() {
-            // No correction filter is applied in the streamer path; intrinsics/extrinsics are
-            // bound by DataAcquisitionAlgParamManager when stream profiles are created.
             auto sharedHidPort  = getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM);
             auto dataStreamPort = sharedHidPort->createClientPort();
 
@@ -363,6 +349,10 @@ void EGO6BNetDevice::initSensorList() {
 
             auto imuStreamer = std::make_shared<ImuStreamer>(this, dataStreamPort, std::vector<std::shared_ptr<IFilter>>{}, decoder);
             return imuStreamer;
+        });
+        registerComponent(OB_DEV_COMPONENT_MAG_STREAMER, [this]() {
+            auto sharedHidPort = getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM);
+            return std::make_shared<MagStreamer>(this, sharedHidPort->createClientPort());
         });
 
         registerComponent(OB_DEV_COMPONENT_EGO_STATE_SERVICE, [this]() {
@@ -415,6 +405,19 @@ void EGO6BNetDevice::initSensorList() {
             },
             true);
         registerSensorPortInfo(OB_SENSOR_GYRO, imuPortInfo);
+
+        registerComponent(
+            OB_DEV_COMPONENT_MAG_SENSOR,
+            [this, imuPortInfo]() {
+                auto port     = getSourcePort(imuPortInfo);
+                auto streamer = getComponentT<MagStreamer>(OB_DEV_COMPONENT_MAG_STREAMER);
+                auto sensor   = std::make_shared<MagSensor>(this, port, streamer.get(), true);
+                sensor->enableTimestampAnomalyDetection(false);
+                initSensorStreamProfile(sensor);
+                return sensor;
+            },
+            true);
+        registerSensorPortInfo(OB_SENSOR_MAG, imuPortInfo);
     }
 }
 
@@ -449,7 +452,7 @@ void EGO6BNetDevice::initProperties() {
     });
 
     registerComponent(OB_DEV_COMPONENT_DEVICE_MONITOR, [this, sourcePort]() {
-        return std::make_shared<EgoDeviceMonitor>(this, sourcePort);
+        return std::make_shared<DeviceMonitor>(this, sourcePort);
     });
 
     // color controls (apply to both left/right RGB)
@@ -486,13 +489,18 @@ void EGO6BNetDevice::initProperties() {
     propertyServer->registerProperty(OB_STRUCT_GET_GYRO_PRESETS_FULL_SCALE_LIST, "", "r", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_PROP_ACCEL_SWITCH_BOOL, "", "rw", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_PROP_GYRO_SWITCH_BOOL, "", "rw", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_PROP_MAG_ODR_INT, "rw", "rw", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_PROP_MAG_FULL_SCALE_INT, "rw", "rw", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_STRUCT_GET_MAG_PRESETS_ODR_LIST, "", "r", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_STRUCT_GET_MAG_PRESETS_FULL_SCALE_LIST, "", "r", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_PROP_MAG_SWITCH_BOOL, "", "rw", vendorPropertyAccessor);
     // propertyServer->registerProperty(OB_RAW_DATA_IMU_CALIB_PARAM, "", "rw", vendorPropertyAccessor);
     // propertyServer->registerProperty(OB_RAW_DATA_ALIGN_CALIB_PARAM, "", "r", vendorPropertyAccessor);
 
     propertyServer->registerProperty(OB_RAW_DATA_ALIGN_CALIB_YAML, "r", "r", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_RAW_DATA_IMU_CALIB_YAML, "r", "r", vendorPropertyAccessor);
-    propertyServer->registerProperty(OB_RAW_DATA_CONVERT_PARAMS, "r", "r", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_RAW_DATA_EXPORT_LOG, "r", "r", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_RAW_DATA_DEVICE_EXTENSION_INFORMATION, "", "r", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_PROP_QUALITY_INSPECTION_ENABLED_BOOL, "rw", "rw", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_PROP_COLOR_BITRATE_INT, "rw", "rw", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_PROP_COLOR_DYNAMIC_BITRATE_ENABLE_BOOL, "rw", "rw", vendorPropertyAccessor);
@@ -501,8 +509,18 @@ void EGO6BNetDevice::initProperties() {
     propertyServer->registerProperty(OB_PROP_DEPTH_AUTO_EXPOSURE_PRIORITY_INT, "rw", "rw", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_PROP_DEPTH_EXPOSURE_INT, "rw", "rw", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_PROP_DEPTH_GAIN_INT, "rw", "rw", vendorPropertyAccessor);
+    propertyServer->aliasProperty(OB_PROP_IR_AUTO_EXPOSURE_BOOL, OB_PROP_DEPTH_AUTO_EXPOSURE_BOOL);
+    propertyServer->aliasProperty(OB_PROP_IR_EXPOSURE_INT, OB_PROP_DEPTH_EXPOSURE_INT);
+    propertyServer->aliasProperty(OB_PROP_IR_GAIN_INT, OB_PROP_DEPTH_GAIN_INT);
+    propertyServer->registerProperty(OB_PROP_IR_AE_MAX_EXPOSURE_INT, "rw", "rw", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_PROP_IR_BRIGHTNESS_INT, "rw", "rw", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_PROP_LASER_CONTROL_INT, "rw", "rw", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_PROP_LASER_POWER_LEVEL_CONTROL_INT, "rw", "rw", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_PROP_LASER_POWER_ACTUAL_LEVEL_INT, "r", "r", vendorPropertyAccessor);
 
     propertyServer->registerProperty(OB_RAW_DATA_STREAM_PROFILE_LIST, "r", "r", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_RAW_DATA_DEPTH_ALG_MODE_LIST, "r", "r", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_STRUCT_CURRENT_DEPTH_ALG_MODE, "rw", "rw", vendorPropertyAccessor);
     // EgoPro firmware does not support OB_PROP_FW_RECORDING_STATE_BOOL yet.
     propertyServer->registerProperty(OB_PROP_FW_RECORDING_STATE_BOOL, "", "r", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_PROP_FW_RECORDING_FILE_SPLIT_DURATION_MIN_INT, "rw", "rw", vendorPropertyAccessor);
@@ -613,13 +631,6 @@ void EGO6BNetDevice::initSensorStreamProfile(std::shared_ptr<ISensor> sensor) {
     }
 
     auto profiles = sensor->getStreamProfileList();
-
-    if(sensorType != OB_SENSOR_AUDIO) {
-        auto algParamManager = getComponentT<DataAcquisitionAlgParamManager>(OB_DEV_COMPONENT_ALG_PARAM_MANAGER, false);
-        if(algParamManager) {
-            algParamManager->bindStreamProfileParams(profiles);
-        }
-    }
 
     LOG_DEBUG("Sensor {} created! Found {} stream profiles.", sensorType, profiles.size());
     for(auto &profile: profiles) {

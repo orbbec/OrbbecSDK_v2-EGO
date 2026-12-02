@@ -3,6 +3,7 @@
 
 #include "EGO6BDevice.hpp"
 
+#include "EGODepthDepthWorkModeManager.hpp"
 #include "EGOStreamDemuxer.hpp"
 #include "EGOStreamStrategy.hpp"
 #include "EGOVideoSensor.hpp"
@@ -15,14 +16,17 @@
 #include "component/fwrecord/FwRecordProfileManager.hpp"
 #include "component/fwrecord/FwRecordingDirectoryManager.hpp"
 #include "component/fwrecord/RecordingSessionResultManager.hpp"
+#include "component/httpfileservice/SdcardMultipartUploadPort.hpp"
 #include "component/timezone/HostTimeInfoManager.hpp"
+#include "component/usbfileservice/UsbFileServiceManager.hpp"
 #include "environment/EnvConfig.hpp"
 #include "firmwareupdater/FirmwareUpdater.hpp"
 #include "frame/Frame.hpp"
 #include "hid/DirectionKeyService.hpp"
+#include "hid/BatteryInfoService.hpp"
 #include "hid/EgoStateService.hpp"
 #include "hid/SharedDataStreamPort.hpp"
-#include "monitor/EgoDeviceMonitor.hpp"
+#include "monitor/DeviceMonitor.hpp"
 #include "property/CommonPropertyAccessors.hpp"
 #include "property/PropertyServer.hpp"
 #include "property/UvcPropertyAccessor.hpp"
@@ -31,6 +35,8 @@
 #include "sensor/imu/AccelSensor.hpp"
 #include "sensor/imu/GyroSensor.hpp"
 #include "sensor/imu/ImuStreamer.hpp"
+#include "sensor/imu/MagSensor.hpp"
+#include "sensor/imu/MagStreamer.hpp"
 #include "sensor/video/VideoSensor.hpp"
 #include "stream/StreamProfileFactory.hpp"
 #include "timestamp/DeviceClockSynchronizer.hpp"
@@ -92,6 +98,7 @@ std::vector<std::shared_ptr<const SourcePortInfo>> getSortedUvcPorts(const Sourc
 
 EGO6BDevice::EGO6BDevice(const std::shared_ptr<const IDeviceEnumInfo> &info) : DeviceBase(info) {
     init();
+    checkAndStartHeartbeat();
 }
 
 EGO6BDevice::~EGO6BDevice() noexcept = default;
@@ -99,8 +106,26 @@ EGO6BDevice::~EGO6BDevice() noexcept = default;
 void EGO6BDevice::init() {
     initSensorList();
     initProperties();
+
+    // EGO6B exposes the same firmware depth-algorithm-mode interface as EGODepth.
+    // Do not register EGODepthPresetManager: EGO6B only supports switching work modes.
+    registerComponent(OB_DEV_COMPONENT_DEPTH_WORK_MODE_MANAGER, std::make_shared<EGODepthDepthWorkModeManager>(this));
     fetchDeviceInfo();
     fetchExtensionInfo();
+
+    // EGO6B uses the same USB SD-card file service and multipart-upload protocol as EGO Pro.
+    {
+        auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR, false);
+        if(vendorAccessor) {
+            auto vendorAccessorSharedPtr = vendorAccessor.get();
+            registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, vendorAccessorSharedPtr]() {
+                return std::make_shared<UsbFileServiceManager>(this, vendorAccessorSharedPtr, true);
+            });
+            registerComponent(OB_DEV_COMPONENT_SDCARD_MULTIPART_UPLOAD, [this, vendorAccessorSharedPtr]() {
+                return std::make_shared<SdcardMultipartUploadPort>(this, vendorAccessorSharedPtr);
+            });
+        }
+    }
 
     registerComponent(OB_DEV_COMPONENT_DEVICE_CLOCK_SYNCHRONIZER,
                       std::make_shared<DeviceClockSynchronizer>(this, deviceTimeFreq_, deviceTimeFreq_));
@@ -232,7 +257,7 @@ void EGO6BDevice::initSensorList() {
             if(auto uvcPort = std::dynamic_pointer_cast<UvcDevicePort>(port)) {
                 uvcPort->updateXuUnit(OB_EGO_XU_UNIT);
             }
-            return std::make_shared<EgoDeviceMonitor>(this, port);
+            return std::make_shared<DeviceMonitor>(this, port);
         });
 
         const auto depthPort = uvcPorts[1];
@@ -297,8 +322,15 @@ void EGO6BDevice::initSensorList() {
             return std::make_shared<ImuStreamer>(this, sharedPort->createClientPort(), std::vector<std::shared_ptr<IFilter>>{},
                                                  std::make_shared<ImuCalculatorBMI088>());
         });
+        registerComponent(OB_DEV_COMPONENT_MAG_STREAMER, [this]() {
+            auto sharedPort = getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM);
+            return std::make_shared<MagStreamer>(this, sharedPort->createClientPort());
+        });
         registerComponent(OB_DEV_COMPONENT_DIRECTION_KEY_SERVICE, [this]() {
             return std::make_shared<DirectionKeyService>(this, getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM)->createClientPort());
+        });
+        registerComponent(OB_DEV_COMPONENT_BATTERY_INFO_SERVICE, [this]() {
+            return std::make_shared<BatteryInfoService>(this, getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM)->createClientPort());
         });
         registerComponent(OB_DEV_COMPONENT_EGO_STATE_SERVICE, [this]() {
             return std::make_shared<EgoStateService>(this, getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM)->createClientPort());
@@ -323,6 +355,17 @@ void EGO6BDevice::initSensorList() {
             return sensor;
         }, true);
         registerSensorPortInfo(OB_SENSOR_GYRO, imuPort);
+
+        registerComponent(OB_DEV_COMPONENT_MAG_SENSOR, [this, imuPort]() {
+            auto streamer = getComponentT<MagStreamer>(OB_DEV_COMPONENT_MAG_STREAMER);
+            auto sensor   = std::make_shared<MagSensor>(this, getSourcePort(imuPort), streamer.get(), true);
+            sensor->enableTimestampAnomalyDetection(false);
+            sensor->setFrameTimestampCalculator(std::make_shared<FrameTimestampCalculatorDirectly>(this, frameTimeFreq_));
+            initSensorStreamProfile(sensor);
+            return sensor;
+        }, true);
+        registerSensorPortInfo(OB_SENSOR_MAG, imuPort);
+
     }
 }
 
@@ -355,6 +398,9 @@ void EGO6BDevice::initProperties() {
             propertyServer->registerProperty(OB_PROP_DEPTH_AUTO_EXPOSURE_PRIORITY_INT, "rw", "rw", vendorAccessor);
             propertyServer->registerProperty(OB_PROP_DEPTH_EXPOSURE_INT, "rw", "rw", vendorAccessor);
             propertyServer->registerProperty(OB_PROP_DEPTH_GAIN_INT, "rw", "rw", depthUvcAccessor);
+            propertyServer->aliasProperty(OB_PROP_IR_AUTO_EXPOSURE_BOOL, OB_PROP_DEPTH_AUTO_EXPOSURE_BOOL);
+            propertyServer->aliasProperty(OB_PROP_IR_EXPOSURE_INT, OB_PROP_DEPTH_EXPOSURE_INT);
+            propertyServer->aliasProperty(OB_PROP_IR_GAIN_INT, OB_PROP_DEPTH_GAIN_INT);
             propertyServer->registerProperty(OB_PROP_DISPARITY_TO_DEPTH_BOOL, "rw", "rw", vendorAccessor);
             propertyServer->registerAccessCallback(
                 OB_PROP_DISPARITY_TO_DEPTH_BOOL,
@@ -397,6 +443,11 @@ void EGO6BDevice::initProperties() {
         propertyServer->registerProperty(OB_STRUCT_GET_GYRO_PRESETS_FULL_SCALE_LIST, "", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_ACCEL_SWITCH_BOOL, "", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_GYRO_SWITCH_BOOL, "", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_MAG_ODR_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_MAG_FULL_SCALE_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_GET_MAG_PRESETS_ODR_LIST, "", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_GET_MAG_PRESETS_FULL_SCALE_LIST, "", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_MAG_SWITCH_BOOL, "", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_FW_RECORDING_STATE_BOOL, "", "r", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_FW_RECORDING_FILE_SPLIT_DURATION_MIN_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_RECORDING_DESTINATION_INT, "rw", "rw", vendorAccessor);
@@ -442,11 +493,22 @@ void EGO6BDevice::initProperties() {
         propertyServer->registerProperty(OB_RAW_DATA_FW_RECORDING_PART_LIST, "r", "r", vendorAccessor);
         propertyServer->registerProperty(OB_RAW_DATA_ALIGN_CALIB_YAML, "r", "r", vendorAccessor);
         propertyServer->registerProperty(OB_RAW_DATA_IMU_CALIB_YAML, "r", "r", vendorAccessor);
-        propertyServer->registerProperty(OB_RAW_DATA_CONVERT_PARAMS, "r", "r", vendorAccessor);
         propertyServer->registerProperty(OB_RAW_DATA_EXPORT_LOG, "r", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_RAW_DATA_DEVICE_EXTENSION_INFORMATION, "", "r", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_COLOR_BITRATE_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_COLOR_DYNAMIC_BITRATE_ENABLE_BOOL, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_COLOR_AE_MAX_EXPOSURE_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_IR_AE_MAX_EXPOSURE_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_IR_BRIGHTNESS_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_RAW_DATA_DEPTH_ALG_MODE_LIST, "r", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_STRUCT_CURRENT_DEPTH_ALG_MODE, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_LASER_CONTROL_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_LASER_POWER_LEVEL_CONTROL_INT, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_LASER_POWER_ACTUAL_LEVEL_INT, "r", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_DEPTH_ALIGN_HARDWARE_BOOL, "rw", "rw", vendorAccessor);
+
+        auto heartbeatPropertyAccessor = std::make_shared<HeartbeatPropertyAccessor>(this);
+        propertyServer->registerProperty(OB_PROP_HEARTBEAT_BOOL, "rw", "rw", heartbeatPropertyAccessor);
     }
     registerComponent(OB_DEV_COMPONENT_PROPERTY_SERVER, propertyServer, false);
     registerComponent(OB_DEV_COMPONENT_FW_LOG_MANAGER, [this]() { return std::make_shared<FirmwareLogManager>(this); });
