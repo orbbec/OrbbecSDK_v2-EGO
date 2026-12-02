@@ -2455,6 +2455,7 @@ typedef enum {
     OB_TIME_SYNC_MODE_BLE_PPS = 1, /**< Bluetooth Low Energy and PPS. */
     OB_TIME_SYNC_MODE_USB_PPS = 2, /**< USB and PPS. */
     OB_TIME_SYNC_MODE_TSF     = 3, /**< Timing Synchronization Function. */
+    OB_TIME_SYNC_MODE_BLE_TSF = 4, /**< Bluetooth Low Energy and Timing Synchronization Function. */
 } OBTimeSyncMode, ob_time_sync_mode;
 
 /** @brief UTC-to-TSF offset returned by OB_STRUCT_UTC_TSF_ANCHOR. */
