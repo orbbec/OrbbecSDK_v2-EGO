@@ -5,4 +5,3 @@ target_sources(omnible_platform PRIVATE
 # whose header lives in the bindings tree (compiled into OmniBle/OmniBleJni).
 target_include_directories(omnible_platform PRIVATE
     "${PROJECT_SOURCE_DIR}/src/bindings/android")
-target_link_libraries(omnible_platform PRIVATE log)

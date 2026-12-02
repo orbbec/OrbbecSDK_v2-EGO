@@ -3,6 +3,10 @@ add_library(OmniBle::Platform ALIAS omnible_platform)
 target_include_directories(omnible_platform PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(omnible_platform PUBLIC Threads::Threads)
 
+if(ANDROID)
+    target_link_libraries(omnible_platform PRIVATE log)
+endif()
+
 if(OMNIBLE_BACKEND STREQUAL "native")
     # Android must be tested before Linux: the NDK also defines __linux__.
     if(ANDROID)

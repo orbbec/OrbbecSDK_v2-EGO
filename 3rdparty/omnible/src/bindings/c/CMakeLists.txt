@@ -15,6 +15,7 @@ else()
 endif()
 if(ANDROID)
     target_include_directories(OmniBle PRIVATE "${PROJECT_SOURCE_DIR}/src/bindings/android")
+    target_link_libraries(OmniBle PRIVATE log)
     # The C API's JVM/bridge entry points live in the self-developed bridge
     # translation unit.
     target_link_libraries(OmniBle PRIVATE OmniBle::AndroidBridge)

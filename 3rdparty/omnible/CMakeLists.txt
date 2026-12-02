@@ -1,4 +1,15 @@
-cmake_minimum_required(VERSION 3.21)
+cmake_minimum_required(VERSION 3.10)
+
+# OmniBle adds sources and link dependencies to targets created by its
+# platform/bindings subdirectories. These policies make that supported by
+# the CMake 3.18 bundled with the current Android toolchain.
+if(POLICY CMP0076)
+    cmake_policy(SET CMP0076 NEW)
+endif()
+if(POLICY CMP0079)
+    cmake_policy(SET CMP0079 NEW)
+endif()
+
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" OMNIBLE_VERSION LIMIT_COUNT 1)
 project(OmniBle VERSION ${OMNIBLE_VERSION} LANGUAGES C CXX)
 
