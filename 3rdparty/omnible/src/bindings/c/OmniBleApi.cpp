@@ -458,7 +458,7 @@ bool HasPeripheralName(ApiPeripheral& peripheral) {
 }
 
 bool ShouldFilterUnnamedScanResults() {
-    // Match the original OrbBle Android behavior: unnamed advertisements are
+    // Match the legacy Android BLE behavior: unnamed advertisements are
     // hidden by default, while applications can explicitly opt in to all
     // advertisements through OMNIBLE_ALLOW_UNNAMED_SCAN_RESULTS.
     return !IsTruthyEnvValue(std::getenv("OMNIBLE_ALLOW_UNNAMED_SCAN_RESULTS"));
