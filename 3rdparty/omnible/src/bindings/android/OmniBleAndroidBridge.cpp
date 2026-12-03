@@ -21,7 +21,7 @@ namespace omnible { namespace ble {
 
 namespace {
 
-const char kBleBridgeClass[] = "com/omnible/bridge/OmniBleBridge";
+const char kBleBridgeClass[] = "com/orbbec/obsensor/omnible/OmniBleBridge";
 const std::chrono::milliseconds kScanStopTimeout(2000);
 // The ATT MTU exchange is one round trip. A peer that has not answered within
 // this window is treated as one that will not answer at all.
@@ -388,10 +388,14 @@ bool LoadRefs(JNIEnv* env) {
 }  // namespace
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_omnible_bridge_OmniBleBridge_nativeEvent(JNIEnv* env, jclass, jlong token, jstring action,
+Java_com_orbbec_obsensor_omnible_OmniBleBridge_nativeEvent(JNIEnv* env, jclass, jlong token, jstring action,
                                                     jstring payload) {
     const std::string action_text = JStringToStd(env, action);
     const std::string payload_text = JStringToStd(env, payload);
+
+    __android_log_print(ANDROID_LOG_DEBUG, "OmniBleNativeBridge",
+                        "nativeEvent token=%ld action=%s payloadLength=%zu", token,
+                        action_text.c_str(), payload_text.size());
 
     if (action_text == "found" || action_text == "updated") {
         const DeviceInfo info = ParseScan(payload_text);
@@ -504,7 +508,7 @@ Java_com_omnible_bridge_OmniBleBridge_nativeEvent(JNIEnv* env, jclass, jlong tok
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_omnible_bridge_OmniBleBridge_nativeRead(JNIEnv* env, jclass, jlong token, jint status,
+Java_com_orbbec_obsensor_omnible_OmniBleBridge_nativeRead(JNIEnv* env, jclass, jlong token, jint status,
                                                    jbyteArray value) {
     std::vector<std::uint8_t> bytes;
     if (value != nullptr) {
@@ -522,7 +526,7 @@ Java_com_omnible_bridge_OmniBleBridge_nativeRead(JNIEnv* env, jclass, jlong toke
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_omnible_bridge_OmniBleBridge_nativeNotify(JNIEnv* env, jclass, jlong, jstring address,
+Java_com_orbbec_obsensor_omnible_OmniBleBridge_nativeNotify(JNIEnv* env, jclass, jlong, jstring address,
                                                      jstring characteristic, jbyteArray value) {
     const std::string address_text = JStringToStd(env, address);
     const std::string characteristic_text = JStringToStd(env, characteristic);
@@ -555,13 +559,19 @@ Java_com_omnible_bridge_OmniBleBridge_nativeNotify(JNIEnv* env, jclass, jlong, j
 }
 
 long RegisterAndroidBridge(JNIEnv* env, jobject context) {
+    __android_log_print(ANDROID_LOG_DEBUG, "OmniBleNativeBridge",
+                        "RegisterAndroidBridge enter");
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (g_bridge != nullptr) return 1;
+    if (g_bridge != nullptr) {
+        __android_log_print(ANDROID_LOG_DEBUG, "OmniBleNativeBridge",
+                            "RegisterAndroidBridge already registered");
+        return 1;
+    }
     if (env == nullptr || context == nullptr) return 0;
     env->GetJavaVM(&g_vm);
     if (!LoadRefs(env)) {
         ClearPendingJniException(env);
-        SetErrorLocked("The Java BLE bridge class com.omnible.bridge.OmniBleBridge is not "
+        SetErrorLocked("The Java BLE bridge class com.orbbec.obsensor.omnible.OmniBleBridge is not "
                        "available in this APK, so the Android backend cannot start.");
         return 0;
     }
@@ -574,6 +584,8 @@ long RegisterAndroidBridge(JNIEnv* env, jobject context) {
         SetErrorLocked("The Java BLE bridge could not be constructed with the Application Context.");
         return 0;
     }
+    __android_log_print(ANDROID_LOG_DEBUG, "OmniBleNativeBridge",
+                        "RegisterAndroidBridge success");
     return 1;
 }
 
@@ -606,6 +618,8 @@ bool AndroidBridgeAvailable() {
 }
 
 void AndroidBridgeStartScan(const AndroidScanEventCallback& callback, const OperationContext& context) {
+    __android_log_print(ANDROID_LOG_DEBUG, "OmniBleNativeBridge",
+                        "AndroidBridgeStartScan enter");
     context.Check();
     JNIEnv* detach = nullptr;
     JNIEnv* env = Attach(&detach);
@@ -628,6 +642,8 @@ void AndroidBridgeStartScan(const AndroidScanEventCallback& callback, const Oper
         g_scan_results.clear();
     }
     const int code = env->CallIntMethod(g_bridge, g_refs.start_scan, static_cast<jlong>(token));
+    __android_log_print(ANDROID_LOG_DEBUG, "OmniBleNativeBridge",
+                        "AndroidBridgeStartScan Java returned code=%d token=%ld", code, token);
     Detach(detach);
     if (code != 0) {
         std::lock_guard<std::mutex> lock(g_scan_mutex);
@@ -644,7 +660,11 @@ void AndroidBridgeStopScan() {
     long token = 0;
     {
         std::lock_guard<std::mutex> lock(g_scan_mutex);
-        if (!g_scan_active) return;
+        if (!g_scan_active) {
+            __android_log_print(ANDROID_LOG_DEBUG, "OmniBleNativeBridge",
+                                "AndroidBridgeStopScan ignored: no active scan");
+            return;
+        }
         token = g_scan_token;
         // The callback must not be invoked after StopScan returns. Detaching it
         // here also releases the lambda's captures while the backend is still
@@ -661,6 +681,9 @@ void AndroidBridgeStopScan() {
 
     std::unique_lock<std::mutex> lock(g_scan_mutex);
     g_scan_stopped_ready.wait_for(lock, kScanStopTimeout, [token] { return g_scan_stopped || g_scan_token != token; });
+    __android_log_print(ANDROID_LOG_DEBUG, "OmniBleNativeBridge",
+                        "AndroidBridgeStopScan complete token=%ld resultCount=%zu", token,
+                        g_scan_results.size());
     if (g_scan_token == token) {
         g_scan_active = false;
         g_scan_stopped = true;

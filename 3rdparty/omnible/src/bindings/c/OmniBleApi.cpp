@@ -40,7 +40,7 @@
 
 #if defined(__ANDROID__)
 #include <jni.h>
-// Native Android: the self-developed bridge (compiled into OmniBleJni.so)
+// Native Android: the self-developed bridge (compiled into the SDK OmniBle library)
 // registers its own JavaVM from nativeInitializeBridge(context) and reports
 // readiness through AndroidBridgeAvailable().
 #include "OmniBleAndroidBridge.h"
@@ -458,6 +458,9 @@ bool HasPeripheralName(ApiPeripheral& peripheral) {
 }
 
 bool ShouldFilterUnnamedScanResults() {
+    // Match the original OrbBle Android behavior: unnamed advertisements are
+    // hidden by default, while applications can explicitly opt in to all
+    // advertisements through OMNIBLE_ALLOW_UNNAMED_SCAN_RESULTS.
     return !IsTruthyEnvValue(std::getenv("OMNIBLE_ALLOW_UNNAMED_SCAN_RESULTS"));
 }
 
@@ -2131,6 +2134,11 @@ std::vector<DiscoveredPeripheral> ScanPeripheralsInternal(Session& session, int 
         return {};
     }
 
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_DEBUG, "OmniBle",
+                        "ScanPeripheralsInternal enter timeoutMs=%d", scan_timeout_ms);
+#endif
+
 #if defined(_WIN32)
     std::unique_lock<omnible::ble::SharedMutex> scan_guard(g_windows_scan_connect_mutex, std::defer_lock);
     const auto scan_budget = omnible::ble::OperationBudget::Current();
@@ -2159,6 +2167,11 @@ std::vector<DiscoveredPeripheral> ScanPeripheralsInternal(Session& session, int 
     }
 
     auto adapters = session.backend->Adapters(omnible::vendor::CurrentOperationContext());
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_DEBUG, "OmniBle",
+                        "ScanPeripheralsInternal bluetooth=%d adapters=%zu",
+                        bluetooth_enabled ? 1 : 0, adapters.size());
+#endif
     if (adapters.empty()) {
         SetError(session, "No BLE adapter was found on this host.");
         *out_status = OMNIBLE_STATUS_ADAPTER_NOT_FOUND;
@@ -2189,6 +2202,10 @@ std::vector<DiscoveredPeripheral> ScanPeripheralsInternal(Session& session, int 
             for (auto& peripheral : adapter->ScanResults(context)) {
                 discovered.push_back({ApiAdapter(adapter), ApiPeripheral(std::move(peripheral))});
             }
+#if defined(__ANDROID__)
+            __android_log_print(ANDROID_LOG_DEBUG, "OmniBle",
+                                "ScanPeripheralsInternal adapter results=%zu", discovered.size());
+#endif
         } catch (...) {
             // Startup and stop failures still revoke callbacks. Preserve the first error.
             try { adapter->StopScan(); } catch (...) {}

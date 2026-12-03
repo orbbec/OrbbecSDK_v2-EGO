@@ -13,7 +13,7 @@ namespace omnible { namespace ble {
 
 // The bridge lives in libOmniBle.so (its only state and its consumers — the
 // platform backend and the C API — are in the same library), but the JNI
-// wrapper in libOmniBleJni.so also calls it, so the symbols must survive the
+// obsensor_jni wrapper also calls it, so the symbols must survive the
 // global hidden-visibility preset.
 #if defined(_MSC_VER) && !defined(__clang__)
 #define OMNIBLE_BRIDGE_API

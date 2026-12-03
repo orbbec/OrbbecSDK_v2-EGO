@@ -3,6 +3,8 @@
 #include "platform/CallbackGate.h"
 #include "OmniBleAndroidBridge.h"
 
+#include <android/log.h>
+
 #include <atomic>
 #include <map>
 #include <memory>
@@ -35,6 +37,8 @@ public:
     }
 
     void StartScan(ScanCallback callback, const OperationContext& context) override {
+        __android_log_print(ANDROID_LOG_DEBUG, "OmniBleAndroid",
+                            "AndroidAdapter::StartScan");
         if (!callback) throw BleError(ErrorCode::InvalidArgument, "Scan callback is empty.");
         context.Check();
         std::shared_ptr<CallbackGate> gate = std::make_shared<CallbackGate>();
@@ -57,7 +61,11 @@ public:
                     });
                 },
                 context);
+            __android_log_print(ANDROID_LOG_DEBUG, "OmniBleAndroid",
+                                "AndroidAdapter::StartScan bridge started");
         } catch (...) {
+            __android_log_print(ANDROID_LOG_ERROR, "OmniBleAndroid",
+                                "AndroidAdapter::StartScan failed");
             std::lock_guard<std::mutex> lock(mutex_);
             scanning_ = false;
             callback_ = ScanCallback();
@@ -68,6 +76,8 @@ public:
     }
 
     void StopScan() override {
+        __android_log_print(ANDROID_LOG_DEBUG, "OmniBleAndroid",
+                            "AndroidAdapter::StopScan");
         std::shared_ptr<CallbackGate> gate;
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -79,6 +89,8 @@ public:
         if (gate) gate->Close();
         std::lock_guard<std::mutex> lock(mutex_);
         devices_ = AndroidBridgeScanResults();
+        __android_log_print(ANDROID_LOG_DEBUG, "OmniBleAndroid",
+                            "AndroidAdapter::StopScan results=%zu", devices_.size());
         gate_.reset();
     }
 

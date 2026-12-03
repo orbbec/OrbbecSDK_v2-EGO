@@ -10,7 +10,7 @@ add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../3rdparty/omnible" "${CMAKE_BINARY
 
 set(_ob_omnible_targets OmniBle omnible_protocol omnible_platform omnible_session)
 if(ANDROID)
-    list(APPEND _ob_omnible_targets OmniBleAndroidBridge OmniBleJni)
+    list(APPEND _ob_omnible_targets OmniBleAndroidBridge)
 endif()
 
 foreach(_ob_omnible_target IN LISTS _ob_omnible_targets)
