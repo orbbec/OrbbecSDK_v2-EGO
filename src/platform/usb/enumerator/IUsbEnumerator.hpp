@@ -58,8 +58,10 @@ public:
 
     virtual ~IUsbEnumerator() = default;
 
-    virtual const std::vector<UsbInterfaceInfo> &queryUsbInterfaces()                     = 0;
-    virtual std::shared_ptr<IUsbDevice>          openUsbDevice(const std::string &devUrl) = 0;
+    // Return a snapshot and its access status together. A failed scan returns the
+    // cached snapshot with scanSucceeded=false; its access status must be ignored.
+    virtual std::vector<UsbInterfaceInfo> queryUsbInterfaces(bool *pendingDeviceAccess = nullptr, bool *scanSucceeded = nullptr) = 0;
+    virtual std::shared_ptr<IUsbDevice>   openUsbDevice(const std::string &devUrl)                                               = 0;
 };
 
 }  // namespace libobsensor

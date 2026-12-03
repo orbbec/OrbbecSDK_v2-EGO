@@ -46,7 +46,7 @@ public:
     UsbEnumeratorLibusb();
     virtual ~UsbEnumeratorLibusb() noexcept override;
 
-    const std::vector<UsbInterfaceInfo> &queryUsbInterfaces() override;
+    std::vector<UsbInterfaceInfo> queryUsbInterfaces(bool *pendingDeviceAccess = nullptr, bool *scanSucceeded = nullptr) override;
 
     std::shared_ptr<IUsbDevice> openUsbDevice(const std::string &devUrl) override;
 
@@ -57,6 +57,7 @@ private:
 
 private:
     std::vector<UsbInterfaceInfo> devInterfaceList_;
+    std::mutex                  enumerationMutex_;
 
     libusb_context *libusbCtx_;
     std::thread     libusbEventHandlerThread_;

@@ -361,7 +361,16 @@ UsbEnumeratorLibusb::~UsbEnumeratorLibusb() noexcept {
     LOG_DEBUG("UsbEnumeratorLibusb destroyed");
 }
 
-const std::vector<UsbInterfaceInfo> &UsbEnumeratorLibusb::queryUsbInterfaces() {
+std::vector<UsbInterfaceInfo> UsbEnumeratorLibusb::queryUsbInterfaces(bool *pendingDeviceAccess, bool *scanSucceeded) {
+    // Firmware recovery and hotplug discovery can scan on different threads.
+    // Keep cache updates and the returned snapshot in the same critical section.
+    std::lock_guard<std::mutex> lock(enumerationMutex_);
+    if(scanSucceeded) {
+        *scanSucceeded = false;
+    }
+    if(pendingDeviceAccess) {
+        *pendingDeviceAccess = false;
+    }
     if(!libusbCtx_) {
         LOG_ERROR("libusb_context is not initialized, skip query interfaces");
         return devInterfaceList_;
@@ -370,6 +379,10 @@ const std::vector<UsbInterfaceInfo> &UsbEnumeratorLibusb::queryUsbInterfaces() {
     std::vector<UsbInterfaceInfo> tempInfoList;
     libusb_device               **devList;
     auto                          count = libusb_get_device_list(libusbCtx_, &devList);
+    if(count < 0) {
+        LOG_WARN("Failed to query USB devices: error={}", libusb_strerror(static_cast<int>(count)));
+        return devInterfaceList_;
+    }
     for(ssize_t i = 0; i < count; ++i) {
         auto                     device = devList[i];
         libusb_device_descriptor desc{};
@@ -406,10 +419,30 @@ const std::vector<UsbInterfaceInfo> &UsbEnumeratorLibusb::queryUsbInterfaces() {
 #endif
         libusb_device_handle *handle = nullptr;
         auto                  rst    = libusb_open(device, &handle);
+#if defined(OS_LINUX)
+        if(rst == LIBUSB_ERROR_ACCESS) {
+            // Kernel hotplug notifications can precede udev permissions. Do not cache or
+            // publish descriptor-only ports: a later scan must open the device again.
+            if(pendingDeviceAccess) {
+                *pendingDeviceAccess = true;
+            }
+            LOG_DEBUG("usb_enumeration_access_pending sn= vid=0x{:04x} pid=0x{:04x} action=defer_enumeration", desc.idVendor, desc.idProduct);
+            continue;
+        }
+#endif
         if(rst != LIBUSB_SUCCESS) {
             LOG_WARN("Failed to open USB device: error={}. Try again", libusb_strerror(rst));
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             rst = libusb_open(device, &handle);
+#if defined(OS_LINUX)
+            if(rst == LIBUSB_ERROR_ACCESS) {
+                if(pendingDeviceAccess) {
+                    *pendingDeviceAccess = true;
+                }
+                LOG_DEBUG("usb_enumeration_access_pending sn= vid=0x{:04x} pid=0x{:04x} action=defer_enumeration", desc.idVendor, desc.idProduct);
+                continue;
+            }
+#endif
             if(rst != LIBUSB_SUCCESS) {
                 if(rst == LIBUSB_ERROR_NO_DEVICE) {
                     // device may have been disconnected
@@ -463,6 +496,9 @@ const std::vector<UsbInterfaceInfo> &UsbEnumeratorLibusb::queryUsbInterfaces() {
     LOG_DEBUG("queryUsbInterfaces done!");
 
     devInterfaceList_ = tempInfoList;
+    if(scanSucceeded) {
+        *scanSucceeded = true;
+    }
     return devInterfaceList_;
 }
 

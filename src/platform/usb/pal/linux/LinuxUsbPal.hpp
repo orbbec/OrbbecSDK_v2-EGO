@@ -25,7 +25,8 @@ public:
 public:
     std::shared_ptr<IDeviceWatcher> createDeviceWatcher() const override;
     SourcePortInfoList              querySourcePortInfos() override;
-    SourcePortInfoList              queryUsbSourcePortInfos();
+    SourcePortInfoList              querySourcePortInfos(bool *pendingDeviceAccess, bool *scanSucceeded = nullptr);
+    SourcePortInfoList              queryUsbSourcePortInfos(bool *pendingDeviceAccess = nullptr, bool *scanSucceeded = nullptr);
 
 private:
     void loadXmlConfig();

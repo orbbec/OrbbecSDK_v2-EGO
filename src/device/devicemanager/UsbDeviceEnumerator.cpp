@@ -20,6 +20,11 @@
 #include "bootloader/BootDeviceInfo.hpp"
 
 namespace libobsensor {
+namespace {
+const auto USB_ACCESS_RETRY_INTERVAL = std::chrono::milliseconds(250);
+const auto USB_ACCESS_RETRY_TIMEOUT  = std::chrono::seconds(5);
+}  // namespace
+
 UsbDeviceEnumerator::UsbDeviceEnumerator(DeviceChangedCallback callback) : platform_(Platform::getInstance()) {
     devChangedCallback_ = [callback, this](const DeviceEnumInfoList &removedList, const DeviceEnumInfoList &addedList) {
         (void)this;
@@ -42,7 +47,10 @@ UsbDeviceEnumerator::UsbDeviceEnumerator(DeviceChangedCallback callback) : platf
 #endif
     };
 
-    deviceInfoList_ = queryArrivalDevice(true);
+    bool pendingDeviceAccess = false;
+    deviceInfoList_           = queryArrivalDevice(true, &pendingDeviceAccess);
+    // Initial discovery runs before the watcher starts; retry even if no new arrival follows.
+    newUsbPortArrival_ = pendingDeviceAccess;
 
     deviceArrivalHandleThread_ = std::thread(&UsbDeviceEnumerator::deviceArrivalHandleThreadFunc, this);
     deviceRemovalHandleThread_ = std::thread(&UsbDeviceEnumerator::deviceRemovalHandleThreadFunc, this);
@@ -154,10 +162,13 @@ DeviceEnumInfoList UsbDeviceEnumerator::queryRemovedDevice(std::unordered_set<st
     return {};
 }
 
-DeviceEnumInfoList UsbDeviceEnumerator::queryArrivalDevice(bool includeGmsl) {
+DeviceEnumInfoList UsbDeviceEnumerator::queryArrivalDevice(bool includeGmsl, bool *pendingDeviceAccess, bool *scanSucceeded) {
     std::unique_lock<std::recursive_mutex> lock(deviceInfoListMutex_);
-    auto                                   portInfoList              = platform_->queryUsbSourcePortInfos(includeGmsl);
-    auto                                   currentDeviceInfoListTemp = deviceInfoList_;
+    auto                                   portInfoList = platform_->queryUsbSourcePortInfos(includeGmsl, pendingDeviceAccess, scanSucceeded);
+    if(scanSucceeded && !*scanSucceeded) {
+        return {};
+    }
+    auto currentDeviceInfoListTemp = deviceInfoList_;
     if(portInfoList != currentUsbPortInfoList_) {
         LOG_DEBUG("Current usb device port list:");
         for(const auto &item: portInfoList) {
@@ -219,23 +230,34 @@ DeviceEnumInfoList UsbDeviceEnumerator::usbDeviceInfoMatch(const SourcePortInfoL
 }
 
 void UsbDeviceEnumerator::deviceArrivalHandleThreadFunc() {
+    bool retryPendingDeviceAccess = false;
+    std::chrono::steady_clock::time_point retryDeadline;
     while(!destroy_) {
         {
             // Wait on the shared mutex that protects newUsbPortArrival_ and destroy_, so
             // arrival notifications and shutdown signals cannot be lost.
             std::unique_lock<std::mutex> lk(newUsbPortArrivalMutex_);
-            newUsbPortArrivalCV_.wait(lk, [&]() { return newUsbPortArrival_ || destroy_; });
+            if(retryPendingDeviceAccess) {
+                // Wait without holding the device-list mutex, and wake immediately on shutdown.
+                newUsbPortArrivalCV_.wait_for(lk, USB_ACCESS_RETRY_INTERVAL, [&]() { return newUsbPortArrival_ || destroy_; });
+            }
+            else {
+                newUsbPortArrivalCV_.wait(lk, [&]() { return newUsbPortArrival_ || destroy_; });
+            }
             if(destroy_) {
                 break;
             }
-            uint16_t delayTime = 1000;
+            if(newUsbPortArrival_) {
+                uint16_t delayTime = 1000;
 #ifdef OS_MACOS
-            delayTime = 3000;
+                delayTime = 3000;
 #endif
-            do {
-                newUsbPortArrival_ = false;
-                newUsbPortArrivalCV_.wait_for(lk, std::chrono::milliseconds(delayTime));
-            } while(!destroy_ && newUsbPortArrival_);
+                do {
+                    newUsbPortArrival_ = false;
+                    newUsbPortArrivalCV_.wait_for(lk, std::chrono::milliseconds(delayTime));
+                } while(!destroy_ && newUsbPortArrival_);
+                retryDeadline = std::chrono::steady_clock::now() + USB_ACCESS_RETRY_TIMEOUT;
+            }
         }
 
         if(destroy_) {
@@ -244,13 +266,31 @@ void UsbDeviceEnumerator::deviceArrivalHandleThreadFunc() {
 
         DeviceEnumInfoList addedDevList;
         DeviceEnumInfoList removedDevList;
+        bool               pendingDeviceAccess = false;
+        bool               scanSucceeded       = false;
         {
             std::unique_lock<std::recursive_mutex> lock(deviceInfoListMutex_);
-            addedDevList   = queryArrivalDevice(false);
+            addedDevList   = queryArrivalDevice(false, &pendingDeviceAccess, &scanSucceeded);
             removedDevList = findMatchingGmslDeviceByUsb(addedDevList);
             for(auto &item: addedDevList) {
                 deviceInfoList_.emplace_back(item);
             }
+        }
+
+        if(!scanSucceeded) {
+            // A failed scan cannot confirm that permissions recovered. Preserve an
+            // active retry without starting a new window or extending its deadline.
+            pendingDeviceAccess = retryPendingDeviceAccess;
+        }
+        if(pendingDeviceAccess && !retryPendingDeviceAccess) {
+            LOG_INFO("usb_enumeration_access_retry_started sn= timeout_ms=5000 interval_ms=250");
+        }
+        else if(!pendingDeviceAccess && retryPendingDeviceAccess) {
+            LOG_INFO("usb_enumeration_access_retry_finished sn= result=no_pending_access");
+        }
+        retryPendingDeviceAccess = pendingDeviceAccess && std::chrono::steady_clock::now() < retryDeadline;
+        if(pendingDeviceAccess && !retryPendingDeviceAccess) {
+            LOG_WARN("usb_enumeration_access_retry_timeout sn= timeout_ms=5000 action=check_udev_rules_and_reconnect");
         }
 
         if(!addedDevList.empty()) {

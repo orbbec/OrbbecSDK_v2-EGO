@@ -23,7 +23,7 @@ public:
 private:
     bool               onPlatformDeviceChanged(OBDeviceChangedType changeType, std::string devUid);
     DeviceEnumInfoList queryRemovedDevice(std::unordered_set<std::string> deviceRemovalUidSet);
-    DeviceEnumInfoList queryArrivalDevice(bool includeGmsl);
+    DeviceEnumInfoList queryArrivalDevice(bool includeGmsl, bool *pendingDeviceAccess = nullptr, bool *scanSucceeded = nullptr);
 
     void               deviceArrivalHandleThreadFunc();
     void               deviceRemovalHandleThreadFunc();

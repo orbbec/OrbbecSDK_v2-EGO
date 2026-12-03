@@ -71,17 +71,28 @@ std::shared_ptr<IDeviceWatcher> Platform::createUsbDeviceWatcher() const {
     return pal->second->createDeviceWatcher();
 }
 
-SourcePortInfoList Platform::queryUsbSourcePortInfos(bool includeGmsl) {
+SourcePortInfoList Platform::queryUsbSourcePortInfos(bool includeGmsl, bool *pendingDeviceAccess, bool *scanSucceeded) {
+    if(scanSucceeded) {
+        *scanSucceeded = false;
+    }
+    if(pendingDeviceAccess) {
+        *pendingDeviceAccess = false;
+    }
     auto pal = palMap_.find("usb");
     if(pal == palMap_.end()) {
         THROW_PAL_EXCEPTION("Usb pal is not exist, please check the build config that you have enabled BUILD_USB_PAL", OB_ERROR_ITEM_NOT_FOUND);
     }
 #if defined(OS_LINUX) && defined(BUILD_USB_PAL)
     auto linuxUsbPal = std::dynamic_pointer_cast<LinuxUsbPal>(pal->second);
-    return includeGmsl ? linuxUsbPal->querySourcePortInfos() : linuxUsbPal->queryUsbSourcePortInfos();
+    return includeGmsl ? linuxUsbPal->querySourcePortInfos(pendingDeviceAccess, scanSucceeded)
+                       : linuxUsbPal->queryUsbSourcePortInfos(pendingDeviceAccess, scanSucceeded);
 #else
     utils::unusedVar(includeGmsl);
-    return pal->second->querySourcePortInfos();
+    auto portInfos = pal->second->querySourcePortInfos();
+    if(scanSucceeded) {
+        *scanSucceeded = true;
+    }
+    return portInfos;
 #endif
 }
 

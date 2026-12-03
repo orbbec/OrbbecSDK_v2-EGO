@@ -31,7 +31,8 @@ public:
 
     std::shared_ptr<ISourcePort> getSourcePort(std::shared_ptr<const SourcePortInfo> portInfo);
 
-    SourcePortInfoList              queryUsbSourcePortInfos(bool includeGmsl);  // TODO: Separate USB and GMSL handling
+    // TODO: Separate USB and GMSL handling.
+    SourcePortInfoList              queryUsbSourcePortInfos(bool includeGmsl, bool *pendingDeviceAccess = nullptr, bool *scanSucceeded = nullptr);
     std::shared_ptr<ISourcePort>    getUsbSourcePort(std::shared_ptr<const SourcePortInfo> portInfo);
     std::shared_ptr<IDeviceWatcher> createUsbDeviceWatcher() const;
 #if defined(__linux__)

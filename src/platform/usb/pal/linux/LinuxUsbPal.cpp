@@ -368,7 +368,11 @@ std::shared_ptr<IDeviceWatcher> LinuxUsbPal::createDeviceWatcher() const {
 }
 
 SourcePortInfoList LinuxUsbPal::querySourcePortInfos() {
-    SourcePortInfoList portInfoList = queryUsbSourcePortInfos();
+    return querySourcePortInfos(nullptr);
+}
+
+SourcePortInfoList LinuxUsbPal::querySourcePortInfos(bool *pendingDeviceAccess, bool *scanSucceeded) {
+    SourcePortInfoList portInfoList = queryUsbSourcePortInfos(pendingDeviceAccess, scanSucceeded);
 
 #if defined(BUILD_GMSL_PAL)
     const auto &usbInfoList = ObV4lGmslDevicePort::queryDevicesInfo();
@@ -391,10 +395,10 @@ SourcePortInfoList LinuxUsbPal::querySourcePortInfos() {
     return portInfoList;
 }
 
-SourcePortInfoList LinuxUsbPal::queryUsbSourcePortInfos() {
+SourcePortInfoList LinuxUsbPal::queryUsbSourcePortInfos(bool *pendingDeviceAccess, bool *scanSucceeded) {
     SourcePortInfoList portInfoList;
 
-    const auto &interfaceInfoList = usbEnumerator_->queryUsbInterfaces();
+    const auto interfaceInfoList = usbEnumerator_->queryUsbInterfaces(pendingDeviceAccess, scanSucceeded);
     for(const auto &info: interfaceInfoList) {
         auto portInfo      = std::make_shared<USBSourcePortInfo>(cvtUsbClassToPortType(info.cls));
         portInfo->url      = info.url;
