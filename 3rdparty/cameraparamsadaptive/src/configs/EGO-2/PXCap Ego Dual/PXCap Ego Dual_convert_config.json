@@ -1,0 +1,92 @@
+{
+  // ============================================================================
+  // EGO-2 / PXCap Ego Dual - convert_config.json (format_version "2.5", file_type "config")
+  // 2 cameras rgb2612, sensor 1600x1200; one full-frame locked mode each; cam_0 is the master.
+  // Same hardware, modes and time-shift window as DCD111-811; ONLY the PID differs (0x1215).
+  // Firmware must check sensor size (60), module (65), pid+module (64/65); readout_orientation
+  // takes part in the semantic fingerprint; crop origins stay on the Bayer grid.
+  // ============================================================================
+  "format_version": "2.5",
+  "description": "PXCap Ego Dual (EGO-2 hardware; 2 cameras rgb2612, delivered frame 1600x1200; only 1600x1200 exposed)",
+  "file_type": "config",
+  "fingerprint": "", // always empty here; the generated params records hash(source config semantic fields)
+  "body_fingerprint": "", // always empty here; the generated params records hash(its own semantic fields)
+  "pid": "0x1215", // product PID; with the per-camera module it selects this file in multi-product firmware
+  // ---- camera<->IMU time shift (EoF -> F-Sync): optional, all three or none, unit = seconds ----
+  // value = expected new-scheme timeshift (window centre), range = half width, readout_time = added
+  // once when the parsed value is outside; -13.033 + 16.127 = +3.094 ms (inside, idempotent).
+  "time_shift_value": 0.001817,
+  "time_shift_range": 0.005,
+  "readout_time": 0.016127,
+  // ---- camera<->IMU per-rate compensation: optional, both or none, unit = seconds ----
+  // imu_freq = supported IMU output rates (Hz); compensate_value = seconds added per rate, in order,
+  // already including +1 ms for the fixed 2 ms exposure (firmware stamps at exposure END, we align
+  // to the exposure CENTRE); applied once on top of readout_time, and skipped for a params_imu.yaml
+  // whose calibration_info.format_version is >= 2.0 (new production = new firmware).
+  "imu_freq": [400, 1000],
+  "compensate_value": [-0.00705, -0.00297],
+  "cameras": [
+    {
+      "id": "cam_0",
+      "name": "0",
+      "module": "rgb2612", // must match the module the firmware reports (error code 65)
+      "sensor_width": 1600, //
+      "sensor_height": 1200,
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
+      "readout_orientation": { "mirror": false, "flip": false },
+      "modes": [
+        {
+          "name": "1600x1200_native",
+          "description": "Full frame (the firmware already crops to 1600x1200 before streaming; the only exposed resolution of this model)",
+          "width": 1600,
+          "height": 1200,
+          "crop_x": 0,
+          "crop_y": 0,
+          "crop_width": 1600,
+          "crop_height": 1200,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // full frame, crop locked
+        }
+      ]
+    },
+    {
+      "id": "cam_1",
+      "name": "1",
+      "module": "rgb2612", // must match the module the firmware reports (error code 65)
+      "sensor_width": 1600,
+      "sensor_height": 1200,
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
+      "readout_orientation": { "mirror": false, "flip": false },
+      "modes": [
+        {
+          "name": "1600x1200_native",
+          "description": "Full frame (the firmware already crops to 1600x1200 before streaming; the only exposed resolution of this model)",
+          "width": 1600,
+          "height": 1200,
+          "crop_x": 0,
+          "crop_y": 0,
+          "crop_width": 1600,
+          "crop_height": 1200,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // full frame, crop locked
+        }
+      ]
+    }
+  ]
+}
+
+

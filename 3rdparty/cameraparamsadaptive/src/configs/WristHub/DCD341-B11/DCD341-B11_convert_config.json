@@ -1,0 +1,71 @@
+{
+  // ============================================================================
+  // WristHub / DCD341-B11 - convert_config.json (format_version "2.5", file_type "config")
+  //
+  // 1 camera, module rgb2629, sensor 1920x1200.
+  // Single wrist camera; a full-frame locked mode plus a symmetric 1920x1080 vertical crop.
+  // NOTE: readout_orientation (mirror=false, flip=false) is an assumption until firmware confirms it.
+  //
+  // Integrator contract:
+  //  - sensor_width/height must equal the size the firmware reports (error code 60).
+  //  - module must equal the module the firmware reports (error code 65).
+  //  - pid together with the per-camera modules selects this file in multi-product firmware.
+  //  - readout_orientation takes part in the semantic fingerprint.
+  // ============================================================================
+  "format_version": "2.5",
+  "description": "WristHub / DCD341-B11 (1 camera rgb2629, sensor usable area 1920x1200; 1920x1200 plus a symmetric 1920x1080 crop)",
+  "file_type": "config",
+  "fingerprint": "", // always empty here; the generated params records hash(source config semantic fields)
+  "body_fingerprint": "", // always empty here; the generated params records hash(its own semantic fields)
+  "pid": "0x1214", // product PID; with the per-camera module it selects this file in multi-product firmware
+  "cameras": [
+    {
+      "id": "cam_0", // master camera
+      "name": "0",
+      "module": "rgb2629", // must match the module the firmware reports (error code 65)
+      "sensor_width": 1920,
+      "sensor_height": 1200,
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
+      "readout_orientation": { "mirror": false, "flip": false },
+      "modes": [
+        {
+          "name": "1920x1200_native",
+          "description": "Native resolution (full frame, no crop)",
+          "width": 1920,
+          "height": 1200,
+          "crop_x": 0,
+          "crop_y": 0,
+          "crop_width": 1920,
+          "crop_height": 1200,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // native mode, crop locked
+        },
+        {
+          "name": "1920x1080_cropped",
+          "description": "Symmetric vertical crop (1200-1080)/2 = 60",
+          "width": 1920,
+          "height": 1080,
+          "crop_x": 0,
+          "crop_y": 60,
+          "crop_width": 1920,
+          "crop_height": 1080,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // locked to the symmetric value above (matches the firmware-side sensor crop)
+        }
+      ]
+    }
+  ]
+}

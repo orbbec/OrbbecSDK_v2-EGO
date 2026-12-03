@@ -191,7 +191,7 @@ struct ImageTransform {
         crop.height = 0;
         scale.x     = 1.0;
         scale.y     = 1.0;
-        std::memset(reserved, 0, sizeof(reserved));
+        memset(reserved, 0, sizeof(reserved));
     }
 
     Rect     crop;             ///< Crop region in original image coordinates
@@ -217,7 +217,7 @@ struct ImageTransform {
  */
 struct CameraMode {
     CameraMode() : lock(true) {
-        std::memset(reserved, 0, sizeof(reserved));
+        memset(reserved, 0, sizeof(reserved));
     }
 
     std::string    name;           ///< Mode name (unique within a camera)
@@ -237,7 +237,7 @@ struct CameraMode {
  */
 struct CameraConfig {
     CameraConfig() : id(), temp_coeff(0.0) {
-        std::memset(reserved, 0, sizeof(reserved));
+        memset(reserved, 0, sizeof(reserved));
     }
 
     std::string              id;            ///< Camera ID (string, e.g. "cam_0")
@@ -288,6 +288,18 @@ struct ImuTimeShiftCompat {
     double value;         ///< s, expected timeshift of the F-Sync scheme (window centre)
     double range;         ///< s, window HALF width (>= 0): the window is [value - range, value + range]
     double readout_time;  ///< s, full-frame read-out time added to an out-of-window (old-scheme) value
+
+    /// Optional per-IMU-rate timing compensation (the firmware changed how the camera↔IMU time
+    /// delay is measured). Declared in convert_config.json as `imu_freq` + `compensate_value`,
+    /// two index-aligned arrays (Hz -> seconds). The value is ADDED to the migrated time shift
+    /// for an old-scheme params_imu.yaml, i.e. one without
+    /// `calibration_info.format_version` >= 2.0. Both arrays are empty when the config declares
+    /// no compensation at all.
+    std::vector<int>    imu_freq;          ///< IMU output rates this product supports, e.g. {400, 1000}
+    std::vector<double> compensate_value;  ///< s, added to the migrated timeshift, same order as imu_freq
+
+    /// True when this config declares the per-rate compensation (`imu_freq` non-empty).
+    bool hasCompensation() const { return !imu_freq.empty(); }
 };
 
 /**
@@ -309,7 +321,7 @@ struct ImuTimeShiftCompat {
  */
 struct ConvertConfig {
     ConvertConfig() : format_version(), file_type(), fingerprint(), description() {
-        std::memset(reserved, 0, sizeof(reserved));
+        memset(reserved, 0, sizeof(reserved));
     }
 
     std::string                format_version;    ///< Format version string

@@ -131,6 +131,18 @@ JsonObject toJson(const ConvertConfig &config) {
         j["time_shift_range"] = config.time_shift_compat.range;
         j["readout_time"]     = config.time_shift_compat.readout_time;
     }
+    // Optional per-IMU-rate compensation: emitted only when declared, for the same byte-layout
+    // reason. The two arrays stay index-aligned (Hz -> seconds).
+    if(config.time_shift_compat.hasCompensation()) {
+        j["imu_freq"] = JsonObject::array();
+        for(int hz : config.time_shift_compat.imu_freq) {
+            j["imu_freq"].push_back(hz);
+        }
+        j["compensate_value"] = JsonObject::array();
+        for(double seconds : config.time_shift_compat.compensate_value) {
+            j["compensate_value"].push_back(seconds);
+        }
+    }
     j["cameras"]          = JsonObject::array();
     for(const auto &cam : config.cameras) {
         j["cameras"].push_back(toJson(cam));
@@ -419,6 +431,26 @@ std::string canonicalSemanticString(const ConvertConfig &config) {
         oss << ";time_shift[value=" << quantizeSeconds(config.time_shift_compat.value)
             << ",range=" << quantizeSeconds(config.time_shift_compat.range)
             << ",readout=" << quantizeSeconds(config.time_shift_compat.readout_time) << "]";
+    }
+    // Optional per-IMU-rate compensation. Appended ONLY when declared (a config without it hashes
+    // exactly as it did before this field existed), and the seconds are quantized to integer
+    // nanoseconds before hashing - the same deterministic treatment as the window above, so the
+    // fingerprint never depends on floating-point formatting.
+    if(config.time_shift_compat.hasCompensation()) {
+        oss << ";imu_freq=";
+        for(size_t i = 0; i < config.time_shift_compat.imu_freq.size(); ++i) {
+            if(i > 0) {
+                oss << ",";
+            }
+            oss << config.time_shift_compat.imu_freq[i];
+        }
+        oss << ";compensate=";
+        for(size_t i = 0; i < config.time_shift_compat.compensate_value.size(); ++i) {
+            if(i > 0) {
+                oss << ",";
+            }
+            oss << quantizeSeconds(config.time_shift_compat.compensate_value[i]);
+        }
     }
     return oss.str();
 }

@@ -17,6 +17,13 @@
   "time_shift_value": 0.001726,
   "time_shift_range": 0.005,
   "readout_time": 0.025166,
+  // ---- camera<->IMU per-rate compensation: optional, both or none, unit = seconds ----
+  // imu_freq = supported IMU output rates (Hz); compensate_value = seconds added per rate, in order,
+  // already including +1 ms for the fixed 2 ms exposure (firmware stamps at exposure END, we align
+  // to the exposure CENTRE); applied once on top of readout_time, and skipped for a params_imu.yaml
+  // whose calibration_info.format_version is >= 2.0 (new production = new firmware).
+  "imu_freq": [400, 1000],
+  "compensate_value": [-0.00705, -0.00297],
   "cameras": [
     {
       "id": "cam_0",

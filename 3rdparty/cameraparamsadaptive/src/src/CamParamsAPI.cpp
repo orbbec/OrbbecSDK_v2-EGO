@@ -202,7 +202,8 @@ std::vector<ModelSetRef> modelSetRefs(const CalibrationData &calib) {
 CalibrationData assembleModelSets(const CalibrationData &calib, const std::vector<ModelSetRef> &sets,
                                   std::vector<std::vector<CameraParams> > &perSet) {
     CalibrationData all;
-    all.header_comment = calib.header_comment;
+    all.header_comment  = calib.header_comment;
+    all.trailer_comment = calib.trailer_comment;
     if(perSet.empty()) {
         return all;  // no model set at all: nothing to adapt (never happens for a built set list)
     }
@@ -534,7 +535,7 @@ ValidateResult validateCameraModelSets(const CalibrationData &calib) {
 }
 
 std::string getAlgorithmVersion() {
-    return "2.6.2";
+    return "2.7.0";
 }
 
 }  // namespace camadapt

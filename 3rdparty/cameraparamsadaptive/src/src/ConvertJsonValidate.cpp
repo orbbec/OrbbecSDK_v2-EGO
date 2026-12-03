@@ -73,6 +73,24 @@ ConvertConfig fromJson(const nlohmann::json &j) {
         config.time_shift_compat.readout_time = j["readout_time"].get<double>();
     }
 
+    // Optional per-IMU-rate timing compensation (`imu_freq` + `compensate_value`). Parsed leniently
+    // here as well; validateImuFreqCompensation() (error 67) checks the raw JSON: both keys or none,
+    // equal-length arrays, integer rates from the supported set, finite seconds.
+    if(j.contains("imu_freq") && j["imu_freq"].is_array()) {
+        for(const auto &rate : j["imu_freq"]) {
+            if(rate.is_number_integer()) {
+                config.time_shift_compat.imu_freq.push_back(rate.get<int>());
+            }
+        }
+    }
+    if(j.contains("compensate_value") && j["compensate_value"].is_array()) {
+        for(const auto &value : j["compensate_value"]) {
+            if(value.is_number()) {
+                config.time_shift_compat.compensate_value.push_back(value.get<double>());
+            }
+        }
+    }
+
     if(j.contains("cameras") && j["cameras"].is_array()) {
         for(const auto &camJson : j["cameras"]) {
             CameraConfig cam;
@@ -264,6 +282,107 @@ ValidateResult validateTimeShiftCompatPresence(const std::string &jsonContent) {
         return result;
     }
 
+    return result;
+}
+
+/**
+ * @brief Presence / types / arithmetic of the optional per-IMU-rate compensation (error 67).
+ *
+ * `imu_freq` and `compensate_value` are ONE value set: both or neither, two non-empty arrays of
+ * the same length, integer rates (the EGO-2 family only supports 400 and 1000 Hz, and a duplicate
+ * would make the lookup ambiguous), and finite seconds. The compensation itself may legitimately be
+ * negative; only the pairing and the domain are checked here.
+ */
+ValidateResult validateImuFreqCompensation(const std::string &jsonContent) {
+    ValidateResult result;
+    result.valid      = true;
+    result.error_code = 0;
+    nlohmann::json j;
+    try {
+        j = nlohmann::json::parse(jsonContent, nullptr, true, true);  // ignore_comments = true
+    } catch(const std::exception &) {
+        return result;  // malformed JSON is reported by validateJsonFormat()
+    }
+    if(!j.is_object()) {
+        return result;
+    }
+
+    static const char *const kKeys[2] = {"imu_freq", "compensate_value"};
+    int                      declared = 0;
+    for(const char *key : kKeys) {
+        if(j.contains(key)) {
+            ++declared;
+        }
+    }
+    if(declared == 0) {
+        return result;  // no per-rate compensation declared
+    }
+    if(declared != 2) {
+        result.valid         = false;
+        result.error_code    = 67;
+        result.error_message = "imu_freq / compensate_value are one value set: declare both or none (found "
+                             + std::to_string(declared) + ")";
+        return result;
+    }
+    for(const char *key : kKeys) {
+        if(!j[key].is_array()) {
+            result.valid         = false;
+            result.error_code    = 67;
+            result.error_message = std::string(key) + " must be an array";
+            return result;
+        }
+    }
+    if(j["imu_freq"].empty() || j["compensate_value"].empty()) {
+        result.valid         = false;
+        result.error_code    = 67;
+        result.error_message = "imu_freq / compensate_value must not be empty";
+        return result;
+    }
+    if(j["imu_freq"].size() != j["compensate_value"].size()) {
+        result.valid         = false;
+        result.error_code    = 67;
+        result.error_message = "imu_freq and compensate_value must have the same number of entries ("
+                             + std::to_string(j["imu_freq"].size()) + " vs "
+                             + std::to_string(j["compensate_value"].size()) + ")";
+        return result;
+    }
+    for(size_t i = 0; i < j["imu_freq"].size(); ++i) {
+        const nlohmann::json &rate = j["imu_freq"][i];
+        if(!rate.is_number_integer()) {
+            result.valid         = false;
+            result.error_code    = 67;
+            result.error_message = "imu_freq[" + std::to_string(i) + "] must be an integer rate in Hz";
+            return result;
+        }
+        const int hz = rate.get<int>();
+        if(hz != 400 && hz != 1000) {
+            result.valid         = false;
+            result.error_code    = 67;
+            result.error_message = "imu_freq[" + std::to_string(i) + "] must be 400 or 1000 (Hz), got "
+                                 + std::to_string(hz);
+            return result;
+        }
+        for(size_t k = 0; k < i; ++k) {
+            if(j["imu_freq"][k].get<int>() == hz) {
+                result.valid         = false;
+                result.error_code    = 67;
+                result.error_message = "imu_freq contains duplicate rate " + std::to_string(hz);
+                return result;
+            }
+        }
+        if(!j["compensate_value"][i].is_number()) {
+            result.valid         = false;
+            result.error_code    = 67;
+            result.error_message = "compensate_value[" + std::to_string(i) + "] must be a number of seconds";
+            return result;
+        }
+        if(!std::isfinite(j["compensate_value"][i].get<double>())) {
+            result.valid         = false;
+            result.error_code    = 67;
+            result.error_message = "compensate_value[" + std::to_string(i) + "] must be finite";
+            return result;
+        }
+    }
     return result;
 }
 
@@ -1019,7 +1138,14 @@ ValidateResult validateConvertJson(const std::string &jsonContent) {
 
     // Step 6: Optional camera↔IMU time-shift window (all three keys or none, numbers of seconds,
     // non-negative durations). Also raw-JSON based, for the same "absent vs declared 0" reason.
-    return validateTimeShiftCompatPresence(jsonContent);
+    ValidateResult timeShiftResult = validateTimeShiftCompatPresence(jsonContent);
+    if(!timeShiftResult.valid) {
+        return timeShiftResult;
+    }
+
+    // Step 7: Optional per-IMU-rate compensation (both keys or none, equal-length arrays of
+    // supported integer rates and finite seconds). Same raw-JSON reason as step 6.
+    return validateImuFreqCompensation(jsonContent);
 }
 
 }  // namespace camadapt

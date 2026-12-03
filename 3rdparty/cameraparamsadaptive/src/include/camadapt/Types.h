@@ -8,6 +8,8 @@
 
 #pragma once
 
+// memset() in the constructors below: the header must be self-contained, because firmware and
+// SDK sources include it from arbitrary translation units (do not rely on <string> pulling it in).
 #include <cstring>
 #include <limits>
 #include <string>
@@ -121,13 +123,29 @@ struct Extrinsics {
 // ============================================================================
 
 /**
+ * @brief ONE unmodeled field of a params_cam.yaml camera item, kept verbatim for re-output.
+ *
+ * The library models the documented camera fields and re-writes them from computed values; any
+ * field it does NOT know (added by a newer calibration tool, e.g. `reproj_err_rmse`) is captured
+ * here as the ORIGINAL SOURCE LINE, so it reaches the generated file unchanged and no library
+ * update is needed when the calibration format grows a field. This is what keeps the "one library
+ * for every product / firmware version" promise.
+ */
+struct ExtraYamlField {
+    ExtraYamlField() : section(), text() {}
+
+    std::string section;  ///< Where the field appeared: "" = the camera item itself, otherwise the modeled sub-block "intrinsics" / "distortion" / "extrinsics" (emitted inside that block)
+    std::string text;     ///< The raw source line, exactly as written (including its leading indentation), without the line terminator; emitted verbatim
+};
+
+/**
  * @brief Complete camera parameters for a single camera at a given resolution.
  */
 struct CameraParams {
     CameraParams()
         : camera_id(), camera_name(), image_size(), intrinsics(), distortion(), extrinsics(), vcm_code(0),
-          calibration_temperature(std::numeric_limits<double>::quiet_NaN()) {
-        std::memset(reserved, 0, sizeof(reserved));
+          calibration_temperature(std::numeric_limits<double>::quiet_NaN()), quoted_fields(), extra_fields() {
+        memset(reserved, 0, sizeof(reserved));
     }
 
     std::string  camera_id;       ///< Camera ID (string, e.g. "cam_0")
@@ -139,6 +157,7 @@ struct CameraParams {
     int          vcm_code;        ///< VCM focus position (0 = infinity)
     double       calibration_temperature;  ///< Calibration temperature (°C) from params_cam.yaml environment.temperature; NaN when the file provides none
     std::vector<std::string> quoted_fields;  ///< Names of the string fields that were double-quoted in the source params_cam.yaml (`id`, `name`, `distortion_model`); the YAML writer re-emits exactly those in double quotes, so the generated file keeps the source's quoting. Empty for programmatically built data
+    std::vector<ExtraYamlField> extra_fields;  ///< Unmodeled camera fields (and unmodeled fields inside `intrinsics` / `distortion` / `extrinsics`), kept verbatim in source order and re-emitted unchanged, so a newer calibration format needs no library change (e.g. `reproj_err_rmse` / `reproj_err_mean`). Empty for older-format files and for programmatically built data
     int          reserved[16];    ///< Reserved for future extension
 };
 
@@ -191,11 +210,12 @@ struct CameraModelSet {
  */
 struct CalibrationData {
     CalibrationData() {
-        std::memset(reserved, 0, sizeof(reserved));
+        memset(reserved, 0, sizeof(reserved));
     }
 
     std::vector<CameraParams>  cameras;  ///< Original resolution camera parameters (parameter set 0)
-    std::string                header_comment;  ///< Every NON-camera byte of the source params_cam.yaml, verbatim (LF, no trailing newline): the leading comment block, `calibration_info`, `environment` and any other top-level block, in source order. Emitted verbatim above the camera sections, so the generated file keeps the source's header and calibration record instead of losing them. None of it is parsed (except `environment.temperature`, which is ALSO read into @ref CameraParams::calibration_temperature) and none of it feeds a computation; empty when the source has no such content. A file-level block the source wrote after a camera block is hoisted above the cameras on output (mappings are order-independent)
+    std::string                header_comment;  ///< Every NON-camera byte of the source params_cam.yaml, verbatim (LF, no trailing newline): the leading comment block, `calibration_info`, `environment` and any other top-level block, in source order. Emitted verbatim above the camera sections, so the generated file keeps the source's header and calibration record instead of losing them. None of it is parsed (except `environment.temperature`, which is ALSO read into @ref CameraParams::calibration_temperature) and none of it feeds a computation; empty when the source has no such content. A file-level block the source wrote AFTER the cameras goes to @ref trailer_comment instead, so its position is kept
+    std::string                trailer_comment;  ///< Every NON-camera byte the source wrote AFTER the last camera block (e.g. the `stereo_pairs` bundle of a newer calibration), verbatim (LF, no trailing newline). Emitted verbatim after the camera blocks, so its POSITION is preserved too - the header bucket above only holds what precedes the cameras. Empty for older-format files
     std::vector<CameraModelSet> extra_model_sets;  ///< Alternative parameter sets of the same cameras (sets 1..N; set 0 is @ref cameras), in the order the file writes them; empty for a file with a single `cameras:` block
     int                        reserved[16];  ///< Reserved for future extension
 };
@@ -221,8 +241,8 @@ struct CameraImuParams {
     /// yields deterministic zeros, never indeterminate memory.
     CameraImuParams()
         : intrinsics(), resolution(), distortion_model(), distortion_coeffs(), timeshift_cam_imu(0.0),
-          T_cam_imu(), cam0_order(), imu0_text(), gravity() {
-        std::memset(reserved, 0, sizeof(reserved));
+          T_cam_imu(), cam0_order(), imu0_text(), gravity(), extra_blocks() {
+        memset(reserved, 0, sizeof(reserved));
     }
 
     Intrinsics                intrinsics;          ///< cam0 intrinsics
@@ -234,6 +254,7 @@ struct CameraImuParams {
     std::vector<std::string> cam0_order;         ///< cam0 field emission order: known-key tokens ("T_cam_imu", "timeshift_cam_imu", "intrinsics", "distortion_model", "distortion_coeffs", "resolution") or raw "key: value" lines for non-modeled fields; preserves the source order on re-output
     std::string              imu0_text;          ///< Raw passthrough imu0 block (never transformed)
     std::vector<double>      gravity;            ///< Gravity vector [gx, gy, gz] in the **unified world frame (calibration-board plane 0)**, m/s^2 - NOT the IMU frame
+    std::string              extra_blocks;       ///< Unmodeled TOP-LEVEL blocks of params_imu.yaml (a `key:` header plus its indented body), kept verbatim and emitted after `gravity:`. The OpenCV flavour lines (`%YAML:1.0`, `---`), comments outside a block and storage-pad lines are NOT collected, so existing files keep their byte output
     int                      reserved[16];       ///< Reserved for future extension
 };
 

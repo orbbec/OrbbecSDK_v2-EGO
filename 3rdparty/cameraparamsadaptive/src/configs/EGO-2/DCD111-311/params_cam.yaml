@@ -6,79 +6,76 @@
 
 calibration_info:
   format_version: "1.0"
-  calibration_date: "2026-8-22"
-  serial_number: "AK7J86400NP"
-  chart_type: "Ux"
-  chart_version: "2"
+  calibration_date: "2026-09-29"
+  serial_number: "AZEH9610015"
+  chart_type: "chAruco"
+  chart_version: "0.3"
   num_cameras: 2
   num_temperature_sensors: 3
   reference_camera: "cam_0"
   reserved: 0
 environment:
-    temperature:
+  temperature:
     - sensor: "cam_0"
-      value_t: 32.480000
+      value_t: 29.500002
     - sensor: "cam_1"
-      value_t: 24.740000
+      value_t: 29.707142
     - sensor: "cpu"
-      value_t: 22.799999
-    relative_humidity: "50% RH"
-    ambient_atmospheric_pressure: "/"
-    location: "ORBBEC_lab_A"
-
+      value_t: 28.928572
+  relative_humidity: "50% RH"
+  ambient_atmospheric_pressure: "/"
+  location: "ORBBEC Calibration Factory, ShunDe, Guangdong"
 cameras:
   - id: "cam_0"
-    name: "IR_L"
+    name: "Color_Left"
     distortion_model: "KB"
     image_width: 1600
     image_height: 1300
     intrinsics:
-      fx: 505.91961055
-      fy: 506.12952672
-      cx: 806.68798911
-      cy: 642.90626013
+      fx: 504.47870414203823
+      fy: 504.78506406937544
+      cx: 798.9005377314503
+      cy: 640.73699036759888
     distortion:
-      k1: 0.07246736
-      k2: -0.00941391
-      k3: -0.00371104
-      k4: 0.00211767
-      k5: 0.00000000
-      k6: 0.00000000
-      p1: 0.00000000
-      p2: 0.00000000
+      k1: 0.074964810005792137
+      k2: -0.012194812986033558
+      k3: 0.0012868769709239883
+      k4: 0.0001353823726091839
+      k5: 0
+      k6: 0
+      p1: 0
+      p2: 0
     extrinsics:
       rotation:
-        - [1.00000000, -0.00000000, 0.00000000]
-        - [0.00000000, 1.00000000, -0.00000000]
-        - [-0.00000000, 0.00000000, 1.00000000]
-      translation: [0.00000000, 0.00000000, 0.00000000]
+        - [1, 0, 0]
+        - [0, 1, 0]
+        - [0, 0, 1]
+      translation: [0, 0, 0]
     vcm_code: 0
 
   - id: "cam_1"
-    name: "IR_R"
+    name: "Color_Right"
     distortion_model: "KB"
     image_width: 1600
     image_height: 1300
     intrinsics:
-      fx: 506.96915114
-      fy: 506.90521507
-      cx: 802.01423868
-      cy: 633.91311648
+      fx: 505.76668832249277
+      fy: 505.6608982671786
+      cx: 799.07751466648892
+      cy: 636.06711789488315
     distortion:
-      k1: 0.07121790
-      k2: -0.00748732
-      k3: -0.00443349
-      k4: 0.00198785
-      k5: 0.00000000
-      k6: 0.00000000
-      p1: 0.00000000
-      p2: 0.00000000
+      k1: 0.072873905033316241
+      k2: -0.010682939696645239
+      k3: 0.00046706369067000397
+      k4: 0.00030687847454812504
+      k5: 0
+      k6: 0
+      p1: 0
+      p2: 0
     extrinsics:
       rotation:
-        - [0.99995466, 0.00887732, 0.00344570]
-        - [-0.00887739, 0.99996060, 0.00000418]
-        - [-0.00344552, -0.00003477, 0.99999406]
-      translation: [-121.24887369, 0.80079905, 0.42198865]
+        - [0.99998462574352254, 0.0047551076862395684, 0.0028525825981868609]
+        - [-0.0047540019472989987, 0.99998862193854587, -0.00039428280851223506]
+        - [-0.0028544249985400648, 0.00038071556348060072, 0.99999585364819765]
+      translation: [-120.15820112741378, 0.12501740181680557, 0.24113196963773431]
     vcm_code: 0
-
-

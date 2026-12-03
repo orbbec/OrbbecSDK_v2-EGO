@@ -72,6 +72,17 @@ void writeRotationRow(std::ostringstream &oss, int indent, const Mat33 &R, int r
  *                      file follows the source's quoting (output fidelity). Never removes a quote
  *                      the plain-form safety rule above requires.
  */
+/// Emit the unmodeled fields captured for ONE section, verbatim (raw source lines, indentation
+/// included), so a newer calibration format reaches the generated file unchanged.
+void writeExtraFields(std::ostringstream &oss, const CameraParams &cam, const std::string &section) {
+    for(const auto &extra : cam.extra_fields) {
+        if(extra.section != section || extra.text.empty()) {
+            continue;
+        }
+        oss << extra.text << "\n";
+    }
+}
+
 std::string yamlScalar(const std::string &s, bool sourceQuoted = false) {
     bool plain = !s.empty();
     for(size_t i = 0; plain && i < s.size(); ++i) {
@@ -144,6 +155,7 @@ void writeCameraParams(std::ostringstream &oss, const CameraParams &cam, int ind
     oss << in4 << "fy: " << cam.intrinsics.fy << "\n";
     oss << in4 << "cx: " << cam.intrinsics.cx << "\n";
     oss << in4 << "cy: " << cam.intrinsics.cy << "\n";
+    writeExtraFields(oss, cam, "intrinsics");
 
     // Distortion
     oss << in2 << "distortion:\n";
@@ -155,6 +167,7 @@ void writeCameraParams(std::ostringstream &oss, const CameraParams &cam, int ind
     oss << in4 << "k6: " << cam.distortion.k6 << "\n";
     oss << in4 << "p1: " << cam.distortion.p1 << "\n";
     oss << in4 << "p2: " << cam.distortion.p2 << "\n";
+    writeExtraFields(oss, cam, "distortion");
 
     // Extrinsics
     oss << in2 << "extrinsics:\n";
@@ -164,6 +177,10 @@ void writeCameraParams(std::ostringstream &oss, const CameraParams &cam, int ind
     writeRotationRow(oss, indent + 6, cam.extrinsics.rotation, 2);
     oss << in4 << "translation: [" << std::fixed << std::setprecision(6) << cam.extrinsics.translation.x << ", "
         << cam.extrinsics.translation.y << ", " << cam.extrinsics.translation.z << "]\n";
+    writeExtraFields(oss, cam, "extrinsics");
+
+    // Camera-item level unmodeled fields (e.g. `reproj_err_rmse`) keep the source's own lines.
+    writeExtraFields(oss, cam, "");
 
     oss << in2 << "vcm_code: " << cam.vcm_code << "\n";
 }
@@ -201,6 +218,11 @@ std::string toYaml(const CalibrationData &data) {
             writeCameraParams(oss, cam, 2);
             oss << "\n";
         }
+    }
+    // Non-camera content that FOLLOWED the last camera block in the source (e.g. `stereo_pairs`)
+    // is written back after the cameras, so its position is preserved as well as its content.
+    if(!data.trailer_comment.empty()) {
+        oss << data.trailer_comment << "\n";
     }
     return oss.str();
 }
@@ -284,6 +306,11 @@ std::string toYaml(const CameraImuParams &imu) {
         oss << std::fixed << std::setprecision(6) << imu.gravity[i];
     }
     oss << "]\n";
+    // Unmodeled top-level blocks (kept verbatim by the parser) follow the modeled content, so a
+    // newer params_imu.yaml format needs no library change.
+    if(!imu.extra_blocks.empty()) {
+        oss << "\n" << imu.extra_blocks << "\n";
+    }
     return oss.str();
 }
 
@@ -303,6 +330,133 @@ double applyImuTimeShiftCompat(double timeshiftCamImu, const ImuTimeShiftCompat 
     // offset gains that amount. The result lands inside the window, which is what makes a second
     // application a no-op (idempotent), so a caller that migrates twice cannot double-shift.
     return timeshiftCamImu + compat.readout_time;
+}
+
+namespace {
+
+std::string trimCopy(const std::string &text) {
+    const size_t first = text.find_first_not_of(" \t\r\n");
+    if(first == std::string::npos) {
+        return std::string();
+    }
+    const size_t last = text.find_last_not_of(" \t\r\n");
+    return text.substr(first, last - first + 1);
+}
+
+std::string unquoteYamlScalar(const std::string &text) {
+    std::string s = trimCopy(text);
+    if(s.size() >= 2 && ((s.front() == '"' && s.back() == '"') || (s.front() == '\'' && s.back() == '\''))) {
+        s = s.substr(1, s.size() - 2);
+    }
+    const size_t hash = s.find(" #");  // inline comment after a plain scalar
+    if(hash != std::string::npos) {
+        s = trimCopy(s.substr(0, hash));
+    }
+    return s;
+}
+
+/// True when @p version reads as a `major.minor` (or `major`) number at least major.minor. A
+/// non-numeric or empty value counts as older, which is the safe default for the legacy files.
+bool imuFormatVersionAtLeast(const std::string &version, int major, int minor) {
+    const std::string v = unquoteYamlScalar(version);
+    size_t            pos = 0;
+    while(pos < v.size() && std::isdigit(static_cast<unsigned char>(v[pos]))) {
+        ++pos;
+    }
+    if(pos == 0) {
+        return false;
+    }
+    const int parsedMajor = std::atoi(v.substr(0, pos).c_str());
+    int       parsedMinor = 0;
+    if(pos < v.size() && v[pos] == '.') {
+        const size_t start = ++pos;
+        while(pos < v.size() && std::isdigit(static_cast<unsigned char>(v[pos]))) {
+            ++pos;
+        }
+        if(pos > start) {
+            parsedMinor = std::atoi(v.substr(start, pos - start).c_str());
+        }
+    }
+    return parsedMajor > major || (parsedMajor == major && parsedMinor >= minor);
+}
+
+}  // namespace
+
+ImuClockInfo readImuClockInfo(const CameraImuParams &imu) {
+    ImuClockInfo info;
+
+    // calibration_info.format_version: an unmodeled TOP-LEVEL block, kept verbatim in extra_blocks.
+    {
+        std::istringstream lines(imu.extra_blocks);
+        std::string        line;
+        bool               inCalibrationInfo = false;
+        while(std::getline(lines, line)) {
+            if(!line.empty() && line[0] != ' ' && line[0] != '\t') {
+                inCalibrationInfo = trimCopy(line) == "calibration_info:";
+                continue;
+            }
+            if(!inCalibrationInfo) {
+                continue;
+            }
+            const std::string s = trimCopy(line);
+            if(s.compare(0, 15, "format_version:") == 0) {
+                info.formatVersion = unquoteYamlScalar(s.substr(15));
+                break;
+            }
+        }
+    }
+
+    // imu0.update_rate: inside the passthrough imu0 block (cam0 may carry its own update_rate).
+    {
+        std::istringstream lines(imu.imu0_text);
+        std::string        line;
+        while(std::getline(lines, line)) {
+            const std::string s = trimCopy(line);
+            if(s.compare(0, 12, "update_rate:") != 0) {
+                continue;
+            }
+            const std::string value = unquoteYamlScalar(s.substr(12));
+            if(value.empty()) {
+                continue;
+            }
+            char        *end  = nullptr;
+            const double rate = std::strtod(value.c_str(), &end);
+            if(end == value.c_str() || !std::isfinite(rate) || rate <= 0.0) {
+                continue;
+            }
+            const int rounded = static_cast<int>(std::lround(rate));
+            if(std::fabs(rate - rounded) <= 1e-6) {
+                info.updateRate = rounded;
+            }
+            break;  // only the first update_rate inside imu0 matters
+        }
+    }
+
+    return info;
+}
+
+double applyImuFrequencyCompensation(double timeshiftCamImu, const ImuTimeShiftCompat &compat,
+                                     const ImuClockInfo &clock) {
+    if(!compat.hasCompensation()) {
+        return timeshiftCamImu;  // the config declares no per-rate compensation
+    }
+    if(imuFormatVersionAtLeast(clock.formatVersion, 2, 0)) {
+        return timeshiftCamImu;  // new-format params_imu.yaml: newly produced unit on new firmware
+    }
+    if(compat.imu_freq.size() != compat.compensate_value.size()) {
+        throw std::runtime_error("imu_freq and compensate_value must have the same number of entries");
+    }
+    if(clock.updateRate <= 0) {
+        throw std::runtime_error(
+            "params_imu.yaml has no usable imu0.update_rate, so the imu_freq compensation cannot be applied");
+    }
+    for(size_t i = 0; i < compat.imu_freq.size(); ++i) {
+        if(compat.imu_freq[i] == clock.updateRate) {
+            return timeshiftCamImu + compat.compensate_value[i];
+        }
+    }
+    throw std::runtime_error("params_imu.yaml imu0.update_rate " + std::to_string(clock.updateRate)
+                             + " has no imu_freq/compensate_value entry in convert_config.json");
 }
 
 namespace {
@@ -431,17 +585,22 @@ CameraImuParams reoutputImuParams(const CameraImuParams &original, const CameraP
 
     // Camera↔IMU time shift: re-express an old-scheme (EoF) value in the firmware's new (F-Sync)
     // scheme; a value already inside the declared window - and every file of a product that declares
-    // no window - travels through unchanged.
+    // no window - travels through unchanged. Then apply the per-IMU-rate compensation the config
+    // declares (firmware changed how the delay is measured): it is skipped for a new-format
+    // params_imu.yaml (`calibration_info.format_version` >= 2.0), i.e. a newly produced unit.
     result.timeshift_cam_imu = applyImuTimeShiftCompat(original.timeshift_cam_imu, timeShiftCompat);
+    result.timeshift_cam_imu = applyImuFrequencyCompensation(result.timeshift_cam_imu, timeShiftCompat,
+                                                             readImuClockInfo(original));
 
     // The calibration tool writes that same offset twice (`cam0.timeshift_cam_imu` and
     // `imu0.time_offset`, byte-identical in every shipped file), so a corrected camera offset next
     // to a verbatim imu0 block would leave the written file contradicting itself - and the consumers
     // that read `time_offset` (Kalibr-style IMU chains) would keep using the old scheme. Alignment
-    // is therefore unconditional whenever a window is declared, but it never invents the key and
-    // never touches the rest of the block. It targets the value the cam0 block will SHOW (6 decimals,
-    // see toYaml), so the two keys agree and re-feeding the written file changes nothing.
-    if(timeShiftCompat.present) {
+    // is therefore unconditional whenever the compat block changes the shift (a window OR the
+    // per-rate compensation), but it never invents the key and never touches the rest of the block.
+    // It targets the value the cam0 block will SHOW (6 decimals, see toYaml), so the two keys agree
+    // and re-feeding the written file changes nothing.
+    if(timeShiftCompat.present || timeShiftCompat.hasCompensation()) {
         result.imu0_text = alignImuTimeOffset(original.imu0_text, writtenTimeShift(result.timeshift_cam_imu));
     }
 

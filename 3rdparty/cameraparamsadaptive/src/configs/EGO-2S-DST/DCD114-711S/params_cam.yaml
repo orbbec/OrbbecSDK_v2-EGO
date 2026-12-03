@@ -1,83 +1,136 @@
 # ============================================================
-# Camera calibration data for EGO-2S-DST / DCD114-711S (format_version "1.0").
-#
-# Cameras: cam_0 1920x1200 KB, cam_1 1920x1200 KB
-# Reference camera: cam_0. Chart: Ux. Calibrated: 2026-3-1.
-#
-# NOTE: synthetic calibration data - engineering verification only, do not use in production.
+# Camera Calibration Parameters
+# Coordinate System: Right-handed (OpenCV convention)
+#   X -> right, Y -> down, Z -> forward
 # ============================================================
+
 calibration_info:
-  format_version: 1.0
-  calibration_date: 2026-3-1
-  serial_number: SYNTH-DCD114-711S
-  chart_type: Ux
-  chart_version: 2
+  format_version: "1.0"
+  calibration_date: "2026-11-26"
+  serial_number: "AKXRB61003X"
+  chart_type: "CA"
+  chart_version: "0.3"
   num_cameras: 2
   num_temperature_sensors: 3
-  reference_camera: cam_0
+  reference_camera: "cam_0"
   reserved: 0
 environment:
   temperature:
-    - sensor: cam_0
-      value_t: 30.000000
-    - sensor: cam_1
-      value_t: 31.500000
-    - sensor: cpu
-      value_t: 20.799999
-  relative_humidity: 50% RH
-  ambient_atmospheric_pressure: /
-  location: SYNTH_LAB
+    - sensor: "cam_0"
+      value_t: 37.508335
+    - sensor: "cam_1"
+      value_t: 32.070835
+    - sensor: "cpu"
+      value_t: 36.208332
+  relative_humidity: "50% RH"
+  ambient_atmospheric_pressure: "/"
+  location: "ORBBEC Calibration Factory, ShunDe, Guangdong"
 cameras:
-  - id: cam_0
-    name: cam_0
-    distortion_model: KB
+  - id: "cam_0"
+    name: "Color_Left"
+    distortion_model: "KB"
     image_width: 1920
     image_height: 1200
     intrinsics:
-      fx: 507.47261727
-      fy: 507.21458242
-      cx: 968.0
-      cy: 606.0
+      fx: 657.35653469143369
+      fy: 657.38261318229547
+      cx: 958.36037822602441
+      cy: 613.31932957396191
     distortion:
-      k1: 0.06559093
-      k2: 0.00562431
-      k3: -0.02625236
-      k4: 0.01325803
-      k5: 0.00000000
-      k6: 0.00000000
-      p1: 0.00000000
-      p2: 0.00000000
+      k1: 0.06353669851552228
+      k2: 0.0082397030171118789
+      k3: 0.0016980810917516219
+      k4: -0.00032402847415749904
+      k5: 0
+      k6: 0
+      p1: 0
+      p2: 0
     extrinsics:
       rotation:
-        - [1.00000000, -0.00000000, 0.00000000]
-        - [0.00000000, 1.00000000, -0.00000000]
-        - [-0.00000000, 0.00000000, 1.00000000]
-      translation: [0.00000000, 0.00000000, -0.32722539]
-    vcm_code: 0
-  - id: cam_1
-    name: cam_1
-    distortion_model: KB
-    image_width: 1920
-    image_height: 1200
-    intrinsics:
-      fx: 507.47261727
-      fy: 507.21458242
-      cx: 969.0
-      cy: 607.0
-    distortion:
-      k1: 0.06559093
-      k2: 0.00562431
-      k3: -0.02625236
-      k4: 0.01325803
-      k5: 0.00000000
-      k6: 0.00000000
-      p1: 0.00000000
-      p2: 0.00000000
-    extrinsics:
-      rotation:
-        - [1.00000000, -0.00000000, 0.00000000]
-        - [0.00000000, 1.00000000, -0.00000000]
-        - [-0.00000000, 0.00000000, 1.00000000]
-      translation: [-119.09679114, -0.39325823, -0.32722539]
+        - [1, 0, 0]
+        - [0, 1, 0]
+        - [0, 0, 1]
+      translation: [0, 0, 0]
     vcm_code: 0
 
+  - id: "cam_1"
+    name: "Color_Right"
+    distortion_model: "KB"
+    image_width: 1920
+    image_height: 1200
+    intrinsics:
+      fx: 660.23112058425568
+      fy: 660.01934992025747
+      cx: 947.38107712162468
+      cy: 618.00599690860531
+    distortion:
+      k1: 0.064083456988906051
+      k2: 0.0080539580038944524
+      k3: 0.0017667161980494102
+      k4: -0.00042291232366122543
+      k5: 0
+      k6: 0
+      p1: 0
+      p2: 0
+    extrinsics:
+      rotation:
+        - [0.99999752296957733, 0.00070157880862784525, -0.0021123072420971053]
+        - [-0.0007017497093508825, 0.99999975056026258, -8.0167063728703338e-05]
+        - [0.0021122504716906791, 8.1649176145648988e-05, 0.99999776586318279]
+      translation: [-62.160919292414846, 0.29454632700669892, -0.15761821097979511]
+    vcm_code: 0
+
+cameras_ext1:
+  - id: "cam_0"
+    name: "Color_Left"
+    distortion_model: "kb10"
+    image_width: 1920
+    image_height: 1200
+    intrinsics:
+      fx: 657.09311541108627
+      fy: 657.19674448883961
+      cx: 960.04148372691793
+      cy: 612.61132159377587
+    distortion:
+      k1: 0.062231213572783571
+      k2: 0.011082514515966724
+      k3: -0.00052795538728008656
+      k4: 0.00021954723239010358
+      k5: 0
+      k6: 0
+      p1: 0.00028649289707165037
+      p2: 0.00031889567747539461
+    extrinsics:
+      rotation:
+        - [1, 0, 0]
+        - [0, 1, 0]
+        - [0, 0, 1]
+      translation: [0, 0, 0]
+    vcm_code: 0
+
+  - id: "cam_1"
+    name: "Color_Right"
+    distortion_model: "kb10"
+    image_width: 1920
+    image_height: 1200
+    intrinsics:
+      fx: 660.27538182657679
+      fy: 660.12978309953417
+      cx: 947.7624642270473
+      cy: 617.44610665002085
+    distortion:
+      k1: 0.062912802391978176
+      k2: 0.0092913832066398375
+      k3: 0.0011644039283266528
+      k4: -0.00036064106825162503
+      k5: 0
+      k6: 0
+      p1: 0.00026661869634146072
+      p2: -0.00073194264815581187
+    extrinsics:
+      rotation:
+        - [0.99999596881187647, 0.00066983361666306241, 0.0027592902932958743]
+        - [-0.00066916958368927546, 0.99999974692803528, -0.00024156972819263772]
+        - [-0.0027594514065215699, 0.00023972232124277575, 0.99999616397321434]
+      translation: [-62.996235852272669, 0.27017155056087472, 0.091442706441861185]
+    vcm_code: 0

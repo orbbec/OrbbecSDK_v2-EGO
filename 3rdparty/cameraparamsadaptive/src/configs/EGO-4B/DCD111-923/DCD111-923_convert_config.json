@@ -8,6 +8,8 @@
   //   cam_2  rgb2615  1920x1200
   //   cam_3  rgb2615  1920x1200
   // Modes are listed per camera under "modes"; crop origins stay on the Bayer grid.
+  // Modes: 1920x1200 native / 1920x1080 symmetric vertical crop (60/60) /
+  //        1600x1200 symmetric horizontal crop (160/160).
   //
   // Integrator contract:
   //  - sensor_width/height must equal the size the firmware reports (error code 60).
@@ -67,6 +69,24 @@
           "skipping": 0,
           "binning": 0,
           "lock": true // locked to the symmetric value above (matches the firmware-side sensor crop); keep true until the firmware computes the adaptive crop before streaming
+        },
+        {
+          "name": "1600x1200_cropped",
+          "description": "Symmetric horizontal crop (1920-1600)/2 = 160",
+          "width": 1600,
+          "height": 1200,
+          "crop_x": 160,
+          "crop_y": 0,
+          "crop_width": 1600,
+          "crop_height": 1200,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // locked to the symmetric value above (matches the firmware-side sensor crop); keep true until the firmware computes the adaptive crop before streaming
         }
       ]
     },
@@ -107,6 +127,24 @@
           "crop_y": 60,
           "crop_width": 1920,
           "crop_height": 1080,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // locked to the symmetric value above (matches the firmware-side sensor crop); keep true until the firmware computes the adaptive crop before streaming
+        },
+        {
+          "name": "1600x1200_cropped",
+          "description": "Symmetric horizontal crop (1920-1600)/2 = 160",
+          "width": 1600,
+          "height": 1200,
+          "crop_x": 160,
+          "crop_y": 0,
+          "crop_width": 1600,
+          "crop_height": 1200,
           "scale_x": 1.0,
           "scale_y": 1.0,
           "rotate": 0,
@@ -163,6 +201,24 @@
           "skipping": 0,
           "binning": 0,
           "lock": true // locked to the symmetric value above (matches the firmware-side sensor crop); keep true until the firmware computes the adaptive crop before streaming
+        },
+        {
+          "name": "1600x1200_cropped",
+          "description": "Symmetric horizontal crop (1920-1600)/2 = 160",
+          "width": 1600,
+          "height": 1200,
+          "crop_x": 160,
+          "crop_y": 0,
+          "crop_width": 1600,
+          "crop_height": 1200,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // locked to the symmetric value above (matches the firmware-side sensor crop); keep true until the firmware computes the adaptive crop before streaming
         }
       ]
     },
@@ -203,6 +259,24 @@
           "crop_y": 60,
           "crop_width": 1920,
           "crop_height": 1080,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // locked to the symmetric value above (matches the firmware-side sensor crop); keep true until the firmware computes the adaptive crop before streaming
+        },
+        {
+          "name": "1600x1200_cropped",
+          "description": "Symmetric horizontal crop (1920-1600)/2 = 160",
+          "width": 1600,
+          "height": 1200,
+          "crop_x": 160,
+          "crop_y": 0,
+          "crop_width": 1600,
+          "crop_height": 1200,
           "scale_x": 1.0,
           "scale_y": 1.0,
           "rotate": 0,

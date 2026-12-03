@@ -1,46 +1,45 @@
 # ============================================================
-# Camera calibration data for Wrist-1 / DCD351-211 (format_version "1.0").
-#
-# Cameras: cam_0 Color 1600x1200 KB
-# Reference camera: cam_0. Chart: Ux. Calibrated: 2026-9-28.
-#
-# NOTE: synthetic calibration data - engineering verification only, do not use in production.
+# Camera Calibration Parameters
+# Coordinate System: Right-handed (OpenCV convention)
+#   X -> right, Y -> down, Z -> forward
 # ============================================================
+
 calibration_info:
-  format_version: 1.0
-  calibration_date: 2026-9-28
-  serial_number: SYNTH-DCD351-211
-  chart_type: Ux
-  chart_version: 2
+  format_version: "1.0"
+  calibration_date: "2026-10-24"
+  serial_number: "BM59A61001X"
+  chart_type: "Ux"
+  chart_version: "2"
   num_cameras: 1
   num_temperature_sensors: 2
-  reference_camera: cam_0
+  reference_camera: "cam_0"
   reserved: 0
 environment:
-  temperature:
-    - sensor: cam_0
-      value_t: 34.014282
-    - sensor: cpu
-      value_t: 25.214285
-  relative_humidity: 50% RH
-  ambient_atmospheric_pressure: /
-  location: SYNTH_LAB
+    temperature:
+    - sensor: "cam_0"
+      value_t: 33.420002
+    - sensor: "cpu"
+      value_t: 22.799999
+    relative_humidity: "50% RH"
+    ambient_atmospheric_pressure: "/"
+    location: "ORBBEC Calibration Factory, ShunDe, Guangdong"
+
 cameras:
-  - id: cam_0
-    name: Color
-    distortion_model: KB
+  - id: "cam_0"
+    name: "IR_L"
+    distortion_model: "KB"
     image_width: 1600
     image_height: 1200
     intrinsics:
-      fx: 506.41138124
-      fy: 506.53864725
-      cx: 801.0
-      cy: 596.0
+      fx: 505.38512082
+      fy: 505.38003923
+      cx: 794.50215334
+      cy: 590.12594227
     distortion:
-      k1: 0.07341570
-      k2: -0.01333398
-      k3: 0.00257357
-      k4: -0.00031306
+      k1: 0.07211954
+      k2: -0.00988099
+      k3: -0.00131187
+      k4: 0.00082050
       k5: 0.00000000
       k6: 0.00000000
       p1: 0.00000000
@@ -52,4 +51,5 @@ cameras:
         - [-0.00000000, 0.00000000, 1.00000000]
       translation: [0.00000000, 0.00000000, 0.00000000]
     vcm_code: 0
+
 

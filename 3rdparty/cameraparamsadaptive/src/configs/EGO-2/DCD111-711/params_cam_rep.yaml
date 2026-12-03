@@ -1,0 +1,164 @@
+# ============================================================
+# Camera Calibration Parameters
+# Coordinate System: Right-handed (OpenCV convention)
+#   X -> right, Y -> down, Z -> forward
+# Unit:
+#   translation: mm
+#   intrinsics: px
+#   reproj_err_{rmse,mean}: px
+#   stereo_pairs[].reprojection_error / epipolar_error: px
+# Extrinsics specification:
+#   Transforms points from reference frame to current frame.
+#   Presents expression of refer frame at current frame.
+# ============================================================
+
+calibration_info:
+  format_version: "1.0"
+  calibration_date: "2026-11-05"
+  serial_number: "unset"
+  chart_type: "CA"
+  chart_version: "0.3"
+  num_cameras: 2
+  num_temperature_sensors: "unknown"
+  reference_camera: "cam_0"
+  reserved: 0
+environment:
+  temperature: ~
+  relative_humidity: "50% RH"
+  ambient_atmospheric_pressure: "/"
+  location: "ORBBEC Calibration Factory, ShunDe, Guangdong"
+cameras:
+  - id: "cam_0"
+    name: "Color_Left"
+    distortion_model: "KB"
+    image_width: 1920
+    image_height: 1200
+    intrinsics:
+      fx: 656.68076009198603
+      fy: 656.7154178828257
+      cx: 954.41308415619483
+      cy: 613.04812607765712
+    distortion:
+      k1: 0.06385678767024737
+      k2: 0.0060958646352805065
+      k3: 0.0037104735942440517
+      k4: -0.0010885285305744271
+      k5: 0
+      k6: 0
+      p1: 0
+      p2: 0
+    extrinsics:
+      rotation:
+        - [1, 0, 0]
+        - [0, 1, 0]
+        - [0, 0, 1]
+      translation: [0, 0, 0]
+    reproj_err_rmse: 0.242
+    reproj_err_mean: 0.203
+    vcm_code: 0
+
+  - id: "cam_1"
+    name: "Color_Right"
+    distortion_model: "KB"
+    image_width: 1920
+    image_height: 1200
+    intrinsics:
+      fx: 656.12603212652743
+      fy: 655.98211847041932
+      cx: 946.03769448580761
+      cy: 607.69638114273698
+    distortion:
+      k1: 0.061678452511146981
+      k2: 0.011895971061065576
+      k3: -0.0018013934247289641
+      k4: 0.00061428783162374169
+      k5: 0
+      k6: 0
+      p1: 0
+      p2: 0
+    extrinsics:
+      rotation:
+        - [0.99998975198547613, -0.00012935555954822028, 0.0045253940342351862]
+        - [0.00012938149244501586, 0.99999999161542996, -5.4377757575346742e-06]
+        - [-0.004525393292885177, 6.0232222651808542e-06, 0.99998976033720743]
+      translation: [-120.44513456518069, 0.599183883597456, 0.485812464000695]
+    reproj_err_rmse: 0.229
+    reproj_err_mean: 0.194
+    vcm_code: 0
+
+cameras_ext1:
+  - id: "cam_0"
+    name: "Color_Left"
+    distortion_model: "kb10"
+    image_width: 1920
+    image_height: 1200
+    intrinsics:
+      fx: 656.43658837928467
+      fy: 656.43569102764172
+      cx: 954.22948628243364
+      cy: 613.10698831620812
+    distortion:
+      k1: 0.064101225453377431
+      k2: 0.0060417624446741144
+      k3: 0.003747028813209903
+      k4: -0.0010901566519828992
+      k5: 0
+      k6: 0
+      p1: -1.9569973977601064e-05
+      p2: 7.5415671359833783e-05
+    extrinsics:
+      rotation:
+        - [1, 0, 0]
+        - [0, 1, 0]
+        - [0, 0, 1]
+      translation: [0, 0, 0]
+    reproj_err_rmse: 0.238
+    reproj_err_mean: 0.200
+    vcm_code: 0
+
+  - id: "cam_1"
+    name: "Color_Right"
+    distortion_model: "kb10"
+    image_width: 1920
+    image_height: 1200
+    intrinsics:
+      fx: 655.88874670568384
+      fy: 655.64594643339183
+      cx: 945.64894437672206
+      cy: 607.87056352300226
+    distortion:
+      k1: 0.062128642257119379
+      k2: 0.011038179081162322
+      k3: -0.00075196788501364395
+      k4: 0.00028924514375098024
+      k5: 0
+      k6: 0
+      p1: -8.1457546108859905e-05
+      p2: 0.00023042059237429407
+    extrinsics:
+      rotation:
+        - [0.99999075006034943, -8.0383554662451229e-05, 0.0043003874504445247]
+        - [8.0042635883588193e-05, 0.99999999364056857, 7.9448343005793665e-05]
+        - [-0.004300393809436729, -7.9103393766561232e-05, 0.99999075013508842]
+      translation: [-120.22570295653603, 0.49625747547798543, 0.4352390482884031]
+    reproj_err_rmse: 0.223
+    reproj_err_mean: 0.189
+    vcm_code: 0
+
+stereo_pairs:
+  - camera_ids: ["cam_0", "cam_1"]
+    calib_results:
+      - distortion_model: "KB"
+        reprojection_error:
+          rmse_px: 0.236
+          mean_px: 0.198
+        epipolar_error:
+          rmse_px: 0.165
+          mean_px: 0.124
+      - distortion_model: "kb10"
+        reprojection_error:
+          rmse_px: 0.231
+          mean_px: 0.195
+        epipolar_error:
+          rmse_px: 0.168
+          mean_px: 0.126

@@ -195,6 +195,57 @@ ImuIntrinsics parseImuIntrinsics(const std::string &yamlContent);
 double applyImuTimeShiftCompat(double timeshiftCamImu, const ImuTimeShiftCompat &compat);
 
 /**
+ * @brief Clock information the per-IMU-rate compensation needs from params_imu.yaml.
+ *
+ * `formatVersion` is `calibration_info.format_version` of the TOP-LEVEL block a new-format file
+ * carries (`"2.0"` and later mean the new firmware, which needs no compensation). It is empty for
+ * every pre-2026-11 file, which has no such block. `updateRate` is `imu0.update_rate` in Hz, or
+ * -1 when the block has no usable `update_rate` key.
+ */
+struct ImuClockInfo {
+    ImuClockInfo() : formatVersion(), updateRate(-1) {}
+
+    std::string formatVersion;  ///< calibration_info.format_version (empty = legacy file)
+    int         updateRate;     ///< imu0.update_rate in Hz (-1 = absent or unparsable)
+};
+
+/**
+ * @brief Read the clock information above out of a parsed params_imu.yaml.
+ *
+ * Both fields come from content that @ref parseImuYaml() deliberately keeps as passthrough text
+ * (`extra_blocks` for the unmodeled top-level `calibration_info:` block, `imu0_text` for the
+ * `imu0:` block), so no extra field is added to @ref CameraImuParams and the file's bytes never
+ * change. Order inside the file is irrelevant: the field is matched by name.
+ *
+ * @param imu  Parsed params_imu.yaml content.
+ * @return Format version (may be empty) and IMU rate (-1 when missing).
+ */
+ImuClockInfo readImuClockInfo(const CameraImuParams &imu);
+
+/**
+ * @brief Apply the per-IMU-rate timing compensation declared by convert_config.json.
+ *
+ * The firmware changed how the camera↔IMU delay is measured, so already-produced units need their
+ * `timeshift_cam_imu` shifted by a rate-dependent amount (400 Hz -> -8.05 ms, 1000 Hz -> -3.97 ms
+ * for the EGO-2 family). The config declares this as `imu_freq` + `compensate_value`; this function
+ * adds the matching entry to a value that @ref applyImuTimeShiftCompat() has already migrated.
+ *
+ * The compensation is SKIPPED when @p compat declares none (empty @ref ImuTimeShiftCompat::imu_freq)
+ * and when @p clock carries `calibration_info.format_version` >= 2.0: a new-format params_imu.yaml
+ * means a newly produced unit on the new firmware, which needs no migration at all.
+ *
+ * @param timeshiftCamImu Time shift after the window migration, in seconds.
+ * @param compat          Config compensation declaration (empty arrays = none).
+ * @param clock           Format version + IMU rate read from the params_imu.yaml.
+ * @return The compensated time shift, in seconds.
+ * @throws std::runtime_error when compensation IS declared, the file is old-format, and
+ *         `imu0.update_rate` is missing/unparsable or has no entry in @ref ImuTimeShiftCompat::imu_freq.
+ *         A silent fallback here would ship a wrong offset, so this is a hard error.
+ */
+double applyImuFrequencyCompensation(double timeshiftCamImu, const ImuTimeShiftCompat &compat,
+                                     const ImuClockInfo &clock);
+
+/**
  * @brief Re-output params_imu.yaml data after the master camera changes.
  *
  * Updates the camera block's intrinsics and resolution from the freshly computed master-camera
@@ -216,6 +267,13 @@ double applyImuTimeShiftCompat(double timeshiftCamImu, const ImuTimeShiftCompat 
  * `time_offset` of a sub-block, and a line that already carries the target value is left
  * byte-identical. With no window declared, the `imu0` block stays byte-for-byte what it was.
  *
+ * When @p timeShiftCompat also declares the per-IMU-rate compensation
+ * (@ref ImuTimeShiftCompat::imu_freq), @ref applyImuFrequencyCompensation() is applied AFTER the
+ * window migration, unless the params_imu.yaml is new-format (`calibration_info.format_version`
+ * >= 2.0). That second step is **not idempotent** for legacy-format files - feeding the written
+ * file back in shifts it once more - which is accepted: the library always consumes the calibration
+ * tool's file, never its own output.
+ *
  * **The window is optional (defaulted 4th argument).** Omitting it - or passing the window of a
  * config that declares none - reproduces the pre-2.6.2 behaviour byte for byte: the time shift
  * travels through untouched and the `imu0` block stays exactly what it was. Callers that hold a
@@ -225,8 +283,12 @@ double applyImuTimeShiftCompat(double timeshiftCamImu, const ImuTimeShiftCompat 
  *                       the master camera is cam_0, so no key has to be supplied.
  * @param newCam0        Computed camera parameters at the new resolution/orientation.
  * @param orientation    Mode transform whose rotate/mirror/flip defines O_3d.
- * @param timeShiftCompat Optional camera↔IMU time-shift window (default: none = legacy passthrough).
+ * @param timeShiftCompat Optional camera↔IMU time-shift window / per-rate compensation
+ *                       (default: none = legacy passthrough).
  * @return Updated CameraImuParams.
+ * @throws std::runtime_error when the compensation is declared but the params_imu.yaml has no usable
+ *         `imu0.update_rate` or the rate has no matching `imu_freq` entry (see
+ *         @ref applyImuFrequencyCompensation()).
  */
 CameraImuParams reoutputImuParams(const CameraImuParams &original, const CameraParams &newCam0,
                                   const ImageTransform &orientation,
@@ -274,7 +336,11 @@ constexpr size_t kModelSetAuto = static_cast<size_t>(-1);
  * them keyed by name, so a coefficient-by-coefficient comparison would be meaningless. A single-set
  * calibration always yields 0.
  *
- * (Why here and not in CamParamsAPI.h next to modelSetCount(): `kModelSetAuto` is this header's\n * sentinel for adaptDevice()'s default argument, and CamParamsAPI.h includes this one - putting the\n * declaration there would make it invisible to adaptDevice() itself.)\n *\n * @param calib          Parsed params_cam.yaml (set 0 = `cameras`, 1.. = alternative sets).
+ * (Why here and not in CamParamsAPI.h next to modelSetCount(): `kModelSetAuto` is this header's
+ * sentinel for adaptDevice()'s default argument, and CamParamsAPI.h includes this one - putting the
+ * declaration there would make it invisible to adaptDevice() itself.)
+ *
+ * @param calib          Parsed params_cam.yaml (set 0 = `cameras`, 1.. = alternative sets).
  * @param imu            Parsed params_imu.yaml (its camera block carries the model + intrinsics).
  * @param masterCameraId Camera id of the IMU block's camera (the master camera, "cam_0").
  * @return Matching set index, or `calib.modelSetCount()` when nothing matches.

@@ -134,7 +134,8 @@ enum class CamYamlState {
 class YamlParser {
 public:
     YamlParser()
-        : state_(CamYamlState::TOP), currentCamera_(nullptr), rotationRow_(0), activeSetIndex_(-1) {}
+        : state_(CamYamlState::TOP), currentCamera_(nullptr), rotationRow_(0), activeSetIndex_(-1),
+          extraIndent_(-1), currentIndent_(0) {}
 
     CalibrationData parse(const std::string &content) {
         captureHeaderComment(content);
@@ -149,6 +150,24 @@ public:
             // Strip trailing \r
             if(!line.empty() && line.back() == '\r') {
                 line.pop_back();
+            }
+
+            // An unmodeled field may open a nested block (e.g. a future `reprojection:` map): every
+            // deeper line belongs to it and is kept verbatim. A line at the same or a shallower
+            // indent ends the block and is dispatched normally.
+            if(extraIndent_ >= 0) {
+                const std::string strippedExtra = yamlStrip(line);
+                if(!strippedExtra.empty() && yamlIndent(line) > static_cast<size_t>(extraIndent_)) {
+                    if(currentCamera_ != nullptr) {
+                        ExtraYamlField extra;
+                        extra.section = extraSection_;
+                        extra.text    = line;
+                        currentCamera_->extra_fields.push_back(extra);
+                    }
+                    continue;
+                }
+                extraIndent_ = -1;
+                extraSection_.clear();
             }
 
             // Skip empty lines and comments
@@ -187,6 +206,10 @@ private:
     int                       activeSetIndex_;    ///< Index into extra_model_sets, or -1 for set 0 / no set
     std::map<std::string, double> calibTemps_;      ///< environment.temperature: sensor id → °C
     std::string               currentTempSensor_;   ///< sensor id of the temperature item being parsed
+    int                       extraIndent_;         ///< indent of the unmodeled field whose nested lines are being kept (-1 = none)
+    std::string               extraSection_;        ///< section that field belongs to ("" = camera item level)
+    size_t                    currentIndent_;       ///< indentation of the line currently being dispatched
+    std::string               currentRawLine_;      ///< the line currently being dispatched (kept verbatim for unmodeled fields)
 
     /// Per-camera calibration temperature of the environment.temperature block; a camera
     /// the file does not list keeps NaN (= its temperature compensation stays off).
@@ -234,6 +257,36 @@ private:
         activeSetIndex_ = static_cast<int>(data_.extra_model_sets.size()) - 1;
     }
 
+    /// A top-level line that cannot belong to any file-level block of this format.
+    ///
+    /// The document root of a params_cam file is a MAPPING (`calibration_info:`, `environment:`,
+    /// `cameras:` ...), so a top-level bare scalar in it is not valid YAML: it can only be storage
+    /// padding or corruption. The concrete case is the device-side "odd byte count -> even" pad: a
+    /// firmware that pads an odd-sized params_cam.yaml by appending one byte puts a printable
+    /// character there (e.g. `'1'`), and keeping that line would hoist it above the cameras and make
+    /// output_params_cam.yaml unparsable - the customer-reported "an extra 1 appeared in the
+    /// output" defect.
+    ///
+    /// Dropped lines are top-level scalars only: blank lines, `#` comments, sequence items (`- `)
+    /// that continue a block, mapping keys (`key:`) and the YAML document markers stay untouched,
+    /// so every well-formed file is still captured byte-for-byte.
+    static bool isStoragePadLine(const std::string &line) {
+        const std::string stripped = yamlStrip(line);
+        if(stripped.empty() || stripped[0] == '#') {
+            return false;
+        }
+        if(yamlIsSequenceItem(stripped) || yamlIndent(line) != 0) {
+            return false;
+        }
+        if(stripped == "---" || stripped == "...") {
+            return false;
+        }
+        if(stripped[0] == ':') {
+            return true;  // a lone `:` (or `: value`) has no key: padding, not a block
+        }
+        return stripped.find(':') == std::string::npos;
+    }
+
     /**
      * @brief Keep every NON-camera byte of the file verbatim, for re-output.
      *
@@ -270,7 +323,16 @@ private:
     void captureHeaderComment(const std::string &content) {
         const std::vector<std::string> lines = splitLines(content);
 
-        std::vector<std::string> prefix;
+        // Two buckets, so a block keeps its POSITION relative to the cameras:
+        //   header  - every non-camera line before the FIRST camera block (comment header,
+        //             `calibration_info`, `environment`, ...), emitted above the cameras;
+        //   trailer - every non-camera line after the LAST camera block (e.g. the `stereo_pairs`
+        //             bundle a newer calibration tool appends), emitted after the cameras.
+        // A non-camera block written BETWEEN two camera blocks goes to the trailer (it can only be
+        // placed after the cameras then; top-level mappings are order-independent).
+        std::vector<std::string> header;
+        std::vector<std::string> trailer;
+        bool                     seenCameraBlock    = false;
         bool                     insideCameraBlock  = false;
         bool                     skippedCameraBlock = false;
 
@@ -285,28 +347,52 @@ private:
             // block it is in (also when written at the key's own indentation).
             if(!blank && !comment && !seqItem && yamlIndent(line) == 0) {
                 insideCameraBlock = isCameraBlockLine(line);
+                if(insideCameraBlock) {
+                    seenCameraBlock = true;
+                }
             }
 
             if(insideCameraBlock) {
                 skippedCameraBlock = true;  // camera blocks are re-generated by the writer
                 continue;
             }
+            // Storage padding / corrupt top-level scalar (`1`, `g`, `gt`, a lone `:`): dropped,
+            // never written back into the generated file.
+            if(isStoragePadLine(line)) {
+                continue;
+            }
             if(skippedCameraBlock) {
-                if(!prefix.empty()) {
-                    prefix.push_back("");  // a hoisted block after the cameras keeps one blank line
+                std::vector<std::string> &bucket = seenCameraBlock ? trailer : header;
+                if(!bucket.empty()) {
+                    bucket.push_back("");  // a block after the cameras keeps one blank line
                 }
                 skippedCameraBlock = false;
             }
-            prefix.push_back(line);
+            (seenCameraBlock ? trailer : header).push_back(line);
         }
 
-        while(!prefix.empty() && yamlStrip(prefix.back()).empty()) {
-            prefix.pop_back();  // no trailing blank lines: the writer adds the separator
+        data_.header_comment  = joinLines(trimBlankTail(header));
+        data_.trailer_comment = joinLines(trimBlankTail(trailer));
+    }
+
+    /// Drop trailing blank lines: the writer adds the separator itself.
+    static std::vector<std::string> trimBlankTail(std::vector<std::string> lines) {
+        while(!lines.empty() && yamlStrip(lines.back()).empty()) {
+            lines.pop_back();
         }
-        for(size_t k = 0; k < prefix.size(); ++k) {
-            if(k > 0) data_.header_comment += '\n';
-            data_.header_comment += prefix[k];
+        return lines;
+    }
+
+    /// Join LF-normalized lines back into text (no trailing newline).
+    static std::string joinLines(const std::vector<std::string> &lines) {
+        std::string out;
+        for(size_t k = 0; k < lines.size(); ++k) {
+            if(k > 0) {
+                out += '\n';
+            }
+            out += lines[k];
         }
+        return out;
     }
 
     /// Split @p content into LF-normalized lines (`\r` stripped), the way every parser here reads it.
@@ -350,6 +436,8 @@ private:
     void parseLine(const std::string &line) {
         std::string  stripped = yamlStrip(line);
         const size_t indent   = yamlIndent(line);
+        currentRawLine_       = line;
+        currentIndent_        = indent;
 
         if(yamlIsSequenceItem(stripped)) {
             parseSequenceItem(stripped);
@@ -527,7 +615,17 @@ private:
                 return;
             }
 
-            // Otherwise, start a new camera item
+            // Otherwise, start a new camera item - but only when the item really is one (its first
+            // key is `id`). A stray sequence item (a storage-pad tail such as "- 1") must not create
+            // a phantom camera with an empty id and abort the whole adaptation.
+            const size_t      itemColon = content.find(':');
+            const std::string itemKey   = itemColon == std::string::npos ? std::string()
+                                                                       : yamlStrip(content.substr(0, itemColon));
+            if(itemKey != "id") {
+                endBlock();
+                state_ = CamYamlState::TOP;
+                return;
+            }
             startCamera(content);
             return;
         }
@@ -553,6 +651,24 @@ private:
         }
     }
 
+    /// Keep one unmodeled field verbatim (the raw source line) under @p section, and remember that
+    /// its deeper-indented continuation lines belong to the same block.
+    ///
+    /// This is what lets a newer calibration format add a field (e.g. `reproj_err_rmse`) without a
+    /// library change: the field is neither modeled nor dropped - it travels to the generated file
+    /// byte for byte.
+    void recordExtra(const std::string &section, size_t indent) {
+        if(currentCamera_ == nullptr) {
+            return;
+        }
+        ExtraYamlField extra;
+        extra.section = section;
+        extra.text    = currentRawLine_;
+        currentCamera_->extra_fields.push_back(extra);
+        extraIndent_  = static_cast<int>(indent);
+        extraSection_ = section;
+    }
+
     void handleCamera(const std::string &key, const std::string &value) {
         if(!currentCamera_) return;
         if(key == "id") {
@@ -570,6 +686,7 @@ private:
         else if(key == "intrinsics") state_ = CamYamlState::IN_CAMERA_INTRINSICS;
         else if(key == "distortion") state_ = CamYamlState::IN_CAMERA_DISTORTION;
         else if(key == "extrinsics") state_ = CamYamlState::IN_CAMERA_EXTRINSICS;
+        else recordExtra("", currentIndent_);
     }
 
     void handleIntrinsics(const std::string &key, const std::string &value) {
@@ -578,6 +695,7 @@ private:
         else if(key == "fy") currentCamera_->intrinsics.fy = std::stod(value);
         else if(key == "cx") currentCamera_->intrinsics.cx = std::stod(value);
         else if(key == "cy") currentCamera_->intrinsics.cy = std::stod(value);
+        else recordExtra("intrinsics", currentIndent_);
     }
 
     void handleDistortion(const std::string &key, const std::string &value) {
@@ -590,6 +708,7 @@ private:
         else if(key == "k6") currentCamera_->distortion.k6 = std::stod(value);
         else if(key == "p1") currentCamera_->distortion.p1 = std::stod(value);
         else if(key == "p2") currentCamera_->distortion.p2 = std::stod(value);
+        else recordExtra("distortion", currentIndent_);
     }
 
     void handleExtrinsics(const std::string &key, const std::string &value) {
@@ -604,6 +723,8 @@ private:
                 currentCamera_->extrinsics.translation.y = t[1];
                 currentCamera_->extrinsics.translation.z = t[2];
             }
+        } else {
+            recordExtra("extrinsics", currentIndent_);
         }
     }
 };
@@ -649,7 +770,13 @@ public:
                 }
                 pendingValue_ += " ";
                 pendingValue_ += yamlStrip(line);
-                if(pendingValue_.back() == ']') {
+                // A device that pads an odd-sized file may glue the pad byte straight after the
+                // closing bracket (`9.805...e+00 ]g`). The value still ends at `]`; everything
+                // after it is storage padding, so finalize there instead of leaving the sequence
+                // "unterminated" (which used to abort the whole run).
+                const size_t closeBracket = pendingValue_.find(']');
+                if(closeBracket != std::string::npos) {
+                    pendingValue_.erase(closeBracket + 1);
                     finalizePendingSequence();
                 }
                 continue;
@@ -658,12 +785,55 @@ public:
             // imu0 passthrough: capture every indented line verbatim until a
             // top-level key (no leading whitespace) ends the block.
             if(state_ == ImuYamlState::IN_IMU0) {
-                if(!line.empty() && (line[0] == ' ' || line[0] == '\t')) {
+                if(line.empty()) {
+                    ++pendingBlankLines_;  // keep a blank INSIDE the block, drop a separator one
+                    continue;
+                }
+                if(line[0] == ' ' || line[0] == '\t') {
+                    while(pendingBlankLines_ > 0) {
+                        data_.imu0_text += '\n';
+                        --pendingBlankLines_;
+                    }
                     data_.imu0_text += line;
                     data_.imu0_text += '\n';
                     continue;
                 }
+                pendingBlankLines_ = 0;
                 state_ = ImuYamlState::TOP;
+            }
+
+            // An unmodeled TOP-LEVEL block (`key:` + indented body, e.g. a future bundle the
+            // calibration tool appends) is kept verbatim, so a newer format needs no library
+            // change. The OpenCV flavour lines (`%YAML:1.0`, `---`), comments outside a block and
+            // storage-pad lines (`g`, `gt`, `1`) are NOT blocks and stay dropped - which keeps
+            // every existing file's output byte-identical.
+            if(extraBlockIndent_ >= 0) {
+                // A BLANK line inside a block does not end it: YAML allows blank lines in a block
+                // body, and dropping one would also drop everything after it (a new-format
+                // calibration_info could then lose its format_version, which silently disables the
+                // "no compensation for newly produced units" rule). Keep the blank line verbatim,
+                // but drop a blank line that merely separates two top-level blocks.
+                if(line.empty()) {
+                    ++pendingBlankLines_;
+                    continue;
+                }
+                if(line[0] == ' ' || line[0] == '\t') {
+                    while(pendingBlankLines_ > 0) {
+                        appendExtraBlockLine(std::string());
+                        --pendingBlankLines_;
+                    }
+                    appendExtraBlockLine(line);
+                    continue;
+                }
+                pendingBlankLines_ = 0;
+                extraBlockIndent_ = -1;  // a new top-level line ends the block; handled below
+            }
+            if(state_ != ImuYamlState::IN_IMU0 && isUnmodeledTopLevelBlockStart(line)) {
+                pendingBlankLines_ = 0;  // a separator blank never enters a NEW block
+                state_            = ImuYamlState::TOP;  // an unknown top-level key ends cam0
+                extraBlockIndent_ = 0;
+                appendExtraBlockLine(line);
+                continue;
             }
 
             if(line.empty() || yamlIsComment(line)) {
@@ -687,9 +857,55 @@ public:
 private:
     CameraImuParams data_;
     ImuYamlState   state_ = ImuYamlState::TOP;
+    int            extraBlockIndent_ = -1;  ///< top-level unmodeled block being captured (-1 = none)
+    int            pendingBlankLines_ = 0;  ///< blank lines seen inside a block: kept only if more body follows
     int            tRow_  = 0;
     std::string    pendingValue_;  // multi-line inline sequence being accumulated
     std::string    pendingKey_;    // owning key ("" = T_cam_imu row)
+
+    void appendExtraBlockLine(const std::string &line) {
+        if(!data_.extra_blocks.empty()) {
+            data_.extra_blocks += '\n';
+        }
+        data_.extra_blocks += line;
+    }
+
+    /// True for the head of a top-level block the IMU model does not know (`key:` at column 0).
+    /// `camN`, `imu0`, `gravity`, the OpenCV directive (`%YAML:1.0`), comments and bare pad scalars
+    /// are all excluded.
+    bool isUnmodeledTopLevelBlockStart(const std::string &line) const {
+        if(line.empty() || line[0] == ' ' || line[0] == '\t' || line[0] == '#') {
+            return false;
+        }
+        const std::string stripped = yamlStrip(line);
+        if(yamlIsSequenceItem(stripped)) {
+            return false;  // a list item is not a block head (and a top-level sequence would be invalid)
+        }
+        const size_t      colon    = stripped.find(':');
+        if(colon == std::string::npos) {
+            return false;
+        }
+        const std::string key = yamlStrip(stripped.substr(0, colon));
+        if(key.empty() || key[0] == '%' || key[0] == ':' || key == "---" || key == "...") {
+            return false;
+        }
+        if(key == "imu0" || key == "gravity" || isCameraBlockKey(key)) {
+            return false;
+        }
+        // The cam0 block's own fields stay with cam0 even when the source writes one of them at
+        // column 0 (OpenCV-style files do that for `timeshift_cam_imu:`); a field the camera block
+        // gains later is written INDENTED and is captured by the cam0 path anyway.
+        static const char *const cam0Fields[] = {"T_cam_imu",    "timeshift_cam_imu", "camera_model",
+                                                 "intrinsics",   "distortion_model",  "distortion_coeffs",
+                                                 "lineDelay",    "resolution",        "rostopic",
+                                                 "baseline"};
+        for(const char *field : cam0Fields) {
+            if(key == field) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     // ------------------------------------------------------------------
     // Camera block key: recognised by the `cam` prefix - any key of at least
@@ -938,7 +1154,11 @@ public:
                     }
                     pendingValue_ += " ";
                     pendingValue_ += yamlStrip(line);
-                    if(!pendingValue_.empty() && pendingValue_.back() == ']') {
+                    // Same storage-pad tolerance as parseImuYaml(): a byte glued after the
+                    // closing bracket is padding, not part of the wrapped vector.
+                    const size_t closeBracket = pendingValue_.find(']');
+                    if(closeBracket != std::string::npos) {
+                        pendingValue_.erase(closeBracket + 1);
                         finalizePending();
                     }
                     continue;

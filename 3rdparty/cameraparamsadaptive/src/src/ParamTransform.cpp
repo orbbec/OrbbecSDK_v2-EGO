@@ -387,6 +387,9 @@ CameraParams computeCameraParams(const CameraParams &original, const ImageTransf
     // Quote fidelity is a property of the calibration file, not of the resolution mode, so the
     // source-quoted string fields (id / name / distortion_model) stay quoted in the output.
     result.quoted_fields = original.quoted_fields;
+    // Unmodeled camera fields (e.g. the calibration tool's reprojection errors) are file metadata,
+    // not resolution-dependent values, so they travel with the camera through every adaptation.
+    result.extra_fields = original.extra_fields;
     // The calibration temperature is a property of the calibration itself (from
     // params_cam.yaml environment.temperature), not of the resolution mode, so it
     // is carried through unchanged. Dropping it would leave every derived mode without a
