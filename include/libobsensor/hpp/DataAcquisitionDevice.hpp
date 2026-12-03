@@ -313,9 +313,7 @@ public:
 
     /**
      * @brief Set the pending/uploading/retained-done list callback.
-     * @details Network EGO/Wrist firmware >= 1.2.10 uses GET /api/fs/upload/tasks; USB EGO/Wrist firmware
-     *          >= 1.2.10 uses read-only Raw Data property 4074.
-     *          Queries immediately, then waits intervalMs after each cycle.
+     * @details Queries immediately, then waits intervalMs after each cycle.
      *          nullptr stops monitoring without cancelling uploads. Query errors
      *          and successful empty lists are distinct. Missing tasks do not
      *          imply completion/failure. DONE records include Base64 MD5 when

@@ -65,7 +65,11 @@ bool isBase64Md5(const char (&value)[24]) {
 }  // namespace
 
 UsbFileServiceManager::UsbFileServiceManager(IDevice *owner, std::shared_ptr<VendorPropertyAccessor> accessor, bool firmwareQueueSupported)
-    : firmwareQueueSupported_(firmwareQueueSupported), owner_(owner), accessor_(std::move(accessor)) {
+    : UsbFileServiceManager(owner, std::move(accessor), firmwareQueueSupported, firmwareQueueSupported) {}
+
+UsbFileServiceManager::UsbFileServiceManager(IDevice *owner, std::shared_ptr<VendorPropertyAccessor> accessor, bool firmwareQueueSupported,
+                                             bool firmwareTaskListSupported)
+    : firmwareQueueSupported_(firmwareQueueSupported), firmwareTaskListSupported_(firmwareTaskListSupported), owner_(owner), accessor_(std::move(accessor)) {
     if(!accessor_) THROW_INVALID_PARAM_EXCEPTION("USB file service requires a VendorPropertyAccessor");
     LOG_INFO("UsbFileServiceManager: upload policy={}", firmwareQueueSupported_ ? "firmware queue" : "legacy SDK queue (2 slots)");
     if(firmwareQueueSupported_) {
@@ -147,7 +151,7 @@ void UsbFileServiceManager::setUploadTaskListCallback(SdcardUploadTaskListCallba
         return;
     }
     if(intervalMs == 0) THROW_INVALID_PARAM_EXCEPTION("Upload-task list interval must be positive");
-    if(!firmwareQueueSupported_) THROW_UNSUPPORTED_OPERATION_EXCEPTION("USB task-list enumeration requires EGO/Wrist firmware >= 1.2.10");
+    if(!firmwareTaskListSupported_) THROW_UNSUPPORTED_OPERATION_EXCEPTION("USB firmware task-list enumeration is not supported by this device");
     {
         std::lock_guard<std::mutex> lock(taskListMutex_);
         if(taskListRunning_ && taskListThreadId_ == std::this_thread::get_id()) {

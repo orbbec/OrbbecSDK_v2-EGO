@@ -708,9 +708,7 @@ OB_EXPORT void ob_device_cancel_sdcard_file_operation(ob_device *device, ob_erro
 
 /**
  * @brief Monitor pending/uploading tasks and successful tasks retained by firmware.
- * @details Network EGO/Wrist firmware >= 1.2.10 must support GET /api/fs/upload/tasks. USB EGO/Wrist
- *          firmware >= 1.2.10 uses read-only Raw Data property 4074; older USB firmware
- *          is unsupported. No upload is created/cancelled.
+ * @details No upload is created or cancelled.
  *          One worker per device queries immediately, then waits interval_ms
  *          after each query/callback. Query failures are reported in the callback;
  *          disappearance from a successful list does not establish task success.

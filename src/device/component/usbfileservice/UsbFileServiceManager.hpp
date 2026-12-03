@@ -20,6 +20,8 @@ class UsbFileServiceManager final : public ISdcardFileServiceManager,
                                     public std::enable_shared_from_this<UsbFileServiceManager> {
 public:
     UsbFileServiceManager(IDevice *owner, std::shared_ptr<VendorPropertyAccessor> accessor, bool firmwareQueueSupported = false);
+    UsbFileServiceManager(IDevice *owner, std::shared_ptr<VendorPropertyAccessor> accessor, bool firmwareQueueSupported,
+                          bool firmwareTaskListSupported);
     ~UsbFileServiceManager() noexcept override;
     IDevice *getOwner() const override;
     SdcardFileInfo getFileInfo(const std::string &path) const override;
@@ -71,6 +73,7 @@ private:
     void runUploadTaskListMonitor(const SdcardUploadTaskListCallback &cb, uint32_t intervalMs) noexcept;
     void stopUploadTaskListThread();
     const bool firmwareQueueSupported_;
+    const bool firmwareTaskListSupported_;
     std::shared_ptr<QueuedUploadState> uploadState_;
     std::thread uploadWorker_;
     std::mutex taskListControlMutex_;

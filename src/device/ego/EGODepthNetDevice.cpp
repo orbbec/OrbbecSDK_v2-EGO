@@ -140,7 +140,9 @@ void EGODepthNetDevice::init() {
                     });
                 }
                 registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, deviceIp]() {
-                    return std::make_shared<HttpFileServiceManager>(this, deviceIp);
+                    UploadPolicy policy;
+                    policy.firmwareQueueSupported = getFirmwareVersionInt() >= 10106;
+                    return std::make_shared<HttpFileServiceManager>(this, deviceIp, policy);
                 });
             }
             else {
