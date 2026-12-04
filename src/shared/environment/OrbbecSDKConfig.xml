@@ -3618,6 +3618,112 @@
                 <Format>Y16</Format>
             </Depth>
         </EGO-D3B>
+        <EGO6B>
+            <!-- EGO6B six-RGB device; color stream types follow the EGO6B SDK sensor mapping. -->
+            <LinuxUVCDefaultBackend>LibUVC</LinuxUVCDefaultBackend>
+
+            <LeftColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </LeftColor>
+
+            <RightColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </RightColor>
+
+            <LeftEyeColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </LeftEyeColor>
+
+            <RightEyeColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </RightEyeColor>
+
+            <LeftFrontColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </LeftFrontColor>
+
+            <RightFrontColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </RightFrontColor>
+
+            <Depth>
+                <Width>640</Width>
+                <Height>400</Height>
+                <FPS>30</FPS>
+                <Format>Y16</Format>
+            </Depth>
+        </EGO6B>
+        <EGO6B-GL>
+            <!-- EGO6B-GL derivative; use the same stream types and defaults as EGO6B. -->
+            <LinuxUVCDefaultBackend>LibUVC</LinuxUVCDefaultBackend>
+
+            <LeftColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </LeftColor>
+
+            <RightColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </RightColor>
+
+            <LeftEyeColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </LeftEyeColor>
+
+            <RightEyeColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </RightEyeColor>
+
+            <LeftFrontColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </LeftFrontColor>
+
+            <RightFrontColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </RightFrontColor>
+
+            <Depth>
+                <Width>640</Width>
+                <Height>400</Height>
+                <FPS>30</FPS>
+                <Format>Y16</Format>
+            </Depth>
+        </EGO6B-GL>
         <UMI>
             <!-- TN2611 UMI Finger three-camera (1 Color + 2 IR) device. -->
             <!-- Resolutions/formats below follow the 0x1202 (bcdDevice 0x0310) firmware: Color(MI_04) streams

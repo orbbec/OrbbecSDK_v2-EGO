@@ -218,6 +218,13 @@
             <Name>EGO6B</Name>
             <Manufacturer>Orbbec</Manufacturer>
         </EGO6B>
+        <EGO6B-GL>
+            <!-- EGO6B-GL derivative: same six-RGB layout as EGO6B. -->
+            <VID>0x2BC5</VID>
+            <PID>0x1217</PID>
+            <Name>EGO6B-GL</Name>
+            <Manufacturer>Orbbec</Manufacturer>
+        </EGO6B-GL>
         <EGOPro>
             <!-- TN2610 EGOPro four-RGB + IMU + audio device. -->
             <VID>0x2BC5</VID>
@@ -374,6 +381,7 @@
     <EGO6BDeviceList>
         <!-- EGO6B has six RGB cameras and a dedicated Depth stream. -->
         <Device>EGO6B</Device>
+        <Device>EGO6B-GL</Device>
     </EGO6BDeviceList>
 
     <EGOProDeviceList>
