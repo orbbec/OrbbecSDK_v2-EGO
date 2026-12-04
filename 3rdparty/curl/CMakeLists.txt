@@ -9,6 +9,11 @@ set(BUILD_CURL_EXE          OFF CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS       OFF CACHE BOOL "" FORCE)
 set(HTTP_ONLY               ON  CACHE BOOL "" FORCE)
 
+# libcurl is statically linked into OrbbecSDK.  Its headers and CMake/package
+# metadata are implementation details and must not be exported into the SDK
+# install/package tree.
+set(CURL_DISABLE_INSTALL    ON  CACHE BOOL "" FORCE)
+
 # Disable all TLS backends — the EGO file-service runs on plain http://.
 # Platform-native backends are also explicitly disabled to prevent auto-detection.
 set(CURL_USE_OPENSSL        OFF CACHE BOOL "" FORCE)
