@@ -252,6 +252,13 @@
             <Name>EC130</Name>
             <Manufacturer>Orbbec</Manufacturer>
         </EC130-1216>
+        <EC130-1218>
+            <!-- EC130 variant with PID 0x1218; uses the same runtime device name/configuration. -->
+            <VID>0x2BC5</VID>
+            <PID>0x1218</PID>
+            <Name>EC130</Name>
+            <Manufacturer>Orbbec</Manufacturer>
+        </EC130-1218>
         <UMI>
             <!-- TN2611 UMI Finger three-camera (1 Color + 2 IR) + IMU + audio device. -->
             <VID>0x2BC5</VID>
@@ -390,6 +397,7 @@
         <Device>SudoEgo</Device>
         <Device>EC130</Device>
         <Device>EC130-1216</Device>
+        <Device>EC130-1218</Device>
         <!-- More devices can be added here -->
     </EGOProDeviceList>
 

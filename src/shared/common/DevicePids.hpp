@@ -10,9 +10,10 @@
 namespace libobsensor {
 constexpr uint16_t EGO_EC130_PID = 0x1211;
 constexpr uint16_t EGO_EC130_1216_PID = 0x1216;
+constexpr uint16_t EGO_EC130_1218_PID = 0x1218;
 
 constexpr bool isEgoProEC130Pid(uint32_t pid) {
-    return pid == EGO_EC130_PID || pid == EGO_EC130_1216_PID;
+    return pid == EGO_EC130_PID || pid == EGO_EC130_1216_PID || pid == EGO_EC130_1218_PID;
 }
 
 const std::vector<uint16_t> BootDevPids = {
