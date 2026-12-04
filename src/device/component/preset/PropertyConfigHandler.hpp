@@ -165,7 +165,9 @@ private:
         if(needUnregister_) {
             TRY_EXECUTE({
                 auto sensor = this->getOwner()->getSensor(sensorType_);
-                sensor->unregisterStreamStateChangedCallback(callbackToken_);
+                if(sensor) {
+                    sensor->unregisterStreamStateChangedCallback(callbackToken_);
+                }
                 needUnregister_ = false;
             });
         }

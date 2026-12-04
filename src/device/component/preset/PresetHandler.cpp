@@ -51,6 +51,12 @@ bool FrameInterleaveHandler::onPreChildrenSet(const Json::Value &value) {
         LOG_WARN("The current device doesn't contain the frame interleave manager component");
         return false;
     }
+    auto propServer = owner_->getPropertyServer();
+    if(!propServer->isPropertySupported(OB_PROP_FRAME_INTERLEAVE_ENABLE_BOOL, PROP_OP_WRITE, PROP_ACCESS_INTERNAL)
+       || !propServer->isPropertySupported(OB_PROP_FRAME_INTERLEAVE_CONFIG_INDEX_INT, PROP_OP_WRITE, PROP_ACCESS_INTERNAL)) {
+        LOG_WARN("Unsupported frame interleave properties, skipping setting");
+        return false;
+    }
     if(!value.isMember(kEnableKey)) {
         THROW_INVALID_PARAM_EXCEPTION(utils::string::to_string() << "Missing required field in frame interleave: " << kEnableKey);
     }
@@ -111,11 +117,16 @@ void FrameInterleaveHandler::onPostChildrenSet() {
         LOG_WARN("The current device doesn't contain the frame interleave manager component");
         return;
     }
+    auto propServer = owner_->getPropertyServer();
+    if(!propServer->isPropertySupported(OB_PROP_FRAME_INTERLEAVE_ENABLE_BOOL, PROP_OP_WRITE, PROP_ACCESS_INTERNAL)
+       || !propServer->isPropertySupported(OB_PROP_FRAME_INTERLEAVE_CONFIG_INDEX_INT, PROP_OP_WRITE, PROP_ACCESS_INTERNAL)) {
+        LOG_WARN("Unsupported frame interleave properties, skipping setting");
+        return;
+    }
     if(skipWriteOnPlayback(owner_, OB_PROP_FRAME_INTERLEAVE_ENABLE_BOOL)) {
         return;
     }
     // Set all values
-    auto propServer = owner_->getPropertyServer();
     propServer->setPropertyValueT<bool>(OB_PROP_FRAME_INTERLEAVE_ENABLE_BOOL, enable_);
     if(enable_) {
         // update params
@@ -143,6 +154,11 @@ std::vector<std::string> FrameInterleaveHandler::onPreChildrenGet() {
     }
     // Get all values
     auto propServer = owner_->getPropertyServer();
+    if(!propServer->isPropertySupported(OB_PROP_FRAME_INTERLEAVE_ENABLE_BOOL, PROP_OP_READ, PROP_ACCESS_INTERNAL)
+       || !propServer->isPropertySupported(OB_PROP_FRAME_INTERLEAVE_CONFIG_INDEX_INT, PROP_OP_READ, PROP_ACCESS_INTERNAL)) {
+        LOG_WARN("Unsupported frame interleave properties, skipping getting, return nullvalue");
+        return {};
+    }
     enable_         = propServer->getPropertyValueT<bool>(OB_PROP_FRAME_INTERLEAVE_ENABLE_BOOL);
     if(enable_) {
         currentIndex_    = propServer->getPropertyValueT<int>(OB_PROP_FRAME_INTERLEAVE_CONFIG_INDEX_INT);
@@ -315,7 +331,9 @@ void RoiHandler::unregisterStreamCallback() {
     if(needUnregister_) {
         TRY_EXECUTE({
             auto sensor = owner_->getSensor(sensorType_);
-            sensor->unregisterStreamStateChangedCallback(callbackToken_);
+            if(sensor) {
+                sensor->unregisterStreamStateChangedCallback(callbackToken_);
+            }
             needUnregister_ = false;
         });
     }
@@ -372,11 +390,15 @@ void D2DHandler::set(const std::string &k, const Json::Value &v) {
     if(it == valueMap_.end()) {
         THROW_INVALID_PARAM_EXCEPTION("Invalid value of '" + k + "': " + mode);
     }
-    auto propServer = owner_->getPropertyServer();
     // Per-property guard: on playback the hardware disparity property is read-only and is skipped,
     // while the software disparity property is writable and is still restored.
     auto setDisparity = [&](uint32_t propertyId, bool value) {
-        if(skipWriteOnPlayback(owner_, propertyId)) {
+        auto propServer = owner_->getPropertyServer();
+        if(skipWriteOnPlayback(owner_, propertyId)
+           || !propServer->isPropertySupported(propertyId, PROP_OP_WRITE, PROP_ACCESS_INTERNAL)) {
+            if(!owner_->isPlaybackDevice()) {
+                LOG_WARN("Unsupported disparity-to-depth property '{}', skipping setting", propertyId);
+            }
             return;
         }
         propServer->setPropertyValueT<bool>(propertyId, value);
@@ -401,14 +423,16 @@ void D2DHandler::set(const std::string &k, const Json::Value &v) {
 jsonmodel::ExportValue D2DHandler::exportValue(const std::string &k) {
     utils::unusedVar(k);
     auto        propServer = owner_->getPropertyServer();
-    auto        hardware   = propServer->getPropertyValueT<bool>(OB_PROP_DISPARITY_TO_DEPTH_BOOL);
+    const bool hardwareSupported = propServer->isPropertySupported(OB_PROP_DISPARITY_TO_DEPTH_BOOL, PROP_OP_READ, PROP_ACCESS_INTERNAL);
+    const bool softwareSupported = propServer->isPropertySupported(OB_PROP_SDK_DISPARITY_TO_DEPTH_BOOL, PROP_OP_READ, PROP_ACCESS_INTERNAL);
+    auto        hardware         = hardwareSupported ? propServer->getPropertyValueT<bool>(OB_PROP_DISPARITY_TO_DEPTH_BOOL) : false;
     std::string mode;
     if(hardware) {
         // hardware first
         mode = kHardware;
     }
     else {
-        auto software = propServer->getPropertyValueT<bool>(OB_PROP_SDK_DISPARITY_TO_DEPTH_BOOL);
+        auto software = softwareSupported ? propServer->getPropertyValueT<bool>(OB_PROP_SDK_DISPARITY_TO_DEPTH_BOOL) : false;
         if(software) {
             mode = kSoftware;
         }
@@ -582,7 +606,9 @@ void DisparitySearchHandler::unregisterStreamCallback() {
     if(needUnregister_) {
         TRY_EXECUTE({
             auto sensor = owner_->getSensor(OB_SENSOR_DEPTH);
-            sensor->unregisterStreamStateChangedCallback(callbackToken_);
+            if(sensor) {
+                sensor->unregisterStreamStateChangedCallback(callbackToken_);
+            }
             needUnregister_ = false;
         });
     }
@@ -648,6 +674,10 @@ void DisparitySearchHandler::onPostChildrenSet() {
     }
 
     auto sensor = owner_->getSensor(OB_SENSOR_DEPTH);
+    if(!sensor) {
+        LOG_WARN("Sensor not found for disparity search properties, skipping setting");
+        return;
+    }
 
     setDisparitySearchProperties();
 

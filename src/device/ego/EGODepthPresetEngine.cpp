@@ -65,6 +65,11 @@ void EGODepthPresetEngine::init() {
                                                && supportsReadWrite(OB_PROP_DEPTH_NOISE_REMOVAL_FILTER_MAX_SPECKLE_SIZE_INT);
     const bool hardwareNoiseRemovalSupported = supportsReadWrite(OB_PROP_HW_NOISE_REMOVE_FILTER_ENABLE_BOOL)
                                                && supportsReadWrite(OB_PROP_HW_NOISE_REMOVE_FILTER_THRESHOLD_FLOAT);
+    const bool frameInterleaveSupported = owner_->isComponentExists(OB_DEV_COMPONENT_FRAME_INTERLEAVE_MANAGER)
+                                          && supportsReadWrite(OB_PROP_FRAME_INTERLEAVE_ENABLE_BOOL)
+                                          && supportsReadWrite(OB_PROP_FRAME_INTERLEAVE_CONFIG_INDEX_INT);
+    const bool disparityToDepthSupported = supportsReadWrite(OB_PROP_DISPARITY_TO_DEPTH_BOOL)
+                                           && supportsReadWrite(OB_PROP_SDK_DISPARITY_TO_DEPTH_BOOL);
 
     // Factory Calib exposes the IR sensors instead of depth. Preset snapshots are
     // taken before switching modes, so exposure/ROI handlers must use a sensor
@@ -149,25 +154,24 @@ void EGODepthPresetEngine::init() {
                             engine.declareLeaf(kBottomKey, true);  // int
                         },
                         std::make_shared<RoiHandler>(owner_, OB_STRUCT_DEPTH_AE_ROI, depthExposureSensor));
-                    // frame interleave (atomic group: optional as a whole, but inner fields required when present)
-                    engine.addObject(
-                        "frame_interleave",
-                        [&](jsonmodel::ConfigEngine &engine) {
-                            // all leaf configs handled by parent object
-                            engine.declareLeaf(kEnableKey, true);                 // bool
-                            engine.declareLeaf(kInterleaveModeKey, true);         // string
-                            engine.declareLeaf(kInterleaveConfigIndexKey, true);  // int
-                            engine.declareLeaf(kInterleaveParmas, true);          // array
-                            // Note: params is an array of configuration parameters, each containing fields such as:
-                            // "depth_exposure"          (int)
-                            // "depth_gain"              (int)
-                            // "depth_brightness"        (int)
-                            // "depth_ae_max_exposure"   (int)
-                            // "laser_control"           (int)
-                        },
-                        std::make_shared<FrameInterleaveHandler>(owner_));
-                    // D2D
-                    engine.addLeaf("disparity_to_depth_mode", std::make_shared<D2DHandler>(owner_));
+                    // Factory Calib does not expose the frame-interleave component or D2D
+                    // properties. Only register these optional sections when the complete
+                    // capability exists; fetchPreset() exports the current mode immediately
+                    // after the device is recreated.
+                    if(frameInterleaveSupported) {
+                        engine.addObject(
+                            "frame_interleave",
+                            [&](jsonmodel::ConfigEngine &engine) {
+                                engine.declareLeaf(kEnableKey, true);                // bool
+                                engine.declareLeaf(kInterleaveModeKey, true);        // string
+                                engine.declareLeaf(kInterleaveConfigIndexKey, true); // int
+                                engine.declareLeaf(kInterleaveParmas, true);         // array
+                            },
+                            std::make_shared<FrameInterleaveHandler>(owner_));
+                    }
+                    if(disparityToDepthSupported) {
+                        engine.addLeaf("disparity_to_depth_mode", std::make_shared<D2DHandler>(owner_));
+                    }
                     // disparity search (atomic group: optional as a whole, but inner fields required when present)
                     engine.addObject(
                         "disparity_search",
