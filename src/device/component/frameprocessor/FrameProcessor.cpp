@@ -96,8 +96,10 @@ std::shared_ptr<FrameProcessor> FrameProcessorFactory::createFrameProcessor(OBSe
         case OB_SENSOR_COLOR_SIDE_LEFT:
         case OB_SENSOR_COLOR_SIDE_RIGHT:
         case OB_SENSOR_COLOR_TOP:
-        case OB_SENSOR_COLOR_MIDDLE_LEFT:
-        case OB_SENSOR_COLOR_MIDDLE_RIGHT: {
+        case OB_SENSOR_COLOR_LEFT_EYE:
+        case OB_SENSOR_COLOR_RIGHT_EYE:
+        case OB_SENSOR_COLOR_LEFT_FRONT:
+        case OB_SENSOR_COLOR_RIGHT_FRONT: {
             processor = std::make_shared<ColorSideFrameProcessor>(owner, context_, sensorType);
         } break;
         case OB_SENSOR_IR:

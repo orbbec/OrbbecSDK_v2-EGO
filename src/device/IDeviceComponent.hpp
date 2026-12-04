@@ -121,12 +121,16 @@ private:
     X(OB_DEV_COMPONENT_SIDE_LEFT_COLOR_FRAME_PROCESSOR, "side left color frame processor")           \
     X(OB_DEV_COMPONENT_SIDE_RIGHT_COLOR_SENSOR, "side right color sensor")                           \
     X(OB_DEV_COMPONENT_SIDE_RIGHT_COLOR_FRAME_PROCESSOR, "side right color frame processor")         \
+    X(OB_DEV_COMPONENT_LEFT_EYE_COLOR_SENSOR, "left eye color sensor")                               \
+    X(OB_DEV_COMPONENT_LEFT_EYE_COLOR_FRAME_PROCESSOR, "left eye color frame processor")             \
+    X(OB_DEV_COMPONENT_RIGHT_EYE_COLOR_SENSOR, "right eye color sensor")                             \
+    X(OB_DEV_COMPONENT_RIGHT_EYE_COLOR_FRAME_PROCESSOR, "right eye color frame processor")           \
+    X(OB_DEV_COMPONENT_LEFT_FRONT_COLOR_SENSOR, "left front color sensor")                           \
+    X(OB_DEV_COMPONENT_LEFT_FRONT_COLOR_FRAME_PROCESSOR, "left front color frame processor")         \
+    X(OB_DEV_COMPONENT_RIGHT_FRONT_COLOR_SENSOR, "right front color sensor")                         \
+    X(OB_DEV_COMPONENT_RIGHT_FRONT_COLOR_FRAME_PROCESSOR, "right front color frame processor")       \
     X(OB_DEV_COMPONENT_TOP_COLOR_SENSOR, "top color sensor")                                         \
     X(OB_DEV_COMPONENT_TOP_COLOR_FRAME_PROCESSOR, "top color frame processor")                       \
-    X(OB_DEV_COMPONENT_MIDDLE_LEFT_COLOR_SENSOR, "middle left color sensor")                         \
-    X(OB_DEV_COMPONENT_MIDDLE_LEFT_COLOR_FRAME_PROCESSOR, "middle left color frame processor")       \
-    X(OB_DEV_COMPONENT_MIDDLE_RIGHT_COLOR_SENSOR, "middle right color sensor")                       \
-    X(OB_DEV_COMPONENT_MIDDLE_RIGHT_COLOR_FRAME_PROCESSOR, "middle right color frame processor")     \
     X(OB_DEV_COMPONENT_EGOPRO_COLOR_DEMUXER, "egopro color demuxer")                                 \
     X(OB_DEV_COMPONENT_EGODEPTH_COLOR_DEMUXER, "egodepth color demuxer")                             \
     X(OB_DEV_COMPONENT_EGO6B_COLOR_DEMUXER, "ego6b color demuxer")                                   \

@@ -396,11 +396,17 @@ ColorSideRightFrame::ColorSideRightFrame(uint8_t *data, size_t dataBufSize, Fram
 ColorTopFrame::ColorTopFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc)
     : VideoFrame(data, dataBufSize, OB_FRAME_COLOR_TOP, bufferReclaimFunc) {}
 
-ColorMiddleLeftFrame::ColorMiddleLeftFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc)
-    : VideoFrame(data, dataBufSize, OB_FRAME_COLOR_MIDDLE_LEFT, bufferReclaimFunc) {}
+ColorLeftEyeFrame::ColorLeftEyeFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc)
+    : VideoFrame(data, dataBufSize, OB_FRAME_COLOR_LEFT_EYE, bufferReclaimFunc) {}
 
-ColorMiddleRightFrame::ColorMiddleRightFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc)
-    : VideoFrame(data, dataBufSize, OB_FRAME_COLOR_MIDDLE_RIGHT, bufferReclaimFunc) {}
+ColorRightEyeFrame::ColorRightEyeFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc)
+    : VideoFrame(data, dataBufSize, OB_FRAME_COLOR_RIGHT_EYE, bufferReclaimFunc) {}
+
+ColorLeftFrontFrame::ColorLeftFrontFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc)
+    : VideoFrame(data, dataBufSize, OB_FRAME_COLOR_LEFT_FRONT, bufferReclaimFunc) {}
+
+ColorRightFrontFrame::ColorRightFrontFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc)
+    : VideoFrame(data, dataBufSize, OB_FRAME_COLOR_RIGHT_FRONT, bufferReclaimFunc) {}
 
 DepthFrame::DepthFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc)
     : VideoFrame(data, dataBufSize, OB_FRAME_DEPTH, bufferReclaimFunc), valueScale_(1.0f) {

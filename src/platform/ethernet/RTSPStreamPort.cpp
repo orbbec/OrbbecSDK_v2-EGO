@@ -34,8 +34,10 @@ std::string mapStreamTypeToString(OBStreamType streamType) {
         { OB_STREAM_COLOR_SIDE_LEFT, "color_side_left" },
         { OB_STREAM_COLOR_SIDE_RIGHT, "color_side_right" },
         { OB_STREAM_COLOR_TOP, "color_up" },
-        { OB_STREAM_COLOR_MIDDLE_LEFT, "color_middle_left" },
-        { OB_STREAM_COLOR_MIDDLE_RIGHT, "color_middle_right" },
+        { OB_STREAM_COLOR_LEFT_EYE, "color_left_eye" },
+        { OB_STREAM_COLOR_RIGHT_EYE, "color_right_eye" },
+        { OB_STREAM_COLOR_LEFT_FRONT, "color_left_front" },
+        { OB_STREAM_COLOR_RIGHT_FRONT, "color_right_front" },
         { OB_STREAM_AUDIO, "audio" },
     };
     return streamTypeToStringMap[streamType];

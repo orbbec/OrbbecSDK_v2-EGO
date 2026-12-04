@@ -169,10 +169,10 @@ void EGO6BDevice::initSensorList() {
     const auto &ports    = enumInfo_->getSourcePortInfoList();
     const auto  uvcPorts = getSortedUvcPorts(ports);
 
-    // Sorted UVC functions: multiplexed Color, Depth, unused here, and independent SideLeft Color.
+    // Sorted UVC functions: multiplexed Color, Depth, unused here, and independent LeftEye Color.
     if(uvcPorts.size() >= 4) {
         const auto colorGroupPort = uvcPorts[0];
-        const auto sideLeftPort   = uvcPorts[3];
+        const auto leftEyePort    = uvcPorts[3];
 
         registerComponent(OB_DEV_COMPONENT_EGO6B_COLOR_DEMUXER, [this, colorGroupPort]() {
             auto port      = getSourcePort(colorGroupPort);
@@ -181,9 +181,9 @@ void EGO6BDevice::initSensorList() {
             config.camIdToFrameType = {
                 { static_cast<uint8_t>(0), OB_FRAME_COLOR_LEFT },         // camera2
                 { static_cast<uint8_t>(1), OB_FRAME_COLOR_RIGHT },        // camera3
-                { static_cast<uint8_t>(2), OB_FRAME_COLOR_SIDE_RIGHT },   // camera5
-                { static_cast<uint8_t>(3), OB_FRAME_COLOR_MIDDLE_RIGHT }, // camera4
-                { static_cast<uint8_t>(4), OB_FRAME_COLOR_MIDDLE_LEFT },  // camera1
+                { static_cast<uint8_t>(2), OB_FRAME_COLOR_RIGHT_EYE },   // camera5
+                { static_cast<uint8_t>(3), OB_FRAME_COLOR_RIGHT_FRONT }, // camera4
+                { static_cast<uint8_t>(4), OB_FRAME_COLOR_LEFT_FRONT },  // camera1
             };
             config.stopStreamPropertyId = OB_PROP_STOP_COLOR_RIGHT_STREAM_BOOL;
             return std::make_shared<EGOStreamDemuxer>(this, videoPort, config);
@@ -194,12 +194,12 @@ void EGO6BDevice::initSensorList() {
                             static_cast<uint8_t>(0)),
             std::make_tuple(OB_SENSOR_COLOR_RIGHT, OB_DEV_COMPONENT_RIGHT_COLOR_SENSOR, OB_DEV_COMPONENT_RIGHT_COLOR_FRAME_PROCESSOR,
                             static_cast<uint8_t>(1)),
-            std::make_tuple(OB_SENSOR_COLOR_SIDE_RIGHT, OB_DEV_COMPONENT_SIDE_RIGHT_COLOR_SENSOR,
-                            OB_DEV_COMPONENT_SIDE_RIGHT_COLOR_FRAME_PROCESSOR, static_cast<uint8_t>(2)),
-            std::make_tuple(OB_SENSOR_COLOR_MIDDLE_RIGHT, OB_DEV_COMPONENT_MIDDLE_RIGHT_COLOR_SENSOR,
-                            OB_DEV_COMPONENT_MIDDLE_RIGHT_COLOR_FRAME_PROCESSOR, static_cast<uint8_t>(3)),
-            std::make_tuple(OB_SENSOR_COLOR_MIDDLE_LEFT, OB_DEV_COMPONENT_MIDDLE_LEFT_COLOR_SENSOR,
-                            OB_DEV_COMPONENT_MIDDLE_LEFT_COLOR_FRAME_PROCESSOR, static_cast<uint8_t>(4)),
+            std::make_tuple(OB_SENSOR_COLOR_RIGHT_EYE, OB_DEV_COMPONENT_RIGHT_EYE_COLOR_SENSOR,
+                            OB_DEV_COMPONENT_RIGHT_EYE_COLOR_FRAME_PROCESSOR, static_cast<uint8_t>(2)),
+            std::make_tuple(OB_SENSOR_COLOR_RIGHT_FRONT, OB_DEV_COMPONENT_RIGHT_FRONT_COLOR_SENSOR,
+                            OB_DEV_COMPONENT_RIGHT_FRONT_COLOR_FRAME_PROCESSOR, static_cast<uint8_t>(3)),
+            std::make_tuple(OB_SENSOR_COLOR_LEFT_FRONT, OB_DEV_COMPONENT_LEFT_FRONT_COLOR_SENSOR,
+                            OB_DEV_COMPONENT_LEFT_FRONT_COLOR_FRAME_PROCESSOR, static_cast<uint8_t>(4)),
         };
 
         for(const auto &channel: groupChannels) {
@@ -227,22 +227,22 @@ void EGO6BDevice::initSensorList() {
             });
         }
 
-        registerComponent(OB_DEV_COMPONENT_SIDE_LEFT_COLOR_SENSOR, [this, sideLeftPort]() {
-            auto sensor = std::make_shared<EGOVideoSensor>(this, OB_SENSOR_COLOR_SIDE_LEFT, getSourcePort(sideLeftPort), OB_PROP_STOP_COLOR_STREAM_BOOL);
+        registerComponent(OB_DEV_COMPONENT_LEFT_EYE_COLOR_SENSOR, [this, leftEyePort]() {
+            auto sensor = std::make_shared<EGOVideoSensor>(this, OB_SENSOR_COLOR_LEFT_EYE, getSourcePort(leftEyePort), OB_PROP_STOP_COLOR_STREAM_BOOL);
             sensor->enableTimestampAnomalyDetection(false);
             sensor->updateFormatFilterConfig({ { FormatFilterPolicy::REPLACE, OB_FORMAT_HEVC, OB_FORMAT_H265, nullptr },
                                                { FormatFilterPolicy::REMOVE, OB_FORMAT_BGR, OB_FORMAT_ANY, nullptr },
                                                { FormatFilterPolicy::REMOVE, OB_FORMAT_BGRA, OB_FORMAT_ANY, nullptr } });
             sensor->setFrameTimestampCalculator(std::make_shared<FrameTimestampCalculatorOverUvcSCR>(this, frameTimeFreq_));
-            if(auto processor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_SIDE_LEFT_COLOR_FRAME_PROCESSOR, false)) {
+            if(auto processor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_LEFT_EYE_COLOR_FRAME_PROCESSOR, false)) {
                 sensor->setFrameProcessor(processor.get());
             }
             initSensorStreamProfile(sensor);
             return sensor;
         }, true);
-        registerSensorPortInfo(OB_SENSOR_COLOR_SIDE_LEFT, sideLeftPort);
-        registerComponent(OB_DEV_COMPONENT_SIDE_LEFT_COLOR_FRAME_PROCESSOR, [this]() {
-            return getComponentT<FrameProcessorFactory>(OB_DEV_COMPONENT_FRAME_PROCESSOR_FACTORY)->createFrameProcessor(OB_SENSOR_COLOR_SIDE_LEFT);
+        registerSensorPortInfo(OB_SENSOR_COLOR_LEFT_EYE, leftEyePort);
+        registerComponent(OB_DEV_COMPONENT_LEFT_EYE_COLOR_FRAME_PROCESSOR, [this]() {
+            return getComponentT<FrameProcessorFactory>(OB_DEV_COMPONENT_FRAME_PROCESSOR_FACTORY)->createFrameProcessor(OB_SENSOR_COLOR_LEFT_EYE);
         });
 
         registerComponent(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR, [this, colorGroupPort]() {

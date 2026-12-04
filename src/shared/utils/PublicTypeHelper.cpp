@@ -138,10 +138,14 @@ OBFrameType mapStreamTypeToFrameType(OBStreamType type) {
         return OB_FRAME_COLOR_SIDE_RIGHT;
     case OB_STREAM_COLOR_TOP:
         return OB_FRAME_COLOR_TOP;
-    case OB_STREAM_COLOR_MIDDLE_LEFT:
-        return OB_FRAME_COLOR_MIDDLE_LEFT;
-    case OB_STREAM_COLOR_MIDDLE_RIGHT:
-        return OB_FRAME_COLOR_MIDDLE_RIGHT;
+    case OB_STREAM_COLOR_LEFT_EYE:
+        return OB_FRAME_COLOR_LEFT_EYE;
+    case OB_STREAM_COLOR_RIGHT_EYE:
+        return OB_FRAME_COLOR_RIGHT_EYE;
+    case OB_STREAM_COLOR_LEFT_FRONT:
+        return OB_FRAME_COLOR_LEFT_FRONT;
+    case OB_STREAM_COLOR_RIGHT_FRONT:
+        return OB_FRAME_COLOR_RIGHT_FRONT;
     case OB_STREAM_DEPTH:
         return OB_FRAME_DEPTH;
     case OB_STREAM_ACCEL:
@@ -188,10 +192,14 @@ OBStreamType mapFrameTypeToStreamType(OBFrameType type) {
         return OB_STREAM_COLOR_SIDE_RIGHT;
     case OB_FRAME_COLOR_TOP:
         return OB_STREAM_COLOR_TOP;
-    case OB_FRAME_COLOR_MIDDLE_LEFT:
-        return OB_STREAM_COLOR_MIDDLE_LEFT;
-    case OB_FRAME_COLOR_MIDDLE_RIGHT:
-        return OB_STREAM_COLOR_MIDDLE_RIGHT;
+    case OB_FRAME_COLOR_LEFT_EYE:
+        return OB_STREAM_COLOR_LEFT_EYE;
+    case OB_FRAME_COLOR_RIGHT_EYE:
+        return OB_STREAM_COLOR_RIGHT_EYE;
+    case OB_FRAME_COLOR_LEFT_FRONT:
+        return OB_STREAM_COLOR_LEFT_FRONT;
+    case OB_FRAME_COLOR_RIGHT_FRONT:
+        return OB_STREAM_COLOR_RIGHT_FRONT;
     case OB_FRAME_DEPTH:
         return OB_STREAM_DEPTH;
     case OB_FRAME_ACCEL:
@@ -236,10 +244,14 @@ OBStreamType mapSensorTypeToStreamType(OBSensorType type) {
         return OB_STREAM_COLOR_SIDE_RIGHT;
     case OB_SENSOR_COLOR_TOP:
         return OB_STREAM_COLOR_TOP;
-    case OB_SENSOR_COLOR_MIDDLE_LEFT:
-        return OB_STREAM_COLOR_MIDDLE_LEFT;
-    case OB_SENSOR_COLOR_MIDDLE_RIGHT:
-        return OB_STREAM_COLOR_MIDDLE_RIGHT;
+    case OB_SENSOR_COLOR_LEFT_EYE:
+        return OB_STREAM_COLOR_LEFT_EYE;
+    case OB_SENSOR_COLOR_RIGHT_EYE:
+        return OB_STREAM_COLOR_RIGHT_EYE;
+    case OB_SENSOR_COLOR_LEFT_FRONT:
+        return OB_STREAM_COLOR_LEFT_FRONT;
+    case OB_SENSOR_COLOR_RIGHT_FRONT:
+        return OB_STREAM_COLOR_RIGHT_FRONT;
     case OB_SENSOR_DEPTH:
         return OB_STREAM_DEPTH;
     case OB_SENSOR_ACCEL:
@@ -284,10 +296,14 @@ OBSensorType mapStreamTypeToSensorType(OBStreamType type) {
         return OB_SENSOR_COLOR_SIDE_RIGHT;
     case OB_STREAM_COLOR_TOP:
         return OB_SENSOR_COLOR_TOP;
-    case OB_STREAM_COLOR_MIDDLE_LEFT:
-        return OB_SENSOR_COLOR_MIDDLE_LEFT;
-    case OB_STREAM_COLOR_MIDDLE_RIGHT:
-        return OB_SENSOR_COLOR_MIDDLE_RIGHT;
+    case OB_STREAM_COLOR_LEFT_EYE:
+        return OB_SENSOR_COLOR_LEFT_EYE;
+    case OB_STREAM_COLOR_RIGHT_EYE:
+        return OB_SENSOR_COLOR_RIGHT_EYE;
+    case OB_STREAM_COLOR_LEFT_FRONT:
+        return OB_SENSOR_COLOR_LEFT_FRONT;
+    case OB_STREAM_COLOR_RIGHT_FRONT:
+        return OB_SENSOR_COLOR_RIGHT_FRONT;
     case OB_STREAM_DEPTH:
         return OB_SENSOR_DEPTH;
     case OB_STREAM_ACCEL:
@@ -330,10 +346,14 @@ OBSensorType mapFrameTypeToSensorType(OBFrameType type) {
         return OB_SENSOR_COLOR_SIDE_RIGHT;
     case OB_FRAME_COLOR_TOP:
         return OB_SENSOR_COLOR_TOP;
-    case OB_FRAME_COLOR_MIDDLE_LEFT:
-        return OB_SENSOR_COLOR_MIDDLE_LEFT;
-    case OB_FRAME_COLOR_MIDDLE_RIGHT:
-        return OB_SENSOR_COLOR_MIDDLE_RIGHT;
+    case OB_FRAME_COLOR_LEFT_EYE:
+        return OB_SENSOR_COLOR_LEFT_EYE;
+    case OB_FRAME_COLOR_RIGHT_EYE:
+        return OB_SENSOR_COLOR_RIGHT_EYE;
+    case OB_FRAME_COLOR_LEFT_FRONT:
+        return OB_SENSOR_COLOR_LEFT_FRONT;
+    case OB_FRAME_COLOR_RIGHT_FRONT:
+        return OB_SENSOR_COLOR_RIGHT_FRONT;
     case OB_FRAME_DEPTH:
         return OB_SENSOR_DEPTH;
     case OB_FRAME_IR:
@@ -450,8 +470,10 @@ const std::map<OBSensorType, std::string> Sensor_Str_Map = {
     { OB_SENSOR_COLOR_SIDE_LEFT, "SideLeftColor" },
     { OB_SENSOR_COLOR_SIDE_RIGHT, "SideRightColor" },
     { OB_SENSOR_COLOR_TOP, "TopColor" },
-    { OB_SENSOR_COLOR_MIDDLE_LEFT, "MiddleLeftColor" },
-    { OB_SENSOR_COLOR_MIDDLE_RIGHT, "MiddleRightColor" },
+    { OB_SENSOR_COLOR_LEFT_EYE, "LeftEyeColor" },
+    { OB_SENSOR_COLOR_RIGHT_EYE, "RightEyeColor" },
+    { OB_SENSOR_COLOR_LEFT_FRONT, "LeftFrontColor" },
+    { OB_SENSOR_COLOR_RIGHT_FRONT, "RightFrontColor" },
     { OB_SENSOR_DEPTH, "Depth" },
     { OB_SENSOR_ACCEL, "Accel" },
     { OB_SENSOR_GYRO, "Gyro" },
@@ -475,8 +497,10 @@ const std::map<OBFrameType, std::string> Frame_Str_Map = { { OB_FRAME_UNKNOWN, "
                                                            { OB_FRAME_COLOR_SIDE_LEFT, "Side Left Color" },
                                                            { OB_FRAME_COLOR_SIDE_RIGHT, "Side Right Color" },
                                                            { OB_FRAME_COLOR_TOP, "Top Color" },
-                                                           { OB_FRAME_COLOR_MIDDLE_LEFT, "Middle Left Color" },
-                                                           { OB_FRAME_COLOR_MIDDLE_RIGHT, "Middle Right Color" },
+                                                           { OB_FRAME_COLOR_LEFT_EYE, "Left Eye Color" },
+                                                           { OB_FRAME_COLOR_RIGHT_EYE, "Right Eye Color" },
+                                                           { OB_FRAME_COLOR_LEFT_FRONT, "Left Front Color" },
+                                                           { OB_FRAME_COLOR_RIGHT_FRONT, "Right Front Color" },
                                                            { OB_FRAME_DEPTH, "Depth" },
                                                            { OB_FRAME_ACCEL, "Accel" },
                                                            { OB_FRAME_SET, "SET" },
@@ -510,8 +534,10 @@ const std::map<OBStreamType, std::string> Stream_Str_Map = { { OB_STREAM_UNKNOWN
                                                              { OB_STREAM_COLOR_SIDE_LEFT, "Side Left Color" },
                                                              { OB_STREAM_COLOR_SIDE_RIGHT, "Side Right Color" },
                                                              { OB_STREAM_COLOR_TOP, "Top Color" },
-                                                             { OB_STREAM_COLOR_MIDDLE_LEFT, "Middle Left Color" },
-                                                             { OB_STREAM_COLOR_MIDDLE_RIGHT, "Middle Right Color" },
+                                                             { OB_STREAM_COLOR_LEFT_EYE, "Left Eye Color" },
+                                                             { OB_STREAM_COLOR_RIGHT_EYE, "Right Eye Color" },
+                                                             { OB_STREAM_COLOR_LEFT_FRONT, "Left Front Color" },
+                                                             { OB_STREAM_COLOR_RIGHT_FRONT, "Right Front Color" },
                                                              { OB_STREAM_AUDIO, "Audio" } };
 
 const std::map<OBAlignMode, std::string> AlignMode_Str_Map = {

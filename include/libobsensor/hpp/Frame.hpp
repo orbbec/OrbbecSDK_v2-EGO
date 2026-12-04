@@ -1361,8 +1361,10 @@ template <typename T> bool Frame::is() const {
     case OB_FRAME_COLOR_SIDE_LEFT:
     case OB_FRAME_COLOR_SIDE_RIGHT:
     case OB_FRAME_COLOR_TOP:
-    case OB_FRAME_COLOR_MIDDLE_LEFT:
-    case OB_FRAME_COLOR_MIDDLE_RIGHT:
+    case OB_FRAME_COLOR_LEFT_EYE:
+    case OB_FRAME_COLOR_RIGHT_EYE:
+    case OB_FRAME_COLOR_LEFT_FRONT:
+    case OB_FRAME_COLOR_RIGHT_FRONT:
         return (typeid(T) == typeid(ColorFrame) || typeid(T) == typeid(VideoFrame));
     case OB_FRAME_CONFIDENCE:
         return (typeid(T) == typeid(ConfidenceFrame) || typeid(T) == typeid(VideoFrame));

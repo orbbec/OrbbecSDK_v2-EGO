@@ -215,10 +215,14 @@ OBStreamType sensorTypeToStreamType(OBSensorType sensorType) {
         return OB_STREAM_COLOR_SIDE_LEFT;
     case OB_SENSOR_COLOR_SIDE_RIGHT:
         return OB_STREAM_COLOR_SIDE_RIGHT;
-    case OB_SENSOR_COLOR_MIDDLE_LEFT:
-        return OB_STREAM_COLOR_MIDDLE_LEFT;
-    case OB_SENSOR_COLOR_MIDDLE_RIGHT:
-        return OB_STREAM_COLOR_MIDDLE_RIGHT;
+    case OB_SENSOR_COLOR_LEFT_EYE:
+        return OB_STREAM_COLOR_LEFT_EYE;
+    case OB_SENSOR_COLOR_RIGHT_EYE:
+        return OB_STREAM_COLOR_RIGHT_EYE;
+    case OB_SENSOR_COLOR_LEFT_FRONT:
+        return OB_STREAM_COLOR_LEFT_FRONT;
+    case OB_SENSOR_COLOR_RIGHT_FRONT:
+        return OB_STREAM_COLOR_RIGHT_FRONT;
     case OB_SENSOR_IR:
         return OB_STREAM_IR;
     case OB_SENSOR_IR_LEFT:
@@ -236,7 +240,8 @@ std::vector<OBStreamType> getCandidateStreamsFromDeviceSensors(IDevice *owner) {
 
     const std::vector<OBSensorType> preferredSensorOrder = {
         OB_SENSOR_COLOR,      OB_SENSOR_COLOR_LEFT, OB_SENSOR_COLOR_RIGHT, OB_SENSOR_COLOR_SIDE_LEFT,
-        OB_SENSOR_COLOR_SIDE_RIGHT, OB_SENSOR_COLOR_MIDDLE_LEFT, OB_SENSOR_COLOR_MIDDLE_RIGHT,
+        OB_SENSOR_COLOR_SIDE_RIGHT, OB_SENSOR_COLOR_LEFT_EYE, OB_SENSOR_COLOR_RIGHT_EYE,
+        OB_SENSOR_COLOR_LEFT_FRONT, OB_SENSOR_COLOR_RIGHT_FRONT,
         OB_SENSOR_IR_LEFT,    OB_SENSOR_IR_RIGHT,
         OB_SENSOR_IR,
     };
@@ -562,6 +567,7 @@ void DataAcquisitionAlgParamManager::registerBasicExtrinsics() {
 
     OBStreamType imuReferenceStream = OB_STREAM_UNKNOWN;
     for(auto preferred: { OB_STREAM_COLOR, OB_STREAM_COLOR_LEFT, OB_STREAM_COLOR_RIGHT, OB_STREAM_COLOR_SIDE_LEFT, OB_STREAM_COLOR_SIDE_RIGHT,
+                          OB_STREAM_COLOR_LEFT_EYE, OB_STREAM_COLOR_RIGHT_EYE, OB_STREAM_COLOR_LEFT_FRONT, OB_STREAM_COLOR_RIGHT_FRONT,
                           OB_STREAM_IR_LEFT, OB_STREAM_IR_RIGHT, OB_STREAM_IR }) {
         if(streamToCamera.find(preferred) != streamToCamera.end()) {
             imuReferenceStream = preferred;

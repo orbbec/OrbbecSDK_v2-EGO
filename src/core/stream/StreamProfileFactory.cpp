@@ -38,8 +38,10 @@ std::shared_ptr<StreamProfile> createStreamProfile(OBStreamType streamType, OBFo
     case OB_STREAM_COLOR_SIDE_LEFT:
     case OB_STREAM_COLOR_SIDE_RIGHT:
     case OB_STREAM_COLOR_TOP:
-    case OB_STREAM_COLOR_MIDDLE_LEFT:
-    case OB_STREAM_COLOR_MIDDLE_RIGHT:
+    case OB_STREAM_COLOR_LEFT_EYE:
+    case OB_STREAM_COLOR_RIGHT_EYE:
+    case OB_STREAM_COLOR_LEFT_FRONT:
+    case OB_STREAM_COLOR_RIGHT_FRONT:
     case OB_STREAM_IR:
     case OB_STREAM_IR_LEFT:
     case OB_STREAM_IR_RIGHT:

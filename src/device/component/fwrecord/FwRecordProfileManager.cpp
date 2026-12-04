@@ -30,8 +30,10 @@ bool isFwRecordVideoSensor(uint16_t sensorType) {
     case OB_SENSOR_COLOR_SIDE_LEFT:
     case OB_SENSOR_COLOR_SIDE_RIGHT:
     case OB_SENSOR_COLOR_TOP:
-    case OB_SENSOR_COLOR_MIDDLE_LEFT:
-    case OB_SENSOR_COLOR_MIDDLE_RIGHT:
+    case OB_SENSOR_COLOR_LEFT_EYE:
+    case OB_SENSOR_COLOR_RIGHT_EYE:
+    case OB_SENSOR_COLOR_LEFT_FRONT:
+    case OB_SENSOR_COLOR_RIGHT_FRONT:
         return true;
     default:
         return false;

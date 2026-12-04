@@ -529,8 +529,10 @@ template <typename T> bool StreamProfile::is() const {
     case OB_STREAM_COLOR_SIDE_LEFT:
     case OB_STREAM_COLOR_SIDE_RIGHT:
     case OB_STREAM_COLOR_TOP:
-    case OB_STREAM_COLOR_MIDDLE_LEFT:
-    case OB_STREAM_COLOR_MIDDLE_RIGHT:
+    case OB_STREAM_COLOR_LEFT_EYE:
+    case OB_STREAM_COLOR_RIGHT_EYE:
+    case OB_STREAM_COLOR_LEFT_FRONT:
+    case OB_STREAM_COLOR_RIGHT_FRONT:
     case OB_STREAM_DEPTH:
     case OB_STREAM_RAW_PHASE:
     case OB_STREAM_CONFIDENCE:
@@ -570,8 +572,10 @@ public:
         case OB_STREAM_COLOR_SIDE_LEFT:
         case OB_STREAM_COLOR_SIDE_RIGHT:
         case OB_STREAM_COLOR_TOP:
-        case OB_STREAM_COLOR_MIDDLE_LEFT:
-        case OB_STREAM_COLOR_MIDDLE_RIGHT:
+        case OB_STREAM_COLOR_LEFT_EYE:
+        case OB_STREAM_COLOR_RIGHT_EYE:
+        case OB_STREAM_COLOR_LEFT_FRONT:
+        case OB_STREAM_COLOR_RIGHT_FRONT:
         case OB_STREAM_VIDEO:
         case OB_STREAM_CONFIDENCE:
             return std::make_shared<VideoStreamProfile>(impl);

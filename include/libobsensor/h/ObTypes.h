@@ -203,8 +203,10 @@ typedef enum {
     OB_SENSOR_COLOR_TOP        = 16, /**< Top Color */
     OB_SENSOR_MAG              = 17, /**< Magnetometer */
     OB_SENSOR_MAG_ENCODER      = 18, /**< Magnetic angle encoder (e.g. MT6826S) */
-    OB_SENSOR_COLOR_MIDDLE_LEFT  = 19, /**< Middle left Color */
-    OB_SENSOR_COLOR_MIDDLE_RIGHT = 20, /**< Middle right Color */
+    OB_SENSOR_COLOR_LEFT_EYE    = 19, /**< Left eye Color */
+    OB_SENSOR_COLOR_RIGHT_EYE   = 20, /**< Right eye Color */
+    OB_SENSOR_COLOR_LEFT_FRONT  = 21, /**< Left front Color */
+    OB_SENSOR_COLOR_RIGHT_FRONT = 22, /**< Right front Color */
     OB_SENSOR_TYPE_COUNT,            /**The total number of sensor types, is not a valid sensor type */
 } OBSensorType,
     ob_sensor_type;
@@ -233,8 +235,10 @@ typedef enum {
     OB_STREAM_COLOR_TOP        = 16, /**< Top Color stream */
     OB_STREAM_MAG              = 17, /**< Magnetometer data stream */
     OB_STREAM_MAG_ENCODER      = 18, /**< Magnetic angle encoder data stream (e.g. MT6826S) */
-    OB_STREAM_COLOR_MIDDLE_LEFT  = 19, /**< Middle left Color stream */
-    OB_STREAM_COLOR_MIDDLE_RIGHT = 20, /**< Middle right Color stream */
+    OB_STREAM_COLOR_LEFT_EYE    = 19, /**< Left eye Color stream */
+    OB_STREAM_COLOR_RIGHT_EYE   = 20, /**< Right eye Color stream */
+    OB_STREAM_COLOR_LEFT_FRONT  = 21, /**< Left front Color stream */
+    OB_STREAM_COLOR_RIGHT_FRONT = 22, /**< Right front Color stream */
     OB_STREAM_TYPE_COUNT,            /**< The total number of stream type,is not a valid stream type */
 } OBStreamType,
     ob_stream_type;
@@ -265,8 +269,10 @@ typedef enum {
     OB_FRAME_COLOR_TOP        = 18, /**< Top Color frame */
     OB_FRAME_MAG              = 19, /**< Magnetometer data frame */
     OB_FRAME_MAG_ENCODER      = 20, /**< Magnetic angle encoder data frame (e.g. MT6826S) */
-    OB_FRAME_COLOR_MIDDLE_LEFT  = 21, /**< Middle left Color frame */
-    OB_FRAME_COLOR_MIDDLE_RIGHT = 22, /**< Middle right Color frame */
+    OB_FRAME_COLOR_LEFT_EYE    = 21, /**< Left eye Color frame */
+    OB_FRAME_COLOR_RIGHT_EYE   = 22, /**< Right eye Color frame */
+    OB_FRAME_COLOR_LEFT_FRONT  = 23, /**< Left front Color frame */
+    OB_FRAME_COLOR_RIGHT_FRONT = 24, /**< Right front Color frame */
     OB_FRAME_TYPE_COUNT,            /**< The total number of frame types, is not a valid frame type */
 } OBFrameType,
     ob_frame_type;
@@ -2740,8 +2746,9 @@ typedef uint64_t OBCallbackId, ob_callback_id;
  */
 #define ob_is_video_sensor_type(sensor_type)                                                                                                                   \
     (sensor_type == OB_SENSOR_COLOR || sensor_type == OB_SENSOR_COLOR_LEFT || sensor_type == OB_SENSOR_COLOR_RIGHT || sensor_type == OB_SENSOR_COLOR_SIDE_LEFT \
-     || sensor_type == OB_SENSOR_COLOR_SIDE_RIGHT || sensor_type == OB_SENSOR_COLOR_TOP || sensor_type == OB_SENSOR_COLOR_MIDDLE_LEFT                         \
-     || sensor_type == OB_SENSOR_COLOR_MIDDLE_RIGHT || sensor_type == OB_SENSOR_DEPTH || sensor_type == OB_SENSOR_IR                                           \
+     || sensor_type == OB_SENSOR_COLOR_SIDE_RIGHT || sensor_type == OB_SENSOR_COLOR_TOP || sensor_type == OB_SENSOR_COLOR_LEFT_EYE                         \
+     || sensor_type == OB_SENSOR_COLOR_RIGHT_EYE || sensor_type == OB_SENSOR_COLOR_LEFT_FRONT || sensor_type == OB_SENSOR_COLOR_RIGHT_FRONT                 \
+     || sensor_type == OB_SENSOR_DEPTH || sensor_type == OB_SENSOR_IR                                                                                         \
      || sensor_type == OB_SENSOR_IR_LEFT || sensor_type == OB_SENSOR_IR_RIGHT || sensor_type == OB_SENSOR_CONFIDENCE)
 
 /**
@@ -2752,8 +2759,9 @@ typedef uint64_t OBCallbackId, ob_callback_id;
  */
 #define ob_is_video_stream_type(stream_type)                                                                                                                   \
     (stream_type == OB_STREAM_COLOR || stream_type == OB_STREAM_COLOR_LEFT || stream_type == OB_STREAM_COLOR_RIGHT || stream_type == OB_STREAM_COLOR_SIDE_LEFT \
-     || stream_type == OB_STREAM_COLOR_SIDE_RIGHT || stream_type == OB_STREAM_COLOR_TOP || stream_type == OB_STREAM_COLOR_MIDDLE_LEFT                         \
-     || stream_type == OB_STREAM_COLOR_MIDDLE_RIGHT || stream_type == OB_STREAM_DEPTH || stream_type == OB_STREAM_IR                                           \
+     || stream_type == OB_STREAM_COLOR_SIDE_RIGHT || stream_type == OB_STREAM_COLOR_TOP || stream_type == OB_STREAM_COLOR_LEFT_EYE                         \
+     || stream_type == OB_STREAM_COLOR_RIGHT_EYE || stream_type == OB_STREAM_COLOR_LEFT_FRONT || stream_type == OB_STREAM_COLOR_RIGHT_FRONT                 \
+     || stream_type == OB_STREAM_DEPTH || stream_type == OB_STREAM_IR                                                                                         \
      || stream_type == OB_STREAM_IR_LEFT || stream_type == OB_STREAM_IR_RIGHT || stream_type == OB_STREAM_VIDEO || stream_type == OB_STREAM_CONFIDENCE)
 
 /**
@@ -2773,8 +2781,8 @@ typedef uint64_t OBCallbackId, ob_callback_id;
  */
 #define is_color_sensor(sensor_type)                                                                                                                           \
     (sensor_type == OB_SENSOR_COLOR || sensor_type == OB_SENSOR_COLOR_LEFT || sensor_type == OB_SENSOR_COLOR_RIGHT || sensor_type == OB_SENSOR_COLOR_SIDE_LEFT \
-     || sensor_type == OB_SENSOR_COLOR_SIDE_RIGHT || sensor_type == OB_SENSOR_COLOR_TOP || sensor_type == OB_SENSOR_COLOR_MIDDLE_LEFT                         \
-     || sensor_type == OB_SENSOR_COLOR_MIDDLE_RIGHT)
+     || sensor_type == OB_SENSOR_COLOR_SIDE_RIGHT || sensor_type == OB_SENSOR_COLOR_TOP || sensor_type == OB_SENSOR_COLOR_LEFT_EYE                         \
+     || sensor_type == OB_SENSOR_COLOR_RIGHT_EYE || sensor_type == OB_SENSOR_COLOR_LEFT_FRONT || sensor_type == OB_SENSOR_COLOR_RIGHT_FRONT)
 #define isColorSensor is_color_sensor
 
 /**
@@ -2794,8 +2802,8 @@ typedef uint64_t OBCallbackId, ob_callback_id;
  */
 #define is_color_stream(stream_type)                                                                                                                           \
     (stream_type == OB_STREAM_COLOR || stream_type == OB_STREAM_COLOR_LEFT || stream_type == OB_STREAM_COLOR_RIGHT || stream_type == OB_STREAM_COLOR_SIDE_LEFT \
-     || stream_type == OB_STREAM_COLOR_SIDE_RIGHT || stream_type == OB_STREAM_COLOR_TOP || stream_type == OB_STREAM_COLOR_MIDDLE_LEFT                         \
-     || stream_type == OB_STREAM_COLOR_MIDDLE_RIGHT)
+     || stream_type == OB_STREAM_COLOR_SIDE_RIGHT || stream_type == OB_STREAM_COLOR_TOP || stream_type == OB_STREAM_COLOR_LEFT_EYE                         \
+     || stream_type == OB_STREAM_COLOR_RIGHT_EYE || stream_type == OB_STREAM_COLOR_LEFT_FRONT || stream_type == OB_STREAM_COLOR_RIGHT_FRONT)
 #define isColorStream is_color_stream
 
 /**
@@ -2815,8 +2823,8 @@ typedef uint64_t OBCallbackId, ob_callback_id;
  */
 #define is_color_frame(frame_type)                                                                                                                     \
     (frame_type == OB_FRAME_COLOR || frame_type == OB_FRAME_COLOR_LEFT || frame_type == OB_FRAME_COLOR_RIGHT || frame_type == OB_FRAME_COLOR_SIDE_LEFT \
-     || frame_type == OB_FRAME_COLOR_SIDE_RIGHT || frame_type == OB_FRAME_COLOR_TOP || frame_type == OB_FRAME_COLOR_MIDDLE_LEFT                         \
-     || frame_type == OB_FRAME_COLOR_MIDDLE_RIGHT)
+     || frame_type == OB_FRAME_COLOR_SIDE_RIGHT || frame_type == OB_FRAME_COLOR_TOP || frame_type == OB_FRAME_COLOR_LEFT_EYE                         \
+     || frame_type == OB_FRAME_COLOR_RIGHT_EYE || frame_type == OB_FRAME_COLOR_LEFT_FRONT || frame_type == OB_FRAME_COLOR_RIGHT_FRONT)
 #define isColorFrame is_color_frame
 
 /**

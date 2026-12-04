@@ -220,12 +220,12 @@ void EGO6BNetDevice::initSensorList() {
     constexpr ColorStream colorStreams[] = {
         { OB_STREAM_COLOR_LEFT, OB_SENSOR_COLOR_LEFT, OB_DEV_COMPONENT_LEFT_COLOR_SENSOR, OB_DEV_COMPONENT_LEFT_COLOR_FRAME_PROCESSOR },
         { OB_STREAM_COLOR_RIGHT, OB_SENSOR_COLOR_RIGHT, OB_DEV_COMPONENT_RIGHT_COLOR_SENSOR, OB_DEV_COMPONENT_RIGHT_COLOR_FRAME_PROCESSOR },
-        { OB_STREAM_COLOR_SIDE_LEFT, OB_SENSOR_COLOR_SIDE_LEFT, OB_DEV_COMPONENT_SIDE_LEFT_COLOR_SENSOR, OB_DEV_COMPONENT_SIDE_LEFT_COLOR_FRAME_PROCESSOR },
-        { OB_STREAM_COLOR_SIDE_RIGHT, OB_SENSOR_COLOR_SIDE_RIGHT, OB_DEV_COMPONENT_SIDE_RIGHT_COLOR_SENSOR, OB_DEV_COMPONENT_SIDE_RIGHT_COLOR_FRAME_PROCESSOR },
-        { OB_STREAM_COLOR_MIDDLE_LEFT, OB_SENSOR_COLOR_MIDDLE_LEFT, OB_DEV_COMPONENT_MIDDLE_LEFT_COLOR_SENSOR,
-          OB_DEV_COMPONENT_MIDDLE_LEFT_COLOR_FRAME_PROCESSOR },
-        { OB_STREAM_COLOR_MIDDLE_RIGHT, OB_SENSOR_COLOR_MIDDLE_RIGHT, OB_DEV_COMPONENT_MIDDLE_RIGHT_COLOR_SENSOR,
-          OB_DEV_COMPONENT_MIDDLE_RIGHT_COLOR_FRAME_PROCESSOR },
+        { OB_STREAM_COLOR_LEFT_EYE, OB_SENSOR_COLOR_LEFT_EYE, OB_DEV_COMPONENT_LEFT_EYE_COLOR_SENSOR, OB_DEV_COMPONENT_LEFT_EYE_COLOR_FRAME_PROCESSOR },
+        { OB_STREAM_COLOR_RIGHT_EYE, OB_SENSOR_COLOR_RIGHT_EYE, OB_DEV_COMPONENT_RIGHT_EYE_COLOR_SENSOR, OB_DEV_COMPONENT_RIGHT_EYE_COLOR_FRAME_PROCESSOR },
+        { OB_STREAM_COLOR_LEFT_FRONT, OB_SENSOR_COLOR_LEFT_FRONT, OB_DEV_COMPONENT_LEFT_FRONT_COLOR_SENSOR,
+          OB_DEV_COMPONENT_LEFT_FRONT_COLOR_FRAME_PROCESSOR },
+        { OB_STREAM_COLOR_RIGHT_FRONT, OB_SENSOR_COLOR_RIGHT_FRONT, OB_DEV_COMPONENT_RIGHT_FRONT_COLOR_SENSOR,
+          OB_DEV_COMPONENT_RIGHT_FRONT_COLOR_FRAME_PROCESSOR },
     };
 
     for(const auto &color: colorStreams) {
@@ -610,14 +610,15 @@ void EGO6BNetDevice::initSensorStreamProfile(std::shared_ptr<ISensor> sensor) {
         }
     }
 
-    if(profileList.empty() && (streamType == OB_STREAM_COLOR_LEFT || streamType == OB_STREAM_COLOR_RIGHT || streamType == OB_STREAM_COLOR_SIDE_LEFT || streamType == OB_STREAM_COLOR_SIDE_RIGHT)) {
+    if(profileList.empty() && (streamType == OB_STREAM_COLOR_LEFT || streamType == OB_STREAM_COLOR_RIGHT || streamType == OB_STREAM_COLOR_LEFT_EYE
+                               || streamType == OB_STREAM_COLOR_RIGHT_EYE || streamType == OB_STREAM_COLOR_LEFT_FRONT
+                               || streamType == OB_STREAM_COLOR_RIGHT_FRONT)) {
         // Firmware has not yet implemented OB_RAW_DATA_STREAM_PROFILE_LIST; provide a minimal
         // hardcoded fallback so the RTSP stream can be opened for early bring-up testing.
-        // profileList.push_back(StreamProfileFactory::createVideoStreamProfile(streamType, OB_FORMAT_MJPG, 1600, 1300, 30));
-        profileList.push_back(StreamProfileFactory::createVideoStreamProfile(streamType, OB_FORMAT_H264, 1600, 1200, 30));
-        profileList.push_back(StreamProfileFactory::createVideoStreamProfile(streamType, OB_FORMAT_H264, 1600, 1200, 60));
-        profileList.push_back(StreamProfileFactory::createVideoStreamProfile(streamType, OB_FORMAT_H265, 1600, 1200, 30));
-        profileList.push_back(StreamProfileFactory::createVideoStreamProfile(streamType, OB_FORMAT_H265, 1600, 1200, 60));
+        profileList.push_back(StreamProfileFactory::createVideoStreamProfile(streamType, OB_FORMAT_H264, 1920, 1080, 30));
+        profileList.push_back(StreamProfileFactory::createVideoStreamProfile(streamType, OB_FORMAT_H264, 1920, 1080, 60));
+        profileList.push_back(StreamProfileFactory::createVideoStreamProfile(streamType, OB_FORMAT_H265, 1920, 1080, 30));
+        profileList.push_back(StreamProfileFactory::createVideoStreamProfile(streamType, OB_FORMAT_H265, 1920, 1080, 60));
         LOG_WARN("EGO6BNetDevice: using hardcoded fallback stream profiles for sensor {}", sensorType);
     }
 

@@ -212,7 +212,7 @@
             <Manufacturer>Orbbec</Manufacturer>
         </EGO-2-DST>
         <EGO6B>
-            <!-- Six-RGB EGO device: Color Left/Right, Side Left/Right, Middle Left/Right + IMU + audio. -->
+            <!-- Six-RGB EGO6B device: Color Left/Right, Left/Right Eye, Left/Right Front + IMU + audio. -->
             <VID>0x2BC5</VID>
             <PID>0x1213</PID>
             <Name>EGO6B</Name>

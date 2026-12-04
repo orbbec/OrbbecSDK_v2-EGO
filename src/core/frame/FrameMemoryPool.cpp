@@ -89,13 +89,21 @@ std::shared_ptr<IFrameBufferManager> FrameMemoryPool::createFrameBufferManager(O
         frameBufMgr = std::shared_ptr<FrameBufferManager<ColorTopFrame>>(new FrameBufferManager<ColorTopFrame>(frameBufferSize));
         LOG_DEBUG("ColorTopFrame bufferManager created!");
         break;
-    case OB_FRAME_COLOR_MIDDLE_LEFT:
-        frameBufMgr = std::shared_ptr<FrameBufferManager<ColorMiddleLeftFrame>>(new FrameBufferManager<ColorMiddleLeftFrame>(frameBufferSize));
-        LOG_DEBUG("ColorMiddleLeftFrame bufferManager created!");
+    case OB_FRAME_COLOR_LEFT_EYE:
+        frameBufMgr = std::shared_ptr<FrameBufferManager<ColorLeftEyeFrame>>(new FrameBufferManager<ColorLeftEyeFrame>(frameBufferSize));
+        LOG_DEBUG("ColorLeftEyeFrame bufferManager created!");
         break;
-    case OB_FRAME_COLOR_MIDDLE_RIGHT:
-        frameBufMgr = std::shared_ptr<FrameBufferManager<ColorMiddleRightFrame>>(new FrameBufferManager<ColorMiddleRightFrame>(frameBufferSize));
-        LOG_DEBUG("ColorMiddleRightFrame bufferManager created!");
+    case OB_FRAME_COLOR_RIGHT_EYE:
+        frameBufMgr = std::shared_ptr<FrameBufferManager<ColorRightEyeFrame>>(new FrameBufferManager<ColorRightEyeFrame>(frameBufferSize));
+        LOG_DEBUG("ColorRightEyeFrame bufferManager created!");
+        break;
+    case OB_FRAME_COLOR_LEFT_FRONT:
+        frameBufMgr = std::shared_ptr<FrameBufferManager<ColorLeftFrontFrame>>(new FrameBufferManager<ColorLeftFrontFrame>(frameBufferSize));
+        LOG_DEBUG("ColorLeftFrontFrame bufferManager created!");
+        break;
+    case OB_FRAME_COLOR_RIGHT_FRONT:
+        frameBufMgr = std::shared_ptr<FrameBufferManager<ColorRightFrontFrame>>(new FrameBufferManager<ColorRightFrontFrame>(frameBufferSize));
+        LOG_DEBUG("ColorRightFrontFrame bufferManager created!");
         break;
     case OB_FRAME_CONFIDENCE:
         frameBufMgr = std::shared_ptr<FrameBufferManager<ConfidenceFrame>>(new FrameBufferManager<ConfidenceFrame>(frameBufferSize));

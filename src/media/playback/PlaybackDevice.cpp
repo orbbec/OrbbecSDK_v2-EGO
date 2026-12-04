@@ -597,10 +597,10 @@ void PlaybackDevice::initSensorList() {
         return frameProcessor;
     });
 
-    registerComponent(OB_DEV_COMPONENT_MIDDLE_LEFT_COLOR_SENSOR, [this]() {
-        auto sensor = std::make_shared<VideoSensor>(this, OB_SENSOR_COLOR_MIDDLE_LEFT, port_);
-        sensor->setStreamProfileList(port_->getStreamProfileList(OB_SENSOR_COLOR_MIDDLE_LEFT));
-        auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_MIDDLE_LEFT_COLOR_FRAME_PROCESSOR, false);
+    registerComponent(OB_DEV_COMPONENT_LEFT_EYE_COLOR_SENSOR, [this]() {
+        auto sensor = std::make_shared<VideoSensor>(this, OB_SENSOR_COLOR_LEFT_EYE, port_);
+        sensor->setStreamProfileList(port_->getStreamProfileList(OB_SENSOR_COLOR_LEFT_EYE));
+        auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_LEFT_EYE_COLOR_FRAME_PROCESSOR, false);
         if(frameProcessor) {
             sensor->setFrameProcessor(frameProcessor.get());
         }
@@ -608,16 +608,16 @@ void PlaybackDevice::initSensorList() {
         return sensor;
     });
 
-    registerComponent(OB_DEV_COMPONENT_MIDDLE_LEFT_COLOR_FRAME_PROCESSOR, [this]() {
+    registerComponent(OB_DEV_COMPONENT_LEFT_EYE_COLOR_FRAME_PROCESSOR, [this]() {
         auto factory        = getComponentT<FrameProcessorFactory>(OB_DEV_COMPONENT_FRAME_PROCESSOR_FACTORY);
-        auto frameProcessor = factory->createFrameProcessor(OB_SENSOR_COLOR_MIDDLE_LEFT);
+        auto frameProcessor = factory->createFrameProcessor(OB_SENSOR_COLOR_LEFT_EYE);
         return frameProcessor;
     });
 
-    registerComponent(OB_DEV_COMPONENT_MIDDLE_RIGHT_COLOR_SENSOR, [this]() {
-        auto sensor = std::make_shared<VideoSensor>(this, OB_SENSOR_COLOR_MIDDLE_RIGHT, port_);
-        sensor->setStreamProfileList(port_->getStreamProfileList(OB_SENSOR_COLOR_MIDDLE_RIGHT));
-        auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_MIDDLE_RIGHT_COLOR_FRAME_PROCESSOR, false);
+    registerComponent(OB_DEV_COMPONENT_RIGHT_EYE_COLOR_SENSOR, [this]() {
+        auto sensor = std::make_shared<VideoSensor>(this, OB_SENSOR_COLOR_RIGHT_EYE, port_);
+        sensor->setStreamProfileList(port_->getStreamProfileList(OB_SENSOR_COLOR_RIGHT_EYE));
+        auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_RIGHT_EYE_COLOR_FRAME_PROCESSOR, false);
         if(frameProcessor) {
             sensor->setFrameProcessor(frameProcessor.get());
         }
@@ -625,9 +625,43 @@ void PlaybackDevice::initSensorList() {
         return sensor;
     });
 
-    registerComponent(OB_DEV_COMPONENT_MIDDLE_RIGHT_COLOR_FRAME_PROCESSOR, [this]() {
+    registerComponent(OB_DEV_COMPONENT_RIGHT_EYE_COLOR_FRAME_PROCESSOR, [this]() {
         auto factory        = getComponentT<FrameProcessorFactory>(OB_DEV_COMPONENT_FRAME_PROCESSOR_FACTORY);
-        auto frameProcessor = factory->createFrameProcessor(OB_SENSOR_COLOR_MIDDLE_RIGHT);
+        auto frameProcessor = factory->createFrameProcessor(OB_SENSOR_COLOR_RIGHT_EYE);
+        return frameProcessor;
+    });
+
+    registerComponent(OB_DEV_COMPONENT_LEFT_FRONT_COLOR_SENSOR, [this]() {
+        auto sensor = std::make_shared<VideoSensor>(this, OB_SENSOR_COLOR_LEFT_FRONT, port_);
+        sensor->setStreamProfileList(port_->getStreamProfileList(OB_SENSOR_COLOR_LEFT_FRONT));
+        auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_LEFT_FRONT_COLOR_FRAME_PROCESSOR, false);
+        if(frameProcessor) {
+            sensor->setFrameProcessor(frameProcessor.get());
+        }
+        sensor->enableTimestampAnomalyDetection(false);
+        return sensor;
+    });
+
+    registerComponent(OB_DEV_COMPONENT_LEFT_FRONT_COLOR_FRAME_PROCESSOR, [this]() {
+        auto factory        = getComponentT<FrameProcessorFactory>(OB_DEV_COMPONENT_FRAME_PROCESSOR_FACTORY);
+        auto frameProcessor = factory->createFrameProcessor(OB_SENSOR_COLOR_LEFT_FRONT);
+        return frameProcessor;
+    });
+
+    registerComponent(OB_DEV_COMPONENT_RIGHT_FRONT_COLOR_SENSOR, [this]() {
+        auto sensor = std::make_shared<VideoSensor>(this, OB_SENSOR_COLOR_RIGHT_FRONT, port_);
+        sensor->setStreamProfileList(port_->getStreamProfileList(OB_SENSOR_COLOR_RIGHT_FRONT));
+        auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_RIGHT_FRONT_COLOR_FRAME_PROCESSOR, false);
+        if(frameProcessor) {
+            sensor->setFrameProcessor(frameProcessor.get());
+        }
+        sensor->enableTimestampAnomalyDetection(false);
+        return sensor;
+    });
+
+    registerComponent(OB_DEV_COMPONENT_RIGHT_FRONT_COLOR_FRAME_PROCESSOR, [this]() {
+        auto factory        = getComponentT<FrameProcessorFactory>(OB_DEV_COMPONENT_FRAME_PROCESSOR_FACTORY);
+        auto frameProcessor = factory->createFrameProcessor(OB_SENSOR_COLOR_RIGHT_FRONT);
         return frameProcessor;
     });
 
