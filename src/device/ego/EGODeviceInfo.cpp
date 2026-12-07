@@ -74,9 +74,9 @@ enum class EGOUsbDeviceSeries {
 
 static const std::map<EGOUsbDeviceSeries, size_t> kRequiredUvcCountBySeries = {
     { EGOUsbDeviceSeries::EGO, 2 },
-    // EGO6B keeps the EGO-depth-compatible physical UVC layout: multiplexed Color group at the
-    // first function, Depth at the second, and independent side-left Color at the fourth.
-    { EGOUsbDeviceSeries::EGO6B, 4 },
+    // EGO6B USB layout: UVC1 contains four fisheye Color streams, UVC2 is Depth,
+    // and UVC3 contains the two MX6800 front Color streams. UVC4 is reserved.
+    { EGOUsbDeviceSeries::EGO6B, 3 },
     { EGOUsbDeviceSeries::EGOPro, 1 },
     { EGOUsbDeviceSeries::EGODepth, 4 },
     { EGOUsbDeviceSeries::UMIFinger, 3 },

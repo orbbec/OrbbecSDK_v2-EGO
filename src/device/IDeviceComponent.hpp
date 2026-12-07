@@ -133,7 +133,8 @@ private:
     X(OB_DEV_COMPONENT_TOP_COLOR_FRAME_PROCESSOR, "top color frame processor")                       \
     X(OB_DEV_COMPONENT_EGOPRO_COLOR_DEMUXER, "egopro color demuxer")                                 \
     X(OB_DEV_COMPONENT_EGODEPTH_COLOR_DEMUXER, "egodepth color demuxer")                             \
-    X(OB_DEV_COMPONENT_EGO6B_COLOR_DEMUXER, "ego6b color demuxer")                                   \
+    X(OB_DEV_COMPONENT_EGO6B_COLOR_DEMUXER, "ego6b fisheye color demuxer")                         \
+    X(OB_DEV_COMPONENT_EGO6B_FRONT_COLOR_DEMUXER, "ego6b mx6800 front color demuxer")              \
     X(OB_DEV_COMPONENT_EGODEPTH_IR_DEMUXER, "egodepth ir demuxer")                                   \
     X(OB_DEV_COMPONENT_DEPTH_POST_FILTER_PARAMS_MANAGER, "post filter params manager")               \
     X(OB_DEV_COMPONENT_COLOR_PRESET_MANAGER, "color preset manager")                                 \
