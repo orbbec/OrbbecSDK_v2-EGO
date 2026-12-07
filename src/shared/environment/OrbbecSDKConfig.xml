@@ -3515,7 +3515,7 @@
                 <Format>H264</Format>
             </SideRightColor>
         </EGOPro>
-        <SudoEgo>
+        <Sudo-Ego>
             <LinuxUVCDefaultBackend>LibUVC</LinuxUVCDefaultBackend>
 
             <LeftColor>
@@ -3545,7 +3545,7 @@
                 <FPS>30</FPS>
                 <Format>H264</Format>
             </SideRightColor>
-        </SudoEgo>
+        </Sudo-Ego>
         <EC130>
             <!-- Default stream profiles and Linux USB backend for EC130. -->
             <LinuxUVCDefaultBackend>LibUVC</LinuxUVCDefaultBackend>
