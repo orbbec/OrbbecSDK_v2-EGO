@@ -87,6 +87,7 @@ void EgoProDevice::init() {
     fetchExtensionInfo();
 
     const bool isSudoEgo = enumInfo_->getPid() == 0x1212;
+    LOG_INFO("EgoProDevice pid: 0x{:04X}, isSudoEgo: {}", enumInfo_->getPid(), isSudoEgo);
 
     if(isSudoEgo || getFirmwareVersionInt() >= 10116) {
         auto accessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR, false).get();

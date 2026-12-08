@@ -94,7 +94,8 @@ void printCommands(bool interactive = false) {
                  "                                  Example: schedule-after-ms 5000 (5 seconds from now)\n"
                  "  schedule-at-us <utc-epoch-us>   Schedule exposure at a future UTC time in Unix epoch microseconds.\n"
                  "                                  Use the same future timestamp on each device for a multi-device test.\n"
-                 "  get-utc-tsf-anchor              Read the UTC-to-TSF offset after configuration.\n";
+                 "  get-utc-tsf-anchor              Read the UTC-to-TSF offset after configuration.\n"
+                 "  get-device-model-type           Read the device model type.\n";
     if(interactive) {
         std::cout << "  exit                            Close the sample.\n";
     }
@@ -334,6 +335,7 @@ void validateCommand(const std::string &command, const char *input) {
     const bool readsOnly = command == "get-ip" || command == "get-interval" || command == "get-sync-mode"
                            || command == "get-voice-prompt-language" || command == "get-quality-inspection" || command == "get-wifi-enabled"
                            || command == "get-utc-tsf-anchor"
+                           || command == "get-device-model-type"
                            || command == "get-time-sync-mode";
     const bool needsValue = command == "set-ip" || command == "set-interval" || command == "set-sync-mode" || command == "set-voice-prompt-language"
                             || command == "schedule-after-ms" || command == "schedule-at-us" || command == "set-quality-inspection"
@@ -417,6 +419,14 @@ void runCommand(const ob::DataAcquisitionDevice &device, const std::string &comm
 
         const auto anchor = device.getUtcTsfAnchor();
         std::cout << "UTC/TSF offset: " << anchor.utcTsfOffset << " us\n";
+    }
+    else if(command == "get-device-model-type") {
+        const auto property = OB_STRUCT_DEVICE_MODEL_TYPE;
+        if(!device.isPropertySupported(property, OB_PERMISSION_READ) || device.isPropertySupported(property, OB_PERMISSION_WRITE)) {
+            throw std::runtime_error("Expected a read-only device model type property");
+        }
+
+        std::cout << "Device model type: " << device.getDeviceModelType() << '\n';
     }
     else {
         if(device.isPropertySupported(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, OB_PERMISSION_READ)

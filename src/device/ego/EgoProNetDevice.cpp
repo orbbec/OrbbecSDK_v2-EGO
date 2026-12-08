@@ -89,6 +89,7 @@ void EgoProNetDevice::init() {
     fetchExtensionInfo();
 
     const bool isSudoEgo = enumInfo_->getPid() == 0x1212;
+    LOG_INFO("EgoProNetDevice pid: 0x{:04X}, isSudoEgo: {}", enumInfo_->getPid(), isSudoEgo);
 
     if(!inRecoveryMode_) {
         initSensorList();
