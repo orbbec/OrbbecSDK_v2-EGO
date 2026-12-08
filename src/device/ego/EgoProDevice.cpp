@@ -86,7 +86,9 @@ void EgoProDevice::init() {
     fetchDeviceInfo();
     fetchExtensionInfo();
 
-    if(getFirmwareVersionInt() >= 10116) {
+    const bool isSudoEgo = enumInfo_->getPid() == 0x1212;
+
+    if(isSudoEgo || getFirmwareVersionInt() >= 10116) {
         auto accessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR, false).get();
         if(accessor) {
             registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, accessor]() {
@@ -98,7 +100,7 @@ void EgoProDevice::init() {
         }
     }
 
-    if(getFirmwareVersionInt() >= 10008) {
+    if(isSudoEgo || getFirmwareVersionInt() >= 10008) {
         auto algParamManager = std::make_shared<DataAcquisitionAlgParamManager>(this);
         registerComponent(OB_DEV_COMPONENT_ALG_PARAM_MANAGER, algParamManager);
     }
@@ -117,7 +119,7 @@ void EgoProDevice::init() {
     auto globalTimestampFilter = std::make_shared<GlobalTimestampFitter>(this, deviceTimeFreq_);
     registerComponent(OB_DEV_COMPONENT_GLOBAL_TIMESTAMP_FILTER, globalTimestampFilter);
 
-    if(getFirmwareVersionInt() >= 10004) {
+    if(isSudoEgo || getFirmwareVersionInt() >= 10004) {
         auto propertyServer         = getPropertyServer();
         auto vendorPropertyAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
         propertyServer->registerProperty(OB_STRUCT_DEVICE_MODEL_TYPE, "r", "r", vendorPropertyAccessor.get());

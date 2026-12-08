@@ -88,12 +88,14 @@ void EgoProNetDevice::init() {
     fetchDeviceInfo();
     fetchExtensionInfo();
 
+    const bool isSudoEgo = enumInfo_->getPid() == 0x1212;
+
     if(!inRecoveryMode_) {
         initSensorList();
 
         fetchAllVideoStreamProfileList();
 
-        if(getFirmwareVersionInt() >= 10008) {
+        if(isSudoEgo || getFirmwareVersionInt() >= 10008) {
             auto algParamManager = std::make_shared<DataAcquisitionAlgParamManager>(this);
             registerComponent(OB_DEV_COMPONENT_ALG_PARAM_MANAGER, algParamManager);
         }
@@ -104,18 +106,18 @@ void EgoProNetDevice::init() {
         registerComponent(OB_DEV_COMPONENT_FW_RECORD_PROFILE_MANAGER, [this]() { return std::make_shared<FwRecordProfileManager>(this); });
 
         // SD-card HTTP file service (port 8080) requires firmware >= 1.1.1.
-        if(getFirmwareVersionInt() >= 10101) {
+        if(isSudoEgo || getFirmwareVersionInt() >= 10101) {
             auto netPortInfo = std::dynamic_pointer_cast<const NetSourcePortInfo>(enumInfo_->getSourcePortInfoList().front());
             if(netPortInfo) {
                 const auto deviceIp = netPortInfo->address;
-                if(getFirmwareVersionInt() >= 10116) {
+                if(isSudoEgo || getFirmwareVersionInt() >= 10116) {
                     registerComponent(OB_DEV_COMPONENT_SDCARD_MULTIPART_UPLOAD, [this, deviceIp]() {
                         return std::make_shared<SdcardMultipartUploadPort>(this, deviceIp);
                     });
                 }
-                registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, deviceIp]() {
+                registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, deviceIp, isSudoEgo]() {
                     UploadPolicy policy;
-                    policy.firmwareQueueSupported = getFirmwareVersionInt() >= 10116;
+                    policy.firmwareQueueSupported = isSudoEgo || getFirmwareVersionInt() >= 10116;
                     return std::make_shared<HttpFileServiceManager>(this, deviceIp, policy);
                 });
             }
@@ -150,7 +152,7 @@ void EgoProNetDevice::init() {
     BEGIN_TRY_EXECUTE({ hostTimeInfoManager->setHostTimeInfoToDevice(); })
     CATCH_EXCEPTION_AND_EXECUTE({ LOG_WARN("Failed to initialize host time information for EGO Pro network device"); })
 
-    if(getFirmwareVersionInt() >= 10004) {
+    if(isSudoEgo || getFirmwareVersionInt() >= 10004) {
         auto propertyServer         = getPropertyServer();
         auto vendorPropertyAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
         propertyServer->registerProperty(OB_STRUCT_DEVICE_MODEL_TYPE, "r", "r", vendorPropertyAccessor.get());
