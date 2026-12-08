@@ -90,6 +90,8 @@ void printCommands(bool interactive = false) {
                  "  get-quality-inspection          Read the current quality inspection state.\n"
                  "  set-wifi-enabled <on|off>       Enable or disable device-side Wi-Fi and verify it by reading it back.\n"
                  "  get-wifi-enabled               Read the device-side Wi-Fi enable state.\n"
+                 "  set-unified-storage <on|off>   Enable or disable unified storage of SD-card recording files and verify it.\n"
+                 "  get-unified-storage             Read the unified SD-card recording storage state.\n"
                  "  schedule-after-ms <delay-ms>    Schedule exposure after a positive delay using the host clock.\n"
                  "                                  Example: schedule-after-ms 5000 (5 seconds from now)\n"
                  "  schedule-at-us <utc-epoch-us>   Schedule exposure at a future UTC time in Unix epoch microseconds.\n"
@@ -331,15 +333,37 @@ void runWifiEnabledCommand(const ob::DataAcquisitionDevice &device, const char *
     std::cout << "Device-side Wi-Fi: " << (current ? "on" : "off") << '\n';
 }
 
+void runUnifiedStorageCommand(const ob::DataAcquisitionDevice &device, const char *input) {
+    constexpr auto property = OB_PROP_SD_CARD_RECORDING_UNIFIED_STORAGE_ENABLE_BOOL;
+    if(!device.isPropertySupported(property, OB_PERMISSION_READ)
+       || (input && !device.isPropertySupported(property, OB_PERMISSION_WRITE))) {
+        throw std::runtime_error("Unified SD-card recording storage is unavailable on this device or firmware");
+    }
+
+    const bool requested = input && std::string(input) == "on";
+    if(input) {
+        device.setBoolProperty(property, requested);
+    }
+
+    const bool current = device.getBoolProperty(property);
+    if(input && current != requested) {
+        throw std::runtime_error(std::string("Unified SD-card recording storage read-back mismatch: requested ") + input
+                                 + ", got " + (current ? "on" : "off"));
+    }
+    std::cout << "Unified SD-card recording storage: " << (current ? "on" : "off") << '\n';
+}
+
 void validateCommand(const std::string &command, const char *input) {
     const bool readsOnly = command == "get-ip" || command == "get-interval" || command == "get-sync-mode"
                            || command == "get-voice-prompt-language" || command == "get-quality-inspection" || command == "get-wifi-enabled"
+                           || command == "get-unified-storage"
                            || command == "get-utc-tsf-anchor"
                            || command == "get-device-model-type"
                            || command == "get-time-sync-mode";
     const bool needsValue = command == "set-ip" || command == "set-interval" || command == "set-sync-mode" || command == "set-voice-prompt-language"
                             || command == "schedule-after-ms" || command == "schedule-at-us" || command == "set-quality-inspection"
                             || command == "set-wifi-enabled"
+                            || command == "set-unified-storage"
                             || command == "set-time-sync-mode";
     if(!readsOnly && !needsValue) {
         throw std::invalid_argument("Unknown command: " + command);
@@ -361,6 +385,9 @@ void validateCommand(const std::string &command, const char *input) {
     }
     if(command == "set-wifi-enabled" && std::string(input) != "on" && std::string(input) != "off") {
         throw std::invalid_argument("Usage: set-wifi-enabled <on|off>");
+    }
+    if(command == "set-unified-storage" && std::string(input) != "on" && std::string(input) != "off") {
+        throw std::invalid_argument("Usage: set-unified-storage <on|off>");
     }
 }
 
@@ -410,6 +437,9 @@ void runCommand(const ob::DataAcquisitionDevice &device, const std::string &comm
     }
     else if(command == "get-wifi-enabled" || command == "set-wifi-enabled") {
         runWifiEnabledCommand(device, input);
+    }
+    else if(command == "get-unified-storage" || command == "set-unified-storage") {
+        runUnifiedStorageCommand(device, input);
     }
     else if(command == "get-utc-tsf-anchor") {
         const auto property = OB_STRUCT_UTC_TSF_ANCHOR;

@@ -925,6 +925,13 @@ typedef enum {
     OB_PROP_DEVICE_WIFI_ENABLE_BOOL = 321,
 
     /**
+     * @brief Enable unified storage of device-side SD-card recording files.
+     *
+     * @attention Read and write.
+     */
+    OB_PROP_SD_CARD_RECORDING_UNIFIED_STORAGE_ENABLE_BOOL = 322,
+
+    /**
      * @brief Baseline calibration parameters
      */
     OB_STRUCT_BASELINE_CALIBRATION_PARAM = 1002,
