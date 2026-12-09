@@ -220,7 +220,7 @@ struct ScanSnapshot {
     std::vector<uint32_t> missing_scans;
     std::vector<std::chrono::steady_clock::time_point> last_seen;
     // Retry-rescan cache. It lives with the snapshot so the retained peripheral
-    // handles are released by OmniBle_DestroyScanSnapshot() instead of being held
+    // handles are released by omnible_destroy_scan_snapshot() instead of being held
     // for the whole process lifetime and shared between unrelated batches.
     std::vector<DiscoveredPeripheral> rescan_cache;
     std::chrono::steady_clock::time_point last_rescan{};
@@ -484,7 +484,7 @@ void ConfigureAndroidBackendOnce() {
 
 // Single owner for every diagnostic switch. The getters, the setters and the
 // log writer must all observe the same instance; splitting these across
-// function-local statics made OmniBle_EnableDiagnostics() flip a copy that the
+// function-local statics made omnible_enable_diagnostics() flip a copy that the
 // logging paths never read.
 struct DiagnosticState {
     std::atomic<bool> logging_enabled{false};
@@ -851,7 +851,7 @@ OmniBleStatus ValidateConnected(Session& session) {
 
 OmniBleStatus ValidateProtocolConfigured(Session& session) {
     if (!session.protocol_configured) {
-        SetError(session, "Protocol channel is not configured. Call OmniBle_ProtocolConfigureChannel() first.");
+        SetError(session, "Protocol channel is not configured. Call omnible_protocol_configure_channel() first.");
         return OMNIBLE_STATUS_NOT_CONFIGURED;
     }
     return OMNIBLE_STATUS_OK;
@@ -2424,14 +2424,14 @@ std::vector<OmniBleCharacteristicInfo> CollectCharacteristics(ApiPeripheral& per
 extern "C" {
 
 #if defined(__ANDROID__)
-OmniBleStatus OmniBle_Android_InitializeJavaVM(void* java_vm) {
+OmniBleStatus omnible_android_initialize_java_vm(void* java_vm) {
     if (java_vm == nullptr) {
         return OMNIBLE_STATUS_INVALID_ARGUMENT;
     }
 
     // Native Android: the self-developed bridge keeps its own JavaVM, minted
     // from the JNIEnv passed to RegisterAndroidBridge(). Storing the JVM here
-    // keeps OmniBle_Android_InitializeJavaVM() meaningful before the wrapper's
+    // keeps omnible_android_initialize_java_vm() meaningful before the wrapper's
     // context-based registration runs (JNI_OnLoad has no Context yet).
     JavaVM* vm = static_cast<JavaVM*>(java_vm);
     JNIEnv* env = nullptr;
@@ -2452,7 +2452,7 @@ OmniBleStatus OmniBle_Android_InitializeJavaVM(void* java_vm) {
 }
 #endif  // defined(__ANDROID__)
 
-OmniBleStatus OmniBle_Create(OmniBleHandle* out_handle) {
+OmniBleStatus omnible_create(OmniBleHandle* out_handle) {
     if (out_handle == nullptr) {
         return OMNIBLE_STATUS_INVALID_ARGUMENT;
     }
@@ -2467,7 +2467,7 @@ OmniBleStatus OmniBle_Create(OmniBleHandle* out_handle) {
     }
 }
 
-void OmniBle_Destroy(OmniBleHandle handle) {
+void omnible_destroy(OmniBleHandle handle) {
     Session* session = AsSession(handle);
     if (session == nullptr) {
         return;
@@ -2484,7 +2484,7 @@ void OmniBle_Destroy(OmniBleHandle handle) {
     delete session;
 }
 
-OmniBleStatus OmniBle_ConnectByName(OmniBleHandle handle, const char* device_name, int scan_timeout_ms) {
+OmniBleStatus omnible_connect_by_name(OmniBleHandle handle, const char* device_name, int scan_timeout_ms) {
     Session* session = AsSession(handle);
     if (session == nullptr) {
         return OMNIBLE_STATUS_INVALID_ARGUMENT;
@@ -2498,7 +2498,7 @@ OmniBleStatus OmniBle_ConnectByName(OmniBleHandle handle, const char* device_nam
                        "device name");
 }
 
-OmniBleStatus OmniBle_ConnectByAddress(OmniBleHandle handle, const char* device_address,
+OmniBleStatus omnible_connect_by_address(OmniBleHandle handle, const char* device_address,
                                            int scan_timeout_ms) {
     Session* session = AsSession(handle);
     if (session == nullptr) {
@@ -2513,7 +2513,7 @@ OmniBleStatus OmniBle_ConnectByAddress(OmniBleHandle handle, const char* device_
                        "device address");
 }
 
-OmniBleStatus OmniBle_ConnectFromScanSnapshot(OmniBleHandle handle, OmniBleScanSnapshot snapshot,
+OmniBleStatus omnible_connect_from_scan_snapshot(OmniBleHandle handle, OmniBleScanSnapshot snapshot,
                                                    size_t device_index) {
     Session* session = AsSession(handle);
     auto* snapshot_handle = AsScanSnapshotHandle(snapshot);
@@ -2571,7 +2571,7 @@ OmniBleStatus OmniBle_ConnectFromScanSnapshot(OmniBleHandle handle, OmniBleScanS
     }
 }
 
-OmniBleStatus OmniBle_Disconnect(OmniBleHandle handle) {
+OmniBleStatus omnible_disconnect(OmniBleHandle handle) {
     Session* session = AsSession(handle);
     if (session == nullptr) {
         return OMNIBLE_STATUS_INVALID_ARGUMENT;
@@ -2586,7 +2586,7 @@ OmniBleStatus OmniBle_Disconnect(OmniBleHandle handle) {
     }
 }
 
-OmniBleStatus OmniBle_IsConnected(OmniBleHandle handle, int* connected) {
+OmniBleStatus omnible_is_connected(OmniBleHandle handle, int* connected) {
     Session* session = AsSession(handle);
     if (session == nullptr || connected == nullptr) {
         return OMNIBLE_STATUS_INVALID_ARGUMENT;
@@ -2603,7 +2603,7 @@ OmniBleStatus OmniBle_IsConnected(OmniBleHandle handle, int* connected) {
     }
 }
 
-OmniBleStatus OmniBle_GetMtu(OmniBleHandle handle, uint16_t* mtu) {
+OmniBleStatus omnible_get_mtu(OmniBleHandle handle, uint16_t* mtu) {
     Session* session = AsSession(handle);
     if (session == nullptr || mtu == nullptr) {
         return OMNIBLE_STATUS_INVALID_ARGUMENT;
@@ -2635,7 +2635,7 @@ OmniBleStatus OmniBle_GetMtu(OmniBleHandle handle, uint16_t* mtu) {
     }
 }
 
-OmniBleStatus OmniBle_ScanDevices(OmniBleHandle handle, int scan_timeout_ms, OmniBleDeviceInfo* items,
+OmniBleStatus omnible_scan_devices(OmniBleHandle handle, int scan_timeout_ms, OmniBleDeviceInfo* items,
                                       size_t* item_count) {
     Session* session = AsSession(handle);
     if (session == nullptr || item_count == nullptr) {
@@ -2680,7 +2680,7 @@ OmniBleStatus OmniBle_ScanDevices(OmniBleHandle handle, int scan_timeout_ms, Omn
     }
 }
 
-OmniBleStatus OmniBle_ScanDevicesRealtime(OmniBleHandle handle, int scan_timeout_ms,
+OmniBleStatus omnible_scan_devices_realtime(OmniBleHandle handle, int scan_timeout_ms,
                                               OmniBleScanResultCallback callback, void* user_data,
                                               OmniBleDeviceInfo** out_items, size_t* out_item_count) {
     Session* session = AsSession(handle);
@@ -2714,7 +2714,7 @@ OmniBleStatus OmniBle_ScanDevicesRealtime(OmniBleHandle handle, int scan_timeout
             return OMNIBLE_STATUS_OK;
         }
 
-        // calloc/free is the pair promised by OmniBle_FreeMemory(); a new[] here
+        // calloc/free is the pair promised by omnible_free_memory(); a new[] here
         // would be released with std::free() by every consumer.
         auto* allocated_items = static_cast<OmniBleDeviceInfo*>(
             std::calloc(required, sizeof(OmniBleDeviceInfo)));
@@ -2744,7 +2744,7 @@ OmniBleStatus OmniBle_ScanDevicesRealtime(OmniBleHandle handle, int scan_timeout
     }
 }
 
-OmniBleStatus OmniBle_CreateScanSnapshot(int scan_timeout_ms, OmniBleScanSnapshot* out_snapshot) {
+OmniBleStatus omnible_create_scan_snapshot(int scan_timeout_ms, OmniBleScanSnapshot* out_snapshot) {
     if (out_snapshot == nullptr) {
         return OMNIBLE_STATUS_INVALID_ARGUMENT;
     }
@@ -2774,7 +2774,7 @@ OmniBleStatus OmniBle_CreateScanSnapshot(int scan_timeout_ms, OmniBleScanSnapsho
     }
 }
 
-OmniBleStatus OmniBle_GetScanSnapshotDevices(OmniBleScanSnapshot snapshot, OmniBleDeviceInfo* items,
+OmniBleStatus omnible_get_scan_snapshot_devices(OmniBleScanSnapshot snapshot, OmniBleDeviceInfo* items,
                                                   size_t* item_count) {
     ScanSnapshotHandle* snapshot_handle = AsScanSnapshotHandle(snapshot);
     if (snapshot_handle == nullptr || snapshot_handle->snapshot == nullptr || item_count == nullptr) {
@@ -2850,7 +2850,7 @@ size_t MergeSnapshotEntries(ScanSnapshot& snapshot, const std::vector<Discovered
 
 }  // extern C++
 
-OmniBleStatus OmniBle_RefreshScanSnapshot(OmniBleScanSnapshot snapshot, int scan_timeout_ms,
+OmniBleStatus omnible_refresh_scan_snapshot(OmniBleScanSnapshot snapshot, int scan_timeout_ms,
                                               size_t* refreshed_count, size_t* missing_count) {
     if (refreshed_count) *refreshed_count = 0;
     if (missing_count) *missing_count = 0;
@@ -2867,7 +2867,7 @@ OmniBleStatus OmniBle_RefreshScanSnapshot(OmniBleScanSnapshot snapshot, int scan
     } catch (const std::exception&) { return OMNIBLE_STATUS_OPERATION_FAILED; }
 }
 
-void OmniBle_DestroyScanSnapshot(OmniBleScanSnapshot snapshot) {
+void omnible_destroy_scan_snapshot(OmniBleScanSnapshot snapshot) {
     delete AsScanSnapshotHandle(snapshot);
 }
 
@@ -2936,7 +2936,7 @@ void PollBatchDeviceIpOnce(OmniBleHandle handle, OmniBleBatchProvisionResult& re
     // The IP window gates new queries, not the completion of an in-flight one.
     // Keep the full transaction timeout even when this query crosses the cutoff.
     OmniBleIpResponse response{};
-    const auto status = OmniBle_RequestIp(handle, kBatchIpRequestTimeoutMs, &response);
+    const auto status = omnible_request_ip(handle, kBatchIpRequestTimeoutMs, &response);
     IpFrameKind kind;
     OmniBleWifiConfigResponse stale{};
     std::string error;
@@ -3106,7 +3106,7 @@ uint32_t RescanBatchDeviceForRetry(Session& session, ScanSnapshot& shared_snapsh
     return device_missing_scans;
 }
 
-OmniBleStatus OmniBle_ProvisionWifiBatch(
+OmniBleStatus omnible_provision_wifi_batch(
     OmniBleScanSnapshot snapshot, const OmniBleBatchProvisionRequest* request,
     OmniBleBatchProvisionResult* out_results, size_t* out_result_count,
     OmniBleBatchProvisionCallback callback, void* user_data) {
@@ -3130,14 +3130,14 @@ OmniBleStatus OmniBle_ProvisionWifiBatch(
     }
 
     size_t snapshot_count = 0;
-    OmniBleStatus status = OmniBle_GetScanSnapshotDevices(snapshot, nullptr, &snapshot_count);
+    OmniBleStatus status = omnible_get_scan_snapshot_devices(snapshot, nullptr, &snapshot_count);
     if (status != OMNIBLE_STATUS_OK) {
         *out_result_count = 0;
         return status;
     }
 
     std::vector<OmniBleDeviceInfo> devices(snapshot_count);
-    status = OmniBle_GetScanSnapshotDevices(snapshot, devices.data(), &snapshot_count);
+    status = omnible_get_scan_snapshot_devices(snapshot, devices.data(), &snapshot_count);
     if (status != OMNIBLE_STATUS_OK) {
         *out_result_count = 0;
         return status;
@@ -3236,7 +3236,7 @@ OmniBleStatus OmniBle_ProvisionWifiBatch(
                               std::chrono::steady_clock::time_point started, size_t queue_position) {
         if (owned) {
             const auto cleanup_started = std::chrono::steady_clock::now();
-            const auto cleanup_status = OmniBle_Disconnect(owned.get());
+            const auto cleanup_status = omnible_disconnect(owned.get());
             if (cleanup_status != OMNIBLE_STATUS_OK) {
                 std::string reason;
                 { std::lock_guard<std::mutex> guard(owned->mutex); reason = owned->last_error; }
@@ -3272,7 +3272,7 @@ OmniBleStatus OmniBle_ProvisionWifiBatch(
         auto result = make_result(device_index, OMNIBLE_BATCH_PROVISION_CONNECTING);
         std::chrono::steady_clock::time_point connect_started{};
         std::chrono::steady_clock::time_point ip_started{};
-        BatchSession owned(nullptr, [](Session* p) { OmniBle_Destroy(p); });
+        BatchSession owned(nullptr, [](Session* p) { omnible_destroy(p); });
         auto fail = [&](OmniBleStatus failure, const std::string& reason) {
             result.state = OMNIBLE_BATCH_PROVISION_FAILED;
             result.status = failure == OMNIBLE_STATUS_OK ? OMNIBLE_STATUS_OPERATION_FAILED : failure;
@@ -3289,7 +3289,7 @@ OmniBleStatus OmniBle_ProvisionWifiBatch(
             result.queue_elapsed_ms = elapsed_ms();
             report(result);
             OmniBleHandle handle = nullptr;
-            auto device_status = OmniBle_Create(&handle);
+            auto device_status = omnible_create(&handle);
             owned.reset(AsSession(handle));
             if (owned) owned->diagnostic_batch_id = batch_id;
             // Stagger concurrent direct-connect attempts so the platform BLE
@@ -3330,7 +3330,7 @@ OmniBleStatus OmniBle_ProvisionWifiBatch(
                         return "batch_id=" + std::to_string(batch_id) + " device_index=" + std::to_string(device_index) +
                                " address=" + devices[device_index].device_address + " stage=begin attempt=" + std::to_string(attempt + 1);
                     });
-                    device_status = OmniBle_ConnectFromScanSnapshot(handle, snapshot, device_index);
+                    device_status = omnible_connect_from_scan_snapshot(handle, snapshot, device_index);
                     if (device_status == OMNIBLE_STATUS_OK)
                         device_status = ProbeBatchLinkAfterConnect(*owned, batch_id, device_index);
                     DiagnosticLogLazy("batch-connect", [&]() {
@@ -3341,7 +3341,7 @@ OmniBleStatus OmniBle_ProvisionWifiBatch(
                     });
                     if (device_status == OMNIBLE_STATUS_OK) break;
                     connection_error = last_error();
-                    OmniBle_Disconnect(handle);
+                    omnible_disconnect(handle);
                     if (attempt < retry_count) {
                         // The rescan runs before the backoff so an aborted retry
                         // exits right after the scan window instead of leaving a
@@ -3389,7 +3389,7 @@ OmniBleStatus OmniBle_ProvisionWifiBatch(
             report(result);
             OmniBleWifiConfigResponse wifi{};
             const auto configure_started = std::chrono::steady_clock::now();
-            device_status = OmniBle_ConfigureWifi(handle, ssid, password, wifi_response_timeout_ms, &wifi);
+            device_status = omnible_configure_wifi(handle, ssid, password, wifi_response_timeout_ms, &wifi);
             const auto accepted_at = std::chrono::steady_clock::now();
             result.configure_elapsed_ms = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                 accepted_at - configure_started).count());
@@ -3547,7 +3547,7 @@ OmniBleStatus OmniBle_ProvisionWifiBatch(
     return any_failure ? OMNIBLE_STATUS_OPERATION_FAILED : OMNIBLE_STATUS_OK;
 }
 
-OmniBleStatus OmniBle_ListCharacteristics(OmniBleHandle handle, OmniBleCharacteristicInfo* items,
+OmniBleStatus omnible_list_characteristics(OmniBleHandle handle, OmniBleCharacteristicInfo* items,
                                               size_t* item_count) {
     Session* session = AsSession(handle);
     if (session == nullptr || item_count == nullptr) {
@@ -3607,7 +3607,7 @@ OmniBleStatus OmniBle_ListCharacteristics(OmniBleHandle handle, OmniBleCharacter
     }
 }
 
-OmniBleStatus OmniBle_Read(OmniBleHandle handle, const char* service_uuid, const char* characteristic_uuid,
+OmniBleStatus omnible_read(OmniBleHandle handle, const char* service_uuid, const char* characteristic_uuid,
                                uint8_t** data, size_t* data_size) {
     Session* session = AsSession(handle);
     if (session == nullptr || service_uuid == nullptr || characteristic_uuid == nullptr || data == nullptr ||
@@ -3653,7 +3653,7 @@ OmniBleStatus OmniBle_Read(OmniBleHandle handle, const char* service_uuid, const
     }
 }
 
-OmniBleStatus OmniBle_WriteRequest(OmniBleHandle handle, const char* service_uuid,
+OmniBleStatus omnible_write_request(OmniBleHandle handle, const char* service_uuid,
                                        const char* characteristic_uuid, const uint8_t* data, size_t data_size) {
     Session* session = AsSession(handle);
     if (session == nullptr || service_uuid == nullptr || characteristic_uuid == nullptr ||
@@ -3672,7 +3672,7 @@ OmniBleStatus OmniBle_WriteRequest(OmniBleHandle handle, const char* service_uui
     }
 }
 
-OmniBleStatus OmniBle_WriteCommand(OmniBleHandle handle, const char* service_uuid,
+OmniBleStatus omnible_write_command(OmniBleHandle handle, const char* service_uuid,
                                        const char* characteristic_uuid, const uint8_t* data, size_t data_size) {
     Session* session = AsSession(handle);
     if (session == nullptr || service_uuid == nullptr || characteristic_uuid == nullptr ||
@@ -3691,7 +3691,7 @@ OmniBleStatus OmniBle_WriteCommand(OmniBleHandle handle, const char* service_uui
     }
 }
 
-OmniBleStatus OmniBle_ProtocolConfigureChannel(OmniBleHandle handle,
+OmniBleStatus omnible_protocol_configure_channel(OmniBleHandle handle,
                                                    const OmniBleProtocolChannelConfig* config) {
     Session* session = AsSession(handle);
     if (session == nullptr || config == nullptr) {
@@ -3721,7 +3721,7 @@ OmniBleStatus OmniBle_ProtocolConfigureChannel(OmniBleHandle handle,
     return OMNIBLE_STATUS_OK;
 }
 
-OmniBleStatus OmniBle_ProtocolTransceive(OmniBleHandle handle, uint16_t opcode, const uint8_t* request_payload,
+OmniBleStatus omnible_protocol_transceive(OmniBleHandle handle, uint16_t opcode, const uint8_t* request_payload,
                                              size_t request_payload_size, uint8_t** response_payload,
                                              size_t* response_payload_size,
                                              OmniBleProtocolResponseInfo* response_info) {
@@ -3823,7 +3823,7 @@ OmniBleStatus OmniBle_ProtocolTransceive(OmniBleHandle handle, uint16_t opcode, 
     }
 }
 
-OmniBleStatus OmniBle_SetWifiConfig(OmniBleHandle handle, const char* ssid, const char* password,
+OmniBleStatus omnible_set_wifi_config(OmniBleHandle handle, const char* ssid, const char* password,
                                         OmniBleProtocolResponseInfo* response_info) {
     Session* session = AsSession(handle);
     if (session == nullptr) {
@@ -3840,15 +3840,15 @@ OmniBleStatus OmniBle_SetWifiConfig(OmniBleHandle handle, const char* ssid, cons
 
     uint8_t* response_payload = nullptr;
     size_t response_payload_size = 0;
-    const OmniBleStatus status = OmniBle_ProtocolTransceive(
+    const OmniBleStatus status = omnible_protocol_transceive(
         handle, OMNIBLE_PROTOCOL_OPCODE_SET_WIFI_CONFIG, payload.data(), payload.size(), &response_payload,
         &response_payload_size, response_info);
-    OmniBle_FreeMemory(response_payload);
+    omnible_free_memory(response_payload);
     (void)response_payload_size;
     return status;
 }
 
-OmniBleStatus OmniBle_GetIpAddress(OmniBleHandle handle, char* buffer, size_t buffer_size, size_t* required_size,
+OmniBleStatus omnible_get_ip_address(OmniBleHandle handle, char* buffer, size_t buffer_size, size_t* required_size,
                                        OmniBleProtocolResponseInfo* response_info) {
     Session* session = AsSession(handle);
     if (session == nullptr) {
@@ -3857,11 +3857,11 @@ OmniBleStatus OmniBle_GetIpAddress(OmniBleHandle handle, char* buffer, size_t bu
 
     uint8_t* response_payload = nullptr;
     size_t response_payload_size = 0;
-    const OmniBleStatus status = OmniBle_ProtocolTransceive(
+    const OmniBleStatus status = omnible_protocol_transceive(
         handle, OMNIBLE_PROTOCOL_OPCODE_GET_IP_ADDRESS, nullptr, 0, &response_payload, &response_payload_size,
         response_info);
     if (status != OMNIBLE_STATUS_OK) {
-        OmniBle_FreeMemory(response_payload);
+        omnible_free_memory(response_payload);
         if (required_size != nullptr) {
             *required_size = 0;
         }
@@ -3879,12 +3879,12 @@ OmniBleStatus OmniBle_GetIpAddress(OmniBleHandle handle, char* buffer, size_t bu
     }
 
     if (buffer == nullptr) {
-        OmniBle_FreeMemory(response_payload);
+        omnible_free_memory(response_payload);
         return OMNIBLE_STATUS_OK;
     }
 
     if (buffer_size < needed) {
-        OmniBle_FreeMemory(response_payload);
+        omnible_free_memory(response_payload);
         std::lock_guard<std::mutex> guard(session->mutex);
         SetError(*session, "The output buffer is too small for the IP address.");
         return OMNIBLE_STATUS_BUFFER_TOO_SMALL;
@@ -3894,14 +3894,14 @@ OmniBleStatus OmniBle_GetIpAddress(OmniBleHandle handle, char* buffer, size_t bu
         std::memcpy(buffer, response_payload, text_length);
     }
     buffer[text_length] = '\0';
-    OmniBle_FreeMemory(response_payload);
+    omnible_free_memory(response_payload);
 
     std::lock_guard<std::mutex> guard(session->mutex);
     ClearError(*session);
     return OMNIBLE_STATUS_OK;
 }
 
-OmniBleStatus OmniBle_WaitForNotification(OmniBleHandle handle, const char* notify_service_uuid,
+OmniBleStatus omnible_wait_for_notification(OmniBleHandle handle, const char* notify_service_uuid,
                                               const char* notify_characteristic_uuid, int timeout_ms,
                                               uint8_t** notify_data, size_t* notify_data_size) {
     Session* session = AsSession(handle);
@@ -3923,7 +3923,7 @@ OmniBleStatus OmniBle_WaitForNotification(OmniBleHandle handle, const char* noti
     }
 }
 
-OmniBleStatus OmniBle_WriteRequestAndWaitForNotification(
+OmniBleStatus omnible_write_request_and_wait_for_notification(
     OmniBleHandle handle, const char* write_service_uuid, const char* write_characteristic_uuid,
     const uint8_t* write_data, size_t write_data_size, const char* notify_service_uuid,
     const char* notify_characteristic_uuid, int timeout_ms, uint8_t** notify_data, size_t* notify_data_size) {
@@ -3951,7 +3951,7 @@ OmniBleStatus OmniBle_WriteRequestAndWaitForNotification(
     }
 }
 
-OmniBleStatus OmniBle_WriteCommandAndWaitForNotification(
+OmniBleStatus omnible_write_command_and_wait_for_notification(
     OmniBleHandle handle, const char* write_service_uuid, const char* write_characteristic_uuid,
     const uint8_t* write_data, size_t write_data_size, const char* notify_service_uuid,
     const char* notify_characteristic_uuid, int timeout_ms, uint8_t** notify_data, size_t* notify_data_size) {
@@ -3980,7 +3980,7 @@ OmniBleStatus OmniBle_WriteCommandAndWaitForNotification(
     }
 }
 
-OmniBleStatus OmniBle_WriteRequestAndPollRead(
+OmniBleStatus omnible_write_request_and_poll_read(
     OmniBleHandle handle, const char* write_service_uuid, const char* write_characteristic_uuid,
     const uint8_t* write_data, size_t write_data_size, const char* read_service_uuid,
     const char* read_characteristic_uuid, int timeout_ms, uint8_t** read_data, size_t* read_data_size) {
@@ -4006,7 +4006,7 @@ OmniBleStatus OmniBle_WriteRequestAndPollRead(
     }
 }
 
-OmniBleStatus OmniBle_ConfigureWifi(
+OmniBleStatus omnible_configure_wifi(
     OmniBleHandle handle, const char* ssid, const char* password, int timeout_ms,
     OmniBleWifiConfigResponse* response) {
     Session* session = AsSession(handle);
@@ -4099,7 +4099,7 @@ OmniBleStatus OmniBle_ConfigureWifi(
     }
 }
 
-OmniBleStatus OmniBle_RequestIp(
+OmniBleStatus omnible_request_ip(
     OmniBleHandle handle, int timeout_ms, OmniBleIpResponse* response) {
     Session* session = AsSession(handle);
     if (session == nullptr || response == nullptr) {
@@ -4198,7 +4198,7 @@ OmniBleStatus OmniBle_RequestIp(
     }
 }
 
-OmniBleStatus OmniBle_ScanWifi(
+OmniBleStatus omnible_scan_wifi(
     OmniBleHandle handle, const char* ssid_prefix, uint16_t scan_time_seconds, uint16_t fragment_size,
     int timeout_ms, OmniBleWifiScanResult** results,
     size_t* result_count, uint8_t* device_status_code) {
@@ -4276,7 +4276,7 @@ OmniBleStatus OmniBle_ScanWifi(
     }
 }
 
-OmniBleStatus OmniBle_SyncWristBluetoothNames(
+OmniBleStatus omnible_sync_wrist_bluetooth_names(
     OmniBleHandle handle, const char* const* device_names, size_t device_count) {
     Session* session = AsSession(handle);
     if (session == nullptr) {
@@ -4316,11 +4316,11 @@ OmniBleStatus OmniBle_SyncWristBluetoothNames(
     }
 }
 
-void OmniBle_FreeMemory(void* memory) {
+void omnible_free_memory(void* memory) {
     std::free(memory);
 }
 
-OmniBleStatus OmniBle_GetLastError(OmniBleHandle handle, char* buffer, size_t buffer_size,
+OmniBleStatus omnible_get_last_error(OmniBleHandle handle, char* buffer, size_t buffer_size,
                                        size_t* required_size) {
     Session* session = AsSession(handle);
     if (session == nullptr) {
@@ -4345,7 +4345,7 @@ OmniBleStatus OmniBle_GetLastError(OmniBleHandle handle, char* buffer, size_t bu
     return OMNIBLE_STATUS_OK;
 }
 
-void OmniBle_EnableDiagnostics(const char* log_file_path, int enable_trace) {
+void omnible_enable_diagnostics(const char* log_file_path, int enable_trace) {
     // The switches live in owned state, not in the process environment. Writing
     // _putenv_s/setenv here raced with concurrent getenv() calls on logging
     // threads, and the environment is process-global, so toggling diagnostics

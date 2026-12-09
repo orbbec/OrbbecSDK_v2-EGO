@@ -76,7 +76,7 @@ typedef enum OmniBleStatus {
  * All string buffers include the trailing NUL terminator.
  */
 
-/** @brief Characteristic capability information returned by OmniBle_ListCharacteristics(). */
+/** @brief Characteristic capability information returned by omnible_list_characteristics(). */
 typedef struct OmniBleCharacteristicInfo {
     /** @brief Service UUID that owns the characteristic. */
     char service_uuid[OMNIBLE_UUID_MAX_LENGTH];
@@ -94,7 +94,7 @@ typedef struct OmniBleCharacteristicInfo {
     uint8_t can_indicate;
 } OmniBleCharacteristicInfo;
 
-/** @brief Device information returned by OmniBle_ScanDevices(). */
+/** @brief Device information returned by omnible_scan_devices(). */
 typedef struct OmniBleDeviceInfo {
     /** @brief Advertised device name, or empty when unavailable. */
     char device_name[OMNIBLE_DEVICE_NAME_MAX_LENGTH];
@@ -106,22 +106,22 @@ typedef struct OmniBleDeviceInfo {
     uint8_t is_connectable;
 } OmniBleDeviceInfo;
 
-/** @brief Realtime scan event type reported by OmniBle_ScanDevicesRealtime(). */
+/** @brief Realtime scan event type reported by omnible_scan_devices_realtime(). */
 typedef enum OmniBleScanEventType {
     OMNIBLE_SCAN_EVENT_FOUND   = 0, /**< A device was discovered. */
     OMNIBLE_SCAN_EVENT_UPDATED = 1  /**< A device's scan information changed. */
 } OmniBleScanEventType;
 
 /**
- * @brief Callback invoked as scan results arrive during OmniBle_ScanDevicesRealtime().
+ * @brief Callback invoked as scan results arrive during omnible_scan_devices_realtime().
  *
  * @param[in] device Discovered device information.
  * @param[in] event_type Whether the device was found or updated.
- * @param[in] user_data Opaque value passed to OmniBle_ScanDevicesRealtime().
+ * @param[in] user_data Opaque value passed to omnible_scan_devices_realtime().
  */
 typedef void (*OmniBleScanResultCallback)(const OmniBleDeviceInfo *device, OmniBleScanEventType event_type, void *user_data);
 
-/** @brief Lifecycle state reported by OmniBle_ProvisionWifiBatch(). */
+/** @brief Lifecycle state reported by omnible_provision_wifi_batch(). */
 typedef enum OmniBleBatchProvisionState {
     OMNIBLE_BATCH_PROVISION_QUEUED        = 0, /**< Waiting for a worker slot. */
     OMNIBLE_BATCH_PROVISION_CONNECTING    = 1, /**< Connecting to the device. */
@@ -154,7 +154,7 @@ typedef struct OmniBleBatchProvisionRequest {
  * batch, both through the optional callback and through the out_results array.
  */
 typedef struct OmniBleBatchProvisionResult {
-    /** @brief Index into the scan snapshot passed to OmniBle_ProvisionWifiBatch(). */
+    /** @brief Index into the scan snapshot passed to omnible_provision_wifi_batch(). */
     size_t device_index;
     /** @brief Device information captured at batch start from the refreshed snapshot. */
     OmniBleDeviceInfo device;
@@ -191,7 +191,7 @@ typedef struct OmniBleBatchProvisionResult {
  * SUCCEEDED/FAILED callback always precedes the call's return.
  *
  * @param[in] result Current per-device progress or terminal result.
- * @param[in] user_data Opaque value passed to OmniBle_ProvisionWifiBatch().
+ * @param[in] user_data Opaque value passed to omnible_provision_wifi_batch().
  */
 typedef void (*OmniBleBatchProvisionCallback)(const OmniBleBatchProvisionResult *result, void *user_data);
 
@@ -225,7 +225,7 @@ typedef struct OmniBleProtocolResponseInfo {
     uint16_t device_error_code;
 } OmniBleProtocolResponseInfo;
 
-/** @brief Wi-Fi provisioning response returned by OmniBle_ConfigureWifi(). */
+/** @brief Wi-Fi provisioning response returned by omnible_configure_wifi(). */
 typedef struct OmniBleWifiConfigResponse {
     /** @brief 0 means success, 1 means failure. */
     uint8_t result;
@@ -233,7 +233,7 @@ typedef struct OmniBleWifiConfigResponse {
     char reason[OMNIBLE_WIFI_REASON_FIELD_LENGTH + 1];
 } OmniBleWifiConfigResponse;
 
-/** @brief Device result codes returned by OmniBle_RequestIp(). */
+/** @brief Device result codes returned by omnible_request_ip(). */
 typedef enum OmniBleIpResult {
     OMNIBLE_IP_RESULT_SUCCESS          = 0, /**< An IP address is available. */
     OMNIBLE_IP_RESULT_NOT_CONFIGURED   = 1, /**< Wi-Fi has not been configured. */
@@ -241,7 +241,7 @@ typedef enum OmniBleIpResult {
     OMNIBLE_IP_RESULT_CONFIGURE_FAILED = 3  /**< Wi-Fi configuration failed. */
 } OmniBleIpResult;
 
-/** @brief IP query response returned by OmniBle_RequestIp(). */
+/** @brief IP query response returned by omnible_request_ip(). */
 typedef struct OmniBleIpResponse {
     /** @brief One of the OmniBleIpResult values. */
     uint8_t result;
@@ -266,25 +266,25 @@ typedef struct OmniBleWifiScanResult {
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
 #if defined(__ANDROID__)
-OMNIBLE_API OmniBleStatus OmniBle_Android_InitializeJavaVM(void *java_vm);
+OMNIBLE_API OmniBleStatus omnible_android_initialize_java_vm(void *java_vm);
 #endif
 
 /**
  * @brief Creates a new BLE session handle.
- * out_handle must not be NULL. Destroy the returned handle with OmniBle_Destroy().
+ * out_handle must not be NULL. Destroy the returned handle with omnible_destroy().
  *
  * @param[out] out_handle Receives the new session handle.
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_Create(OmniBleHandle *out_handle);
+OMNIBLE_API OmniBleStatus omnible_create(OmniBleHandle *out_handle);
 
 /**
  * @brief Destroys a session handle. Passing NULL is allowed.
  *
  * @param[in] handle BLE session handle.
  */
-OMNIBLE_API void OmniBle_Destroy(OmniBleHandle handle);
+OMNIBLE_API void omnible_destroy(OmniBleHandle handle);
 
 /**
  * @brief Scans and connects to the strongest connectable device whose name matches device_name.
@@ -297,7 +297,7 @@ OMNIBLE_API void OmniBle_Destroy(OmniBleHandle handle);
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_ConnectByName(OmniBleHandle handle, const char *device_name, int scan_timeout_ms);
+OMNIBLE_API OmniBleStatus omnible_connect_by_name(OmniBleHandle handle, const char *device_name, int scan_timeout_ms);
 
 /**
  * @brief Scans and connects to the strongest connectable device whose address matches device_address.
@@ -310,7 +310,7 @@ OMNIBLE_API OmniBleStatus OmniBle_ConnectByName(OmniBleHandle handle, const char
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_ConnectByAddress(OmniBleHandle handle, const char *device_address, int scan_timeout_ms);
+OMNIBLE_API OmniBleStatus omnible_connect_by_address(OmniBleHandle handle, const char *device_address, int scan_timeout_ms);
 
 /**
  * @brief Disconnects the current peripheral if one is connected.
@@ -319,7 +319,7 @@ OMNIBLE_API OmniBleStatus OmniBle_ConnectByAddress(OmniBleHandle handle, const c
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_Disconnect(OmniBleHandle handle);
+OMNIBLE_API OmniBleStatus omnible_disconnect(OmniBleHandle handle);
 
 /**
  * @brief Writes 1 to connected when a peripheral is connected, otherwise writes 0.
@@ -329,7 +329,7 @@ OMNIBLE_API OmniBleStatus OmniBle_Disconnect(OmniBleHandle handle);
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_IsConnected(OmniBleHandle handle, int *connected);
+OMNIBLE_API OmniBleStatus omnible_is_connected(OmniBleHandle handle, int *connected);
 
 /**
  * @brief Returns the negotiated MTU of the current connection.
@@ -339,7 +339,7 @@ OMNIBLE_API OmniBleStatus OmniBle_IsConnected(OmniBleHandle handle, int *connect
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_GetMtu(OmniBleHandle handle, uint16_t *mtu);
+OMNIBLE_API OmniBleStatus omnible_get_mtu(OmniBleHandle handle, uint16_t *mtu);
 
 /**
  * @brief Scans for nearby BLE devices.
@@ -355,25 +355,25 @@ OMNIBLE_API OmniBleStatus OmniBle_GetMtu(OmniBleHandle handle, uint16_t *mtu);
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_ScanDevices(OmniBleHandle handle, int scan_timeout_ms, OmniBleDeviceInfo *items, size_t *item_count);
+OMNIBLE_API OmniBleStatus omnible_scan_devices(OmniBleHandle handle, int scan_timeout_ms, OmniBleDeviceInfo *items, size_t *item_count);
 
 /**
  * @brief Scans for nearby BLE devices and reports matching results in real time through callback.
  * The callback may be invoked from a backend-managed worker thread and must return quickly.
  * Do not call OmniBle APIs with the same handle from inside the callback.
  * When out_items is not NULL, the library allocates the final deduplicated result array and the caller
- * must release it with OmniBle_FreeMemory().
+ * must release it with omnible_free_memory().
  *
  * @param[in] handle BLE session handle.
  * @param[in] scan_timeout_ms Scan timeout in milliseconds; nonpositive uses the library default.
  * @param[in] callback Optional callback for progress or scan results.
  * @param[in] user_data Opaque value passed to the callback.
- * @param[out] out_items Receives a library-allocated array; release with OmniBle_FreeMemory().
+ * @param[out] out_items Receives a library-allocated array; release with omnible_free_memory().
  * @param[out] out_item_count Receives the number of scanned devices.
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_ScanDevicesRealtime(OmniBleHandle handle, int scan_timeout_ms, OmniBleScanResultCallback callback, void *user_data,
+OMNIBLE_API OmniBleStatus omnible_scan_devices_realtime(OmniBleHandle handle, int scan_timeout_ms, OmniBleScanResultCallback callback, void *user_data,
                                                       OmniBleDeviceInfo **out_items, size_t *out_item_count);
 
 /**
@@ -386,11 +386,11 @@ OMNIBLE_API OmniBleStatus OmniBle_ScanDevicesRealtime(OmniBleHandle handle, int 
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_CreateScanSnapshot(int scan_timeout_ms, OmniBleScanSnapshot *out_snapshot);
+OMNIBLE_API OmniBleStatus omnible_create_scan_snapshot(int scan_timeout_ms, OmniBleScanSnapshot *out_snapshot);
 
 /**
  * @brief Returns devices in a scan snapshot using the same two-pass convention as
- * OmniBle_ScanDevices(). The device index is stable for the snapshot lifetime.
+ * omnible_scan_devices(). The device index is stable for the snapshot lifetime.
  *
  * @param[in] snapshot Scan snapshot.
  * @param[out] items Destination array; NULL queries the required count.
@@ -398,7 +398,7 @@ OMNIBLE_API OmniBleStatus OmniBle_CreateScanSnapshot(int scan_timeout_ms, OmniBl
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_GetScanSnapshotDevices(OmniBleScanSnapshot snapshot, OmniBleDeviceInfo *items, size_t *item_count);
+OMNIBLE_API OmniBleStatus omnible_get_scan_snapshot_devices(OmniBleScanSnapshot snapshot, OmniBleDeviceInfo *items, size_t *item_count);
 
 /**
  * @brief Rescans and merges entries by Bluetooth address, preserving snapshot indices.
@@ -413,7 +413,7 @@ OMNIBLE_API OmniBleStatus OmniBle_GetScanSnapshotDevices(OmniBleScanSnapshot sna
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_RefreshScanSnapshot(OmniBleScanSnapshot snapshot, int scan_timeout_ms, size_t *refreshed_count, size_t *missing_count);
+OMNIBLE_API OmniBleStatus omnible_refresh_scan_snapshot(OmniBleScanSnapshot snapshot, int scan_timeout_ms, size_t *refreshed_count, size_t *missing_count);
 
 /**
  * @brief Connects directly to a device retained by a scan snapshot, without starting a
@@ -426,14 +426,14 @@ OMNIBLE_API OmniBleStatus OmniBle_RefreshScanSnapshot(OmniBleScanSnapshot snapsh
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_ConnectFromScanSnapshot(OmniBleHandle handle, OmniBleScanSnapshot snapshot, size_t device_index);
+OMNIBLE_API OmniBleStatus omnible_connect_from_scan_snapshot(OmniBleHandle handle, OmniBleScanSnapshot snapshot, size_t device_index);
 
 /**
  * @brief Releases the caller's reference to a scan snapshot. Passing NULL is allowed.
  *
  * @param[in] snapshot Scan snapshot.
  */
-OMNIBLE_API void OmniBle_DestroyScanSnapshot(OmniBleScanSnapshot snapshot);
+OMNIBLE_API void omnible_destroy_scan_snapshot(OmniBleScanSnapshot snapshot);
 
 /**
  * @brief Connects to each selected snapshot device, sends the A001 Wi-Fi command, then
@@ -487,7 +487,7 @@ OMNIBLE_API void OmniBle_DestroyScanSnapshot(OmniBleScanSnapshot snapshot);
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_ProvisionWifiBatch(OmniBleScanSnapshot snapshot, const OmniBleBatchProvisionRequest *request,
+OMNIBLE_API OmniBleStatus omnible_provision_wifi_batch(OmniBleScanSnapshot snapshot, const OmniBleBatchProvisionRequest *request,
                                                      OmniBleBatchProvisionResult *out_results, size_t *out_result_count, OmniBleBatchProvisionCallback callback,
                                                      void *user_data);
 
@@ -501,23 +501,23 @@ OMNIBLE_API OmniBleStatus OmniBle_ProvisionWifiBatch(OmniBleScanSnapshot snapsho
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_ListCharacteristics(OmniBleHandle handle, OmniBleCharacteristicInfo *items, size_t *item_count);
+OMNIBLE_API OmniBleStatus omnible_list_characteristics(OmniBleHandle handle, OmniBleCharacteristicInfo *items, size_t *item_count);
 
 /**
  * @brief Reads the value of the specified characteristic.
  * service_uuid and characteristic_uuid must both be provided.
- * On success, data is allocated by the library and must be released with OmniBle_FreeMemory().
+ * On success, data is allocated by the library and must be released with omnible_free_memory().
  * When the characteristic value is empty, data_size is set to 0 and *data may remain NULL.
  *
  * @param[in] handle BLE session handle.
  * @param[in] service_uuid Service UUID.
  * @param[in] characteristic_uuid Characteristic UUID.
- * @param[out] data Receives library-allocated characteristic data; release with OmniBle_FreeMemory().
+ * @param[out] data Receives library-allocated characteristic data; release with omnible_free_memory().
  * @param[out] data_size Receives the data size in bytes.
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_Read(OmniBleHandle handle, const char *service_uuid, const char *characteristic_uuid, uint8_t **data, size_t *data_size);
+OMNIBLE_API OmniBleStatus omnible_read(OmniBleHandle handle, const char *service_uuid, const char *characteristic_uuid, uint8_t **data, size_t *data_size);
 
 /**
  * @brief Writes data using ATT Write Request semantics.
@@ -531,7 +531,7 @@ OMNIBLE_API OmniBleStatus OmniBle_Read(OmniBleHandle handle, const char *service
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_WriteRequest(OmniBleHandle handle, const char *service_uuid, const char *characteristic_uuid, const uint8_t *data,
+OMNIBLE_API OmniBleStatus omnible_write_request(OmniBleHandle handle, const char *service_uuid, const char *characteristic_uuid, const uint8_t *data,
                                                size_t data_size);
 
 /**
@@ -546,36 +546,36 @@ OMNIBLE_API OmniBleStatus OmniBle_WriteRequest(OmniBleHandle handle, const char 
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_WriteCommand(OmniBleHandle handle, const char *service_uuid, const char *characteristic_uuid, const uint8_t *data,
+OMNIBLE_API OmniBleStatus omnible_write_command(OmniBleHandle handle, const char *service_uuid, const char *characteristic_uuid, const uint8_t *data,
                                                size_t data_size);
 
 /**
  * @brief Configures the BLE service and characteristics used by the protocol-layer APIs below.
- * All UUID strings must be provided before calling OmniBle_ProtocolTransceive().
+ * All UUID strings must be provided before calling omnible_protocol_transceive().
  *
  * @param[in] handle BLE session handle.
  * @param[in] config Protocol channel configuration.
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_ProtocolConfigureChannel(OmniBleHandle handle, const OmniBleProtocolChannelConfig *config);
+OMNIBLE_API OmniBleStatus omnible_protocol_configure_channel(OmniBleHandle handle, const OmniBleProtocolChannelConfig *config);
 
 /**
  * @brief Sends one protocol request frame and reads back the matching protocol response.
- * response_payload is allocated by the library and must be released with OmniBle_FreeMemory().
+ * response_payload is allocated by the library and must be released with omnible_free_memory().
  * response_info may be NULL when the caller does not need protocol metadata.
  *
  * @param[in] handle BLE session handle.
  * @param[in] opcode Protocol command opcode.
  * @param[in] request_payload Request payload bytes.
  * @param[in] request_payload_size Request payload size in bytes.
- * @param[out] response_payload Receives library-allocated response bytes; release with OmniBle_FreeMemory().
+ * @param[out] response_payload Receives library-allocated response bytes; release with omnible_free_memory().
  * @param[out] response_payload_size Receives the response payload size in bytes.
  * @param[out] response_info Optional protocol response metadata.
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_ProtocolTransceive(OmniBleHandle handle, uint16_t opcode, const uint8_t *request_payload, size_t request_payload_size,
+OMNIBLE_API OmniBleStatus omnible_protocol_transceive(OmniBleHandle handle, uint16_t opcode, const uint8_t *request_payload, size_t request_payload_size,
                                                      uint8_t **response_payload, size_t *response_payload_size, OmniBleProtocolResponseInfo *response_info);
 
 /**
@@ -589,7 +589,7 @@ OMNIBLE_API OmniBleStatus OmniBle_ProtocolTransceive(OmniBleHandle handle, uint1
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_SetWifiConfig(OmniBleHandle handle, const char *ssid, const char *password, OmniBleProtocolResponseInfo *response_info);
+OMNIBLE_API OmniBleStatus omnible_set_wifi_config(OmniBleHandle handle, const char *ssid, const char *password, OmniBleProtocolResponseInfo *response_info);
 
 /**
  * @brief Reads the current device IP address through the protocol-layer API.
@@ -603,29 +603,29 @@ OMNIBLE_API OmniBleStatus OmniBle_SetWifiConfig(OmniBleHandle handle, const char
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_GetIpAddress(OmniBleHandle handle, char *buffer, size_t buffer_size, size_t *required_size,
+OMNIBLE_API OmniBleStatus omnible_get_ip_address(OmniBleHandle handle, char *buffer, size_t buffer_size, size_t *required_size,
                                                OmniBleProtocolResponseInfo *response_info);
 
 /**
  * @brief Subscribes to notifications or indications, then waits for one value update.
- * notify_data is allocated by the library and must be released with OmniBle_FreeMemory().
+ * notify_data is allocated by the library and must be released with omnible_free_memory().
  * timeout_ms <= 0 uses the library default timeout.
  *
  * @param[in] handle BLE session handle.
  * @param[in] notify_service_uuid Service UUID of the notification characteristic.
  * @param[in] notify_characteristic_uuid Notification characteristic UUID.
  * @param[in] timeout_ms Operation timeout in milliseconds; nonpositive uses the library default.
- * @param[out] notify_data Receives library-allocated notification data; release with OmniBle_FreeMemory().
+ * @param[out] notify_data Receives library-allocated notification data; release with omnible_free_memory().
  * @param[out] notify_data_size Receives the notification data size in bytes.
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_WaitForNotification(OmniBleHandle handle, const char *notify_service_uuid, const char *notify_characteristic_uuid,
+OMNIBLE_API OmniBleStatus omnible_wait_for_notification(OmniBleHandle handle, const char *notify_service_uuid, const char *notify_characteristic_uuid,
                                                       int timeout_ms, uint8_t **notify_data, size_t *notify_data_size);
 
 /**
  * @brief Subscribes to notifications or indications, performs an ATT Write Request, then waits for one value update.
- * notify_data is allocated by the library and must be released with OmniBle_FreeMemory().
+ * notify_data is allocated by the library and must be released with omnible_free_memory().
  * timeout_ms <= 0 uses the library default timeout.
  *
  * @param[in] handle BLE session handle.
@@ -636,19 +636,19 @@ OMNIBLE_API OmniBleStatus OmniBle_WaitForNotification(OmniBleHandle handle, cons
  * @param[in] notify_service_uuid Service UUID of the notification characteristic.
  * @param[in] notify_characteristic_uuid Notification characteristic UUID.
  * @param[in] timeout_ms Operation timeout in milliseconds; nonpositive uses the library default.
- * @param[out] notify_data Receives library-allocated notification data; release with OmniBle_FreeMemory().
+ * @param[out] notify_data Receives library-allocated notification data; release with omnible_free_memory().
  * @param[out] notify_data_size Receives the notification data size in bytes.
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_WriteRequestAndWaitForNotification(OmniBleHandle handle, const char *write_service_uuid,
+OMNIBLE_API OmniBleStatus omnible_write_request_and_wait_for_notification(OmniBleHandle handle, const char *write_service_uuid,
                                                                      const char *write_characteristic_uuid, const uint8_t *write_data, size_t write_data_size,
                                                                      const char *notify_service_uuid, const char *notify_characteristic_uuid, int timeout_ms,
                                                                      uint8_t **notify_data, size_t *notify_data_size);
 
 /**
  * @brief Subscribes to notifications or indications, performs an ATT Write Command, then waits for one value update.
- * notify_data is allocated by the library and must be released with OmniBle_FreeMemory().
+ * notify_data is allocated by the library and must be released with omnible_free_memory().
  * timeout_ms <= 0 uses the library default timeout.
  *
  * @param[in] handle BLE session handle.
@@ -659,19 +659,19 @@ OMNIBLE_API OmniBleStatus OmniBle_WriteRequestAndWaitForNotification(OmniBleHand
  * @param[in] notify_service_uuid Service UUID of the notification characteristic.
  * @param[in] notify_characteristic_uuid Notification characteristic UUID.
  * @param[in] timeout_ms Operation timeout in milliseconds; nonpositive uses the library default.
- * @param[out] notify_data Receives library-allocated notification data; release with OmniBle_FreeMemory().
+ * @param[out] notify_data Receives library-allocated notification data; release with omnible_free_memory().
  * @param[out] notify_data_size Receives the notification data size in bytes.
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_WriteCommandAndWaitForNotification(OmniBleHandle handle, const char *write_service_uuid,
+OMNIBLE_API OmniBleStatus omnible_write_command_and_wait_for_notification(OmniBleHandle handle, const char *write_service_uuid,
                                                                      const char *write_characteristic_uuid, const uint8_t *write_data, size_t write_data_size,
                                                                      const char *notify_service_uuid, const char *notify_characteristic_uuid, int timeout_ms,
                                                                      uint8_t **notify_data, size_t *notify_data_size);
 
 /**
  * @brief Performs an ATT Write Request, then polls reads until a non-empty value is returned or the timeout expires.
- * read_data is allocated by the library and must be released with OmniBle_FreeMemory().
+ * read_data is allocated by the library and must be released with omnible_free_memory().
  * Pass the same UUID pair for write and read when both operations target the same characteristic.
  * timeout_ms <= 0 uses the library default timeout.
  *
@@ -683,12 +683,12 @@ OMNIBLE_API OmniBleStatus OmniBle_WriteCommandAndWaitForNotification(OmniBleHand
  * @param[in] read_service_uuid Service UUID of the read characteristic.
  * @param[in] read_characteristic_uuid Read characteristic UUID.
  * @param[in] timeout_ms Operation timeout in milliseconds; nonpositive uses the library default.
- * @param[out] read_data Receives library-allocated read data; release with OmniBle_FreeMemory().
+ * @param[out] read_data Receives library-allocated read data; release with omnible_free_memory().
  * @param[out] read_data_size Receives the read data size in bytes.
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_WriteRequestAndPollRead(OmniBleHandle handle, const char *write_service_uuid, const char *write_characteristic_uuid,
+OMNIBLE_API OmniBleStatus omnible_write_request_and_poll_read(OmniBleHandle handle, const char *write_service_uuid, const char *write_characteristic_uuid,
                                                           const uint8_t *write_data, size_t write_data_size, const char *read_service_uuid,
                                                           const char *read_characteristic_uuid, int timeout_ms, uint8_t **read_data, size_t *read_data_size);
 
@@ -708,7 +708,7 @@ OMNIBLE_API OmniBleStatus OmniBle_WriteRequestAndPollRead(OmniBleHandle handle, 
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_ConfigureWifi(OmniBleHandle handle, const char *ssid, const char *password, int timeout_ms,
+OMNIBLE_API OmniBleStatus omnible_configure_wifi(OmniBleHandle handle, const char *ssid, const char *password, int timeout_ms,
                                                 OmniBleWifiConfigResponse *response);
 
 /**
@@ -726,7 +726,7 @@ OMNIBLE_API OmniBleStatus OmniBle_ConfigureWifi(OmniBleHandle handle, const char
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_RequestIp(OmniBleHandle handle, int timeout_ms, OmniBleIpResponse *response);
+OMNIBLE_API OmniBleStatus omnible_request_ip(OmniBleHandle handle, int timeout_ms, OmniBleIpResponse *response);
 
 /**
  * @brief Sends the A003 Wi-Fi scan request and reassembles its continuous Notify fragments.
@@ -744,7 +744,7 @@ OMNIBLE_API OmniBleStatus OmniBle_RequestIp(OmniBleHandle handle, int timeout_ms
  * scan_time_seconds + 10 seconds for the first fragment; subsequent fragment gaps time out after 1000 ms.
  *
  * On OMNIBLE_STATUS_OK, results points to a library-allocated array containing result_count
- * entries. Release it with OmniBle_FreeMemory(). Empty scan results are reported as a NULL
+ * entries. Release it with omnible_free_memory(). Empty scan results are reported as a NULL
  * array and result_count == 0. device_status_code receives the A003 Status Code when non-NULL.
  * A non-zero device Status Code is returned as OMNIBLE_STATUS_REMOTE_ERROR.
  *
@@ -753,13 +753,13 @@ OMNIBLE_API OmniBleStatus OmniBle_RequestIp(OmniBleHandle handle, int timeout_ms
  * @param[in] scan_time_seconds Requested Wi-Fi scan duration in seconds.
  * @param[in] fragment_size Requested Wi-Fi scan fragment size.
  * @param[in] timeout_ms Operation timeout in milliseconds; nonpositive uses the library default.
- * @param[out] results Receives a library-allocated result array; release with OmniBle_FreeMemory().
+ * @param[out] results Receives a library-allocated result array; release with omnible_free_memory().
  * @param[out] result_count Receives the number of Wi-Fi scan results.
  * @param[out] device_status_code Optional device-defined Wi-Fi scan status code.
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_ScanWifi(OmniBleHandle handle, const char *ssid_prefix, uint16_t scan_time_seconds, uint16_t fragment_size, int timeout_ms,
+OMNIBLE_API OmniBleStatus omnible_scan_wifi(OmniBleHandle handle, const char *ssid_prefix, uint16_t scan_time_seconds, uint16_t fragment_size, int timeout_ms,
                                            OmniBleWifiScanResult **results, size_t *result_count, uint8_t *device_status_code);
 
 /**
@@ -779,14 +779,14 @@ OMNIBLE_API OmniBleStatus OmniBle_ScanWifi(OmniBleHandle handle, const char *ssi
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_SyncWristBluetoothNames(OmniBleHandle handle, const char *const *device_names, size_t device_count);
+OMNIBLE_API OmniBleStatus omnible_sync_wrist_bluetooth_names(OmniBleHandle handle, const char *const *device_names, size_t device_count);
 
 /**
- * @brief Frees buffers returned by OmniBle_Read() and other data-returning APIs. Passing NULL is allowed.
+ * @brief Frees buffers returned by omnible_read() and other data-returning APIs. Passing NULL is allowed.
  *
  * @param[in] memory Library-allocated buffer to release; NULL is allowed.
  */
-OMNIBLE_API void OmniBle_FreeMemory(void *memory);
+OMNIBLE_API void omnible_free_memory(void *memory);
 
 /**
  * @brief Retrieves the last error string associated with the handle.
@@ -800,7 +800,7 @@ OMNIBLE_API void OmniBle_FreeMemory(void *memory);
  *
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
-OMNIBLE_API OmniBleStatus OmniBle_GetLastError(OmniBleHandle handle, char *buffer, size_t buffer_size, size_t *required_size);
+OMNIBLE_API OmniBleStatus omnible_get_last_error(OmniBleHandle handle, char *buffer, size_t buffer_size, size_t *required_size);
 
 /**
  * @brief Enables or disables native diagnostic logging at runtime.
@@ -813,7 +813,7 @@ OMNIBLE_API OmniBleStatus OmniBle_GetLastError(OmniBleHandle handle, char *buffe
  * @param[in] log_file_path Optional diagnostic log path.
  * @param[in] enable_trace Nonzero enables detailed trace logging.
  */
-OMNIBLE_API void OmniBle_EnableDiagnostics(const char *log_file_path, int enable_trace);
+OMNIBLE_API void omnible_enable_diagnostics(const char *log_file_path, int enable_trace);
 
 #ifdef __cplusplus
 }

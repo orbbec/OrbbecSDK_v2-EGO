@@ -225,13 +225,13 @@ Maybe<int> ParseScanTimeout(int argc, char** argv) {
 
 std::string ReadLastError(OmniBleHandle handle) {
     size_t required_size = 0;
-    OmniBle_GetLastError(handle, nullptr, 0, &required_size);
+    omnible_get_last_error(handle, nullptr, 0, &required_size);
     if (required_size == 0) {
         return {};
     }
 
     std::vector<char> buffer(required_size, '\0');
-    if (OmniBle_GetLastError(handle, buffer.data(), buffer.size(), &required_size) != OMNIBLE_STATUS_OK) {
+    if (omnible_get_last_error(handle, buffer.data(), buffer.size(), &required_size) != OMNIBLE_STATUS_OK) {
         return "failed to retrieve error";
     }
 
@@ -396,9 +396,9 @@ bool ScanBleDevices(OmniBleHandle handle, int timeout_ms, std::vector<OmniBleDev
 
     OmniBleDeviceInfo* scanned_devices = nullptr;
     size_t count = 0;
-    OmniBleStatus status = OmniBle_ScanDevicesRealtime(handle, effective_timeout, LogRealtimeScanResult, nullptr,
+    OmniBleStatus status = omnible_scan_devices_realtime(handle, effective_timeout, LogRealtimeScanResult, nullptr,
                                                            &scanned_devices, &count);
-    LogApiResult("OmniBle_ScanDevicesRealtime", status, handle);
+    LogApiResult("omnible_scan_devices_realtime", status, handle);
     if (status != OMNIBLE_STATUS_OK) {
         LogError("Realtime BLE scan failed: " + ReadLastError(handle));
         out_devices->clear();
@@ -410,23 +410,23 @@ bool ScanBleDevices(OmniBleHandle handle, int timeout_ms, std::vector<OmniBleDev
     } else {
         out_devices->clear();
     }
-    OmniBle_FreeMemory(scanned_devices);
+    omnible_free_memory(scanned_devices);
     LogInfo("Realtime BLE scan completed. final_device_count=" + std::to_string(count) + ".");
     return true;
 }
 
 bool PrintCharacteristics(OmniBleHandle handle) {
     size_t count = 0;
-    OmniBleStatus status = OmniBle_ListCharacteristics(handle, nullptr, &count);
-    LogApiResult("OmniBle_ListCharacteristics(count-only)", status, handle);
+    OmniBleStatus status = omnible_list_characteristics(handle, nullptr, &count);
+    LogApiResult("omnible_list_characteristics(count-only)", status, handle);
     if (status != OMNIBLE_STATUS_OK) {
         LogError("Failed to enumerate characteristics: " + ReadLastError(handle));
         return false;
     }
 
     std::vector<OmniBleCharacteristicInfo> characteristics(count);
-    status = OmniBle_ListCharacteristics(handle, characteristics.data(), &count);
-    LogApiResult("OmniBle_ListCharacteristics(fetch)", status, handle);
+    status = omnible_list_characteristics(handle, characteristics.data(), &count);
+    LogApiResult("omnible_list_characteristics(fetch)", status, handle);
     if (status != OMNIBLE_STATUS_OK) {
         LogError("Failed to fetch characteristics: " + ReadLastError(handle));
         return false;
@@ -457,14 +457,14 @@ bool ConnectToSelectedDevice(OmniBleHandle handle, const OmniBleDeviceInfo& devi
                 " scan_timeout_ms=" + std::to_string(scan_timeout_ms) + ".",
             true);
     if (device.device_address[0] != '\0') {
-        const OmniBleStatus status = OmniBle_ConnectByAddress(handle, device.device_address, scan_timeout_ms);
-        LogApiResult("OmniBle_ConnectByAddress", status, handle);
+        const OmniBleStatus status = omnible_connect_by_address(handle, device.device_address, scan_timeout_ms);
+        LogApiResult("omnible_connect_by_address", status, handle);
         return status == OMNIBLE_STATUS_OK;
     }
 
     if (device.device_name[0] != '\0') {
-        const OmniBleStatus status = OmniBle_ConnectByName(handle, device.device_name, scan_timeout_ms);
-        LogApiResult("OmniBle_ConnectByName", status, handle);
+        const OmniBleStatus status = omnible_connect_by_name(handle, device.device_name, scan_timeout_ms);
+        LogApiResult("omnible_connect_by_name", status, handle);
         return status == OMNIBLE_STATUS_OK;
     }
 
@@ -478,8 +478,8 @@ bool ConfirmConnection(OmniBleHandle handle, uint16_t* mtu) {
     }
 
     int connected = 0;
-    const OmniBleStatus connected_status = OmniBle_IsConnected(handle, &connected);
-    LogApiResult("OmniBle_IsConnected", connected_status, handle);
+    const OmniBleStatus connected_status = omnible_is_connected(handle, &connected);
+    LogApiResult("omnible_is_connected", connected_status, handle);
     if (connected_status != OMNIBLE_STATUS_OK || connected == 0) {
         LogError("Connection verification failed at is_connected stage.", false);
         return false;
@@ -487,8 +487,8 @@ bool ConfirmConnection(OmniBleHandle handle, uint16_t* mtu) {
 
     if (mtu != nullptr) {
         *mtu = 0;
-        const OmniBleStatus mtu_status = OmniBle_GetMtu(handle, mtu);
-        LogApiResult("OmniBle_GetMtu", mtu_status, handle);
+        const OmniBleStatus mtu_status = omnible_get_mtu(handle, mtu);
+        LogApiResult("omnible_get_mtu", mtu_status, handle);
         if (mtu_status != OMNIBLE_STATUS_OK) {
             return false;
         }
@@ -565,7 +565,7 @@ bool CheckWifiResultAndPrintResponse(OmniBleHandle handle) {
     uint8_t* raw_response = nullptr;
     size_t raw_response_size = 0;
     const OmniBleStatus status =
-        OmniBle_Read(handle, kFixedProtocolServiceUuid, kFixedProtocolCharacteristicUuid, &raw_response,
+        omnible_read(handle, kFixedProtocolServiceUuid, kFixedProtocolCharacteristicUuid, &raw_response,
                        &raw_response_size);
     if (status != OMNIBLE_STATUS_OK) {
         std::cerr << "Check Wi-Fi result failed: " << ReadLastError(handle) << "\n";
@@ -574,7 +574,7 @@ bool CheckWifiResultAndPrintResponse(OmniBleHandle handle) {
 
     if (raw_response_size == 0) {
         std::cout << "Wi-Fi provisioning status is empty.\n";
-        OmniBle_FreeMemory(raw_response);
+        omnible_free_memory(raw_response);
         return true;
     }
 
@@ -587,7 +587,7 @@ bool CheckWifiResultAndPrintResponse(OmniBleHandle handle) {
     std::string error_message;
     const bool parsed =
         ParseWifiConfigStatusPayload(raw_response, raw_response_size, &response, &state, &error_message);
-    OmniBle_FreeMemory(raw_response);
+    omnible_free_memory(raw_response);
     if (!parsed) {
         std::cerr << "Check Wi-Fi result failed: " << error_message << "\n";
         return false;
@@ -601,7 +601,7 @@ bool ConfigureWifiAndPrintResponse(OmniBleHandle handle, const std::string& ssid
                                    int timeout_ms) {
     OmniBleWifiConfigResponse response{};
     const OmniBleStatus status =
-        OmniBle_ConfigureWifi(handle, ssid.c_str(), password.c_str(), timeout_ms, &response);
+        omnible_configure_wifi(handle, ssid.c_str(), password.c_str(), timeout_ms, &response);
     if (status != OMNIBLE_STATUS_OK) {
         std::cerr << "Configure Wi-Fi transport/protocol failed: " << ReadLastError(handle) << "\n";
         return false;
@@ -620,7 +620,7 @@ bool ConfigureWifiAndPrintResponse(OmniBleHandle handle, const std::string& ssid
 
 bool RequestIpAndPrintResponse(OmniBleHandle handle, int timeout_ms) {
     OmniBleIpResponse response{};
-    const OmniBleStatus status = OmniBle_RequestIp(handle, timeout_ms, &response);
+    const OmniBleStatus status = omnible_request_ip(handle, timeout_ms, &response);
     if (status != OMNIBLE_STATUS_OK) {
         std::cerr << "Request IP failed: " << ReadLastError(handle) << "\n";
         return false;
@@ -657,10 +657,10 @@ bool ScanWifiAndPrintResults(OmniBleHandle handle, const std::string& ssid_prefi
             ", fragment_size=" + std::to_string(fragment_size) +
             ", timeout_ms=" + std::to_string(effective_timeout_ms) + ".");
 
-    const OmniBleStatus status = OmniBle_ScanWifi(
+    const OmniBleStatus status = omnible_scan_wifi(
         handle, ssid_prefix.empty() ? nullptr : ssid_prefix.c_str(), scan_time_seconds, fragment_size,
         effective_timeout_ms, &results, &result_count, &device_status_code);
-    LogApiResult("OmniBle_ScanWifi", status, handle);
+    LogApiResult("omnible_scan_wifi", status, handle);
     if (status != OMNIBLE_STATUS_OK) {
         std::cerr << "Wi-Fi scan failed: " << ReadLastError(handle);
         if (status == OMNIBLE_STATUS_REMOTE_ERROR) {
@@ -679,7 +679,7 @@ bool ScanWifiAndPrintResults(OmniBleHandle handle, const std::string& ssid_prefi
         std::cout << "  [" << index << "] " << results[index].ssid << "\n";
     }
 
-    OmniBle_FreeMemory(results);
+    omnible_free_memory(results);
     return true;
 }
 
@@ -801,8 +801,8 @@ bool SyncWristBluetoothNamesAndPrintResponse(OmniBleHandle handle,
     }
 
     uint16_t mtu = 0;
-    const OmniBleStatus mtu_status = OmniBle_GetMtu(handle, &mtu);
-    LogApiResult("OmniBle_GetMtu(before wrist sync)", mtu_status, handle);
+    const OmniBleStatus mtu_status = omnible_get_mtu(handle, &mtu);
+    LogApiResult("omnible_get_mtu(before wrist sync)", mtu_status, handle);
     const std::vector<uint8_t> payload = BuildA004PayloadForDemo(*device_names);
     const std::size_t required_mtu = payload.size() + 3;
     if (mtu_status == OMNIBLE_STATUS_OK) {
@@ -826,8 +826,8 @@ bool SyncWristBluetoothNamesAndPrintResponse(OmniBleHandle handle,
     }
 
     const OmniBleStatus status =
-        OmniBle_SyncWristBluetoothNames(handle, name_ptrs.data(), name_ptrs.size());
-    LogApiResult("OmniBle_SyncWristBluetoothNames", status, handle);
+        omnible_sync_wrist_bluetooth_names(handle, name_ptrs.data(), name_ptrs.size());
+    LogApiResult("omnible_sync_wrist_bluetooth_names", status, handle);
     if (status != OMNIBLE_STATUS_OK) {
         std::cerr << "Wrist Bluetooth sync failed: " << ReadLastError(handle) << "\n";
         return false;
@@ -1102,8 +1102,8 @@ int main(int argc, char** argv) {
     LogInfo("Parsed scan timeout: " + std::to_string(scan_timeout_ms.value()) + " ms.");
 
     OmniBleHandle handle = nullptr;
-    const OmniBleStatus create_status = OmniBle_Create(&handle);
-    LogApiResult("OmniBle_Create", create_status, nullptr, false);
+    const OmniBleStatus create_status = omnible_create(&handle);
+    LogApiResult("omnible_create", create_status, nullptr, false);
     if (create_status != OMNIBLE_STATUS_OK) {
         LogError("Failed to create OmniBle session.");
         return EXIT_FAILURE;
@@ -1113,10 +1113,10 @@ int main(int argc, char** argv) {
     auto cleanup = [&handle]() {
         if (handle != nullptr) {
             LogInfo("Cleanup started.", false);
-            const OmniBleStatus disconnect_status = OmniBle_Disconnect(handle);
-            LogApiResult("OmniBle_Disconnect", disconnect_status, handle);
-            OmniBle_Destroy(handle);
-            LogInfo("OmniBle_Destroy completed.", false);
+            const OmniBleStatus disconnect_status = omnible_disconnect(handle);
+            LogApiResult("omnible_disconnect", disconnect_status, handle);
+            omnible_destroy(handle);
+            LogInfo("omnible_destroy completed.", false);
             handle = nullptr;
         }
     };

@@ -444,11 +444,11 @@ bool MatchSelectedDevice(const std::vector<OmniBleDeviceInfo>& devices,
 bool ReadSnapshotDevices(OmniBleScanSnapshot snapshot, std::vector<OmniBleDeviceInfo>* devices) {
     if (snapshot == nullptr || devices == nullptr) return false;
     size_t count = 0;
-    if (OmniBle_GetScanSnapshotDevices(snapshot, nullptr, &count) != OMNIBLE_STATUS_OK || count == 0) {
+    if (omnible_get_scan_snapshot_devices(snapshot, nullptr, &count) != OMNIBLE_STATUS_OK || count == 0) {
         return false;
     }
     devices->resize(count);
-    return OmniBle_GetScanSnapshotDevices(snapshot, devices->data(), &count) == OMNIBLE_STATUS_OK;
+    return omnible_get_scan_snapshot_devices(snapshot, devices->data(), &count) == OMNIBLE_STATUS_OK;
 }
 
 bool RescanSelectedDevices(uint32_t scan_timeout_ms, const std::vector<SelectedDeviceIdentity>& identities,
@@ -474,25 +474,25 @@ bool RescanSelectedDevices(uint32_t scan_timeout_ms, const std::vector<SelectedD
                 std::to_string(kMaxScanRetries + 1) + ")...");
 
         OmniBleScanSnapshot fresh_snapshot = nullptr;
-        const auto scan_status = OmniBle_CreateScanSnapshot(static_cast<int>(scan_timeout_ms), &fresh_snapshot);
+        const auto scan_status = omnible_create_scan_snapshot(static_cast<int>(scan_timeout_ms), &fresh_snapshot);
         if (scan_status != OMNIBLE_STATUS_OK || fresh_snapshot == nullptr) {
             LogWarning("Scan attempt " + std::to_string(retry + 1) + " failed with status " +
                        std::to_string(scan_status) + ".");
-            if (fresh_snapshot != nullptr) OmniBle_DestroyScanSnapshot(fresh_snapshot);
+            if (fresh_snapshot != nullptr) omnible_destroy_scan_snapshot(fresh_snapshot);
             continue;
         }
 
         size_t device_count = 0;
-        OmniBleStatus status = OmniBle_GetScanSnapshotDevices(fresh_snapshot, nullptr, &device_count);
+        OmniBleStatus status = omnible_get_scan_snapshot_devices(fresh_snapshot, nullptr, &device_count);
         std::vector<OmniBleDeviceInfo> devices;
         if (status == OMNIBLE_STATUS_OK && device_count != 0) {
             devices.resize(device_count);
-            status = OmniBle_GetScanSnapshotDevices(fresh_snapshot, devices.data(), &device_count);
+            status = omnible_get_scan_snapshot_devices(fresh_snapshot, devices.data(), &device_count);
         }
         if (status != OMNIBLE_STATUS_OK) {
             LogWarning("Could not read scan attempt " + std::to_string(retry + 1) +
                        " results with status " + std::to_string(status) + ".");
-            OmniBle_DestroyScanSnapshot(fresh_snapshot);
+            omnible_destroy_scan_snapshot(fresh_snapshot);
             continue;
         }
 
@@ -509,7 +509,7 @@ bool RescanSelectedDevices(uint32_t scan_timeout_ms, const std::vector<SelectedD
         }
 
         if (missing_positions.empty()) {
-            OmniBle_DestroyScanSnapshot(*snapshot);
+            omnible_destroy_scan_snapshot(*snapshot);
             *snapshot = fresh_snapshot;
             *selected = std::move(refreshed_selected);
             LogInfo("Scan attempt " + std::to_string(retry + 1) + " found all " +
@@ -525,7 +525,7 @@ bool RescanSelectedDevices(uint32_t scan_timeout_ms, const std::vector<SelectedD
                             << " [" << identities[position].address << "]";
         }
         LogWarning(missing_message.str());
-        OmniBle_DestroyScanSnapshot(fresh_snapshot);
+        omnible_destroy_scan_snapshot(fresh_snapshot);
     }
 
     std::ostringstream final_message;
@@ -621,7 +621,7 @@ int main(int argc, char** argv) {
             LogInfo("Scanning requested stress-test devices (attempt " + std::to_string(retry + 1) + "/" +
                     std::to_string(kMaxInitialScanRetries + 1) + ")...");
             OmniBleScanSnapshot fresh_snapshot = nullptr;
-            status = OmniBle_CreateScanSnapshot(static_cast<int>(kScanTimeoutMs), &fresh_snapshot);
+            status = omnible_create_scan_snapshot(static_cast<int>(kScanTimeoutMs), &fresh_snapshot);
             std::vector<OmniBleDeviceInfo> fresh_devices;
             if (status == OMNIBLE_STATUS_OK && ReadSnapshotDevices(fresh_snapshot, &fresh_devices)) {
                 std::vector<size_t> missing;
@@ -644,7 +644,7 @@ int main(int argc, char** argv) {
                 LogWarning("Initial scan attempt " + std::to_string(retry + 1) +
                            " failed with status " + std::to_string(static_cast<int>(status)) + ".");
             }
-            if (fresh_snapshot != nullptr) OmniBle_DestroyScanSnapshot(fresh_snapshot);
+            if (fresh_snapshot != nullptr) omnible_destroy_scan_snapshot(fresh_snapshot);
         }
         if (!found_all) {
             LogError("Requested stress-test devices are still missing after " +
@@ -653,10 +653,10 @@ int main(int argc, char** argv) {
         }
         count = devices.size();
     } else {
-        status = OmniBle_CreateScanSnapshot(static_cast<int>(kScanTimeoutMs), &snapshot);
+        status = omnible_create_scan_snapshot(static_cast<int>(kScanTimeoutMs), &snapshot);
         if (status != OMNIBLE_STATUS_OK || !ReadSnapshotDevices(snapshot, &devices)) {
             LogError("Scan failed with status " + std::to_string(static_cast<int>(status)) + ".");
-            if (snapshot != nullptr) OmniBle_DestroyScanSnapshot(snapshot);
+            if (snapshot != nullptr) omnible_destroy_scan_snapshot(snapshot);
             return 1;
         }
         count = devices.size();
@@ -681,7 +681,7 @@ int main(int argc, char** argv) {
             });
             if (found == devices.end()) {
                 LogError("Requested device not found or not connectable: " + requested_name);
-                OmniBle_DestroyScanSnapshot(snapshot);
+                omnible_destroy_scan_snapshot(snapshot);
                 return 1;
             }
             selected.push_back(static_cast<size_t>(std::distance(devices.begin(), found)));
@@ -708,7 +708,7 @@ int main(int argc, char** argv) {
 
     if (selected.empty()) {
         LogWarning("No valid connectable devices selected.");
-        OmniBle_DestroyScanSnapshot(snapshot);
+        omnible_destroy_scan_snapshot(snapshot);
         return 1;
     }
 
@@ -769,7 +769,7 @@ int main(int argc, char** argv) {
         request.password = wifi_password.c_str();
         std::vector<OmniBleBatchProvisionResult> batch_results(selected.size());
         size_t batch_result_count = batch_results.size();
-        status = OmniBle_ProvisionWifiBatch(snapshot, &request, batch_results.data(), &batch_result_count,
+        status = omnible_provision_wifi_batch(snapshot, &request, batch_results.data(), &batch_result_count,
                                                PrintBatchProgress, &collector);
         const auto batch_elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                           std::chrono::steady_clock().now() - batch_started_at)
@@ -807,7 +807,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    OmniBle_DestroyScanSnapshot(snapshot);
+    omnible_destroy_scan_snapshot(snapshot);
 
     if (stress_mode) {
         std::lock_guard<std::mutex> lock(collector.mutex);
