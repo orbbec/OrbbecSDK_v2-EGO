@@ -24,7 +24,7 @@
   // to the exposure CENTRE); applied once on top of readout_time, and skipped for a params_imu.yaml
   // whose calibration_info.format_version is >= 2.0 (new production = new firmware).
   "imu_freq": [400, 1000],
-  "compensate_value": [-0.00705, -0.00297],
+  "compensate_value": [-0.00685, -0.002833],
   "cameras": [
     {
       "id": "cam_0",

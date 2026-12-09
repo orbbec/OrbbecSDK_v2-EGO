@@ -2,8 +2,11 @@
   // ============================================================================
   // WristHub / DCD341-B11 - convert_config.json (format_version "2.5", file_type "config")
   //
-  // 1 camera, module rgb2629, sensor 1920x1200.
-  // Single wrist camera; a full-frame locked mode plus a symmetric 1920x1080 vertical crop.
+  // 1 camera, module rgb2629, sensor 1920x1280. The ISP (firmware only) crops the
+  // sensor frame to 1920x1200 or 1920x1080; the crops below are in SENSOR coordinates.
+  // The calibration (params_cam.yaml) is taken at 1920x1200 - the same 1920x1200 window
+  // the product outputs (crop_y=40) - so anchorCalibrationToSensor() sees the centred
+  // window it expects (+40) and the adapted principal point is 600 (1200) / 540 (1080).
   // NOTE: readout_orientation (mirror=false, flip=false) is an assumption until firmware confirms it.
   //
   // Integrator contract:
@@ -11,9 +14,10 @@
   //  - module must equal the module the firmware reports (error code 65).
   //  - pid together with the per-camera modules selects this file in multi-product firmware.
   //  - readout_orientation takes part in the semantic fingerprint.
+  //  - the ISP applies the crop; the SDK never crops, so these values only describe it.
   // ============================================================================
   "format_version": "2.5",
-  "description": "WristHub / DCD341-B11 (1 camera rgb2629, sensor usable area 1920x1200; 1920x1200 plus a symmetric 1920x1080 crop)",
+  "description": "WristHub / DCD341-B11 (1 camera rgb2629, sensor 1920x1280; ISP crops to 1920x1200 and 1920x1080)",
   "file_type": "config",
   "fingerprint": "", // always empty here; the generated params records hash(source config semantic fields)
   "body_fingerprint": "", // always empty here; the generated params records hash(its own semantic fields)
@@ -24,18 +28,18 @@
       "name": "0",
       "module": "rgb2629", // must match the module the firmware reports (error code 65)
       "sensor_width": 1920,
-      "sensor_height": 1200,
+      "sensor_height": 1280,
       "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation
       // raw readout mirror/flip as configured; part of the semantic fingerprint
       "readout_orientation": { "mirror": false, "flip": false },
       "modes": [
         {
-          "name": "1920x1200_native",
-          "description": "Native resolution (full frame, no crop)",
+          "name": "1920x1200_cropped",
+          "description": "1920x1280 -> 1920x1200, vertical crop 40 top + 40 bottom",
           "width": 1920,
           "height": 1200,
           "crop_x": 0,
-          "crop_y": 0,
+          "crop_y": 40,
           "crop_width": 1920,
           "crop_height": 1200,
           "scale_x": 1.0,
@@ -45,15 +49,15 @@
           "flip": false,
           "skipping": 0,
           "binning": 0,
-          "lock": true // native mode, crop locked
+          "lock": true // fixed crop; the ISP applies it
         },
         {
           "name": "1920x1080_cropped",
-          "description": "Symmetric vertical crop (1200-1080)/2 = 60",
+          "description": "1920x1280 -> 1920x1080, vertical crop 100 top + 100 bottom",
           "width": 1920,
           "height": 1080,
           "crop_x": 0,
-          "crop_y": 60,
+          "crop_y": 100,
           "crop_width": 1920,
           "crop_height": 1080,
           "scale_x": 1.0,
@@ -63,7 +67,7 @@
           "flip": false,
           "skipping": 0,
           "binning": 0,
-          "lock": true // locked to the symmetric value above (matches the firmware-side sensor crop)
+          "lock": true // fixed crop; the ISP applies it
         }
       ]
     }
