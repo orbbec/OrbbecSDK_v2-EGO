@@ -3612,6 +3612,12 @@
             </Color>
 
             <Depth>
+                <!-- Stream recovery is disabled by default. Set StreamFailedRetry above zero
+                to enable it for the normal depth mode. Factory Calib removes the Depth sensor
+                and therefore does not start this recovery logic. -->
+                <StreamFailedRetry>0</StreamFailedRetry>
+                <MaxStartStreamDelayMs>3000</MaxStartStreamDelayMs>
+                <MaxFrameIntervalMs>6000</MaxFrameIntervalMs>
                 <Width>640</Width>
                 <Height>400</Height>
                 <FPS>30</FPS>
