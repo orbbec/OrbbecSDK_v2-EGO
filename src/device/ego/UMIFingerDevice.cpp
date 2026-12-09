@@ -37,6 +37,8 @@
 #include "component/fwrecord/FwRecordingDirectoryManager.hpp"
 #include "component/fwrecord/RecordingSessionResultManager.hpp"
 #include "component/timezone/HostTimeInfoManager.hpp"
+#include "component/usbfileservice/UsbFileServiceManager.hpp"
+#include "component/httpfileservice/SdcardMultipartUploadPort.hpp"
 #include "common/DeviceSeriesInfo.hpp"
 
 #include "FilterFactory.hpp"
@@ -108,6 +110,19 @@ void UMIFingerDevice::init() {
     CATCH_EXCEPTION_AND_EXECUTE({ LOG_WARN("Failed to initialize host time information for UMI Finger device"); })
 
     registerComponent(OB_DEV_COMPONENT_FW_RECORD_PROFILE_MANAGER, [this]() { return std::make_shared<FwRecordProfileManager>(this); });
+
+    if(getFirmwareVersionInt() >= 10107) {
+        auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR, false);
+        if(vendorAccessor) {
+            auto accessor = vendorAccessor.get();
+            registerComponent(OB_DEV_COMPONENT_SDCARD_MULTIPART_UPLOAD, [this, accessor]() {
+                return std::make_shared<SdcardMultipartUploadPort>(this, accessor);
+            });
+            registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, accessor]() {
+                return std::make_shared<UsbFileServiceManager>(this, accessor, true);
+            });
+        }
+    }
 
     auto propertyServer = getPropertyServer();
     auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
