@@ -3434,6 +3434,112 @@
                 <Format>H264</Format>
             </RightColor>
         </EGO>
+        <EGO-6W>
+            <!-- EGO-6W six-RGB device; color stream types follow the EGO6B SDK sensor mapping. -->
+            <LinuxUVCDefaultBackend>LibUVC</LinuxUVCDefaultBackend>
+
+            <LeftColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </LeftColor>
+
+            <RightColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </RightColor>
+
+            <LeftEyeColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </LeftEyeColor>
+
+            <RightEyeColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </RightEyeColor>
+
+            <LeftFrontColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </LeftFrontColor>
+
+            <RightFrontColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </RightFrontColor>
+
+            <Depth>
+                <Width>640</Width>
+                <Height>400</Height>
+                <FPS>30</FPS>
+                <Format>Y16</Format>
+            </Depth>
+        </EGO-6W>
+        <EGOSuite6P>
+            <!-- EGO Suite6P uses the same six-RGB defaults as EGO-6W. -->
+            <LinuxUVCDefaultBackend>LibUVC</LinuxUVCDefaultBackend>
+
+            <LeftColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </LeftColor>
+
+            <RightColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </RightColor>
+
+            <LeftEyeColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </LeftEyeColor>
+
+            <RightEyeColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </RightEyeColor>
+
+            <LeftFrontColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </LeftFrontColor>
+
+            <RightFrontColor>
+                <Width>1600</Width>
+                <Height>1200</Height>
+                <FPS>30</FPS>
+                <Format>H264</Format>
+            </RightFrontColor>
+
+            <Depth>
+                <Width>640</Width>
+                <Height>400</Height>
+                <FPS>30</FPS>
+                <Format>Y16</Format>
+            </Depth>
+        </EGOSuite6P>
         <!-- EGO-2S-DST uses the same USB/network sensor layout and defaults as EGO. -->
         <EGO-2S-DST>
             <LinuxUVCDefaultBackend>LibUVC</LinuxUVCDefaultBackend>

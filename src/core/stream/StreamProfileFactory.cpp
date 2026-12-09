@@ -168,7 +168,7 @@ std::shared_ptr<const StreamProfile> getStreamProfileFromEnvConfig(const std::st
 
 std::shared_ptr<const StreamProfile> getDefaultStreamProfileFromEnvConfig(const std::string &deviceName, OBSensorType sensorType, const std::string &tag) {
     auto        envConfig    = EnvConfig::getInstance();
-    std::string nodePathName = "Device." + deviceName + ".";
+    std::string nodePathName = "Device." + utils::string::removeSpace(deviceName) + ".";
     if(!tag.empty()) {
         nodePathName += tag;
         nodePathName += ".";

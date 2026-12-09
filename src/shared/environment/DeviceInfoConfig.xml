@@ -215,14 +215,14 @@
             <!-- Six-RGB EGO6B device: Color Left/Right, Left/Right Eye, Left/Right Front + IMU + audio. -->
             <VID>0x2BC5</VID>
             <PID>0x1213</PID>
-            <Name>EGO6B</Name>
+            <Name>EGO-6W</Name>
             <Manufacturer>Orbbec</Manufacturer>
         </EGO6B>
         <EGO6B-GL>
-            <!-- EGO6B-GL derivative: same six-RGB layout as EGO6B. -->
+            <!-- EGO Suite6P six-RGB device; same layout as EGO-6W. -->
             <VID>0x2BC5</VID>
             <PID>0x1217</PID>
-            <Name>EGO6B-GL</Name>
+            <Name>EGO Suite6P</Name>
             <Manufacturer>Orbbec</Manufacturer>
         </EGO6B-GL>
         <EGOPro>
