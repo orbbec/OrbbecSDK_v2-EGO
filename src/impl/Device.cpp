@@ -1225,7 +1225,7 @@ int32_t ob_device_get_ntp_sync_interval_sec(ob_device *device, ob_error **error)
 
 void ob_device_set_time_sync_mode(ob_device *device, ob_time_sync_mode mode, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);
-    if(mode < OB_TIME_SYNC_MODE_BLE_PPS || mode > OB_TIME_SYNC_MODE_BLE_TSF) {
+    if(mode < OB_TIME_SYNC_MODE_BLE_PPS || mode > OB_TIME_SYNC_MODE_TSF) {
         THROW_INVALID_PARAM_EXCEPTION("Invalid time synchronization mode");
     }
 
@@ -1240,7 +1240,7 @@ void ob_device_get_time_sync_mode(const ob_device *device, ob_time_sync_mode *mo
 
     auto       propertyServer = device->device->getPropertyServer();
     const auto value          = propertyServer->getPropertyValueT<int32_t>(OB_PROP_TIME_SYNC_MODE_INT, libobsensor::PROP_ACCESS_USER);
-    if(value < OB_TIME_SYNC_MODE_BLE_PPS || value > OB_TIME_SYNC_MODE_BLE_TSF) {
+    if(value < OB_TIME_SYNC_MODE_BLE_PPS || value > OB_TIME_SYNC_MODE_TSF) {
         THROW_INVALID_DATA_EXCEPTION("Device returned an unknown time synchronization mode");
     }
     *mode = static_cast<ob_time_sync_mode>(value);

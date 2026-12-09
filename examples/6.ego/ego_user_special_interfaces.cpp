@@ -52,7 +52,7 @@ constexpr SyncModeOption kSyncModes[] = {
     { "ntp-triggering", OB_MULTI_DEVICE_SYNC_MODE_NTP_TRIGGERING },
 };
 
-constexpr char kSetTimeSyncModeUsage[] = "Usage: set-time-sync-mode <ble-pps|usb-pps|tsf|ble-tsf>";
+constexpr char kSetTimeSyncModeUsage[] = "Usage: set-time-sync-mode <ble-pps|usb-pps|tsf>";
 
 struct TimeSyncModeOption {
     const char    *name;
@@ -63,7 +63,6 @@ constexpr TimeSyncModeOption kTimeSyncModes[] = {
     { "ble-pps", OB_TIME_SYNC_MODE_BLE_PPS },
     { "usb-pps", OB_TIME_SYNC_MODE_USB_PPS },
     { "tsf", OB_TIME_SYNC_MODE_TSF },
-    { "ble-tsf", OB_TIME_SYNC_MODE_BLE_TSF },
 };
 
 void printCommands(bool interactive = false) {
@@ -75,7 +74,7 @@ void printCommands(bool interactive = false) {
                  "  set-interval <seconds>          Set the NTP sync interval and verify it by reading it back.\n"
                  "                                  Example: set-interval 60\n"
                  "  get-time-sync-mode              Read the configured time synchronization mode.\n"
-                 "  set-time-sync-mode <ble-pps|usb-pps|tsf|ble-tsf>  Set the time synchronization mode and verify it by reading it back.\n"
+                 "  set-time-sync-mode <ble-pps|usb-pps|tsf>  Set the time synchronization mode and verify it by reading it back.\n"
                  "  get-sync-mode                   Read the current multi-device sync mode.\n"
                  "  set-sync-mode <mode>            Set the multi-device sync mode.\n"
                  "                                  primary = primary device\n"
