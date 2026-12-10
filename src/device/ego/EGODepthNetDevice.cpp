@@ -130,18 +130,18 @@ void EGODepthNetDevice::init() {
             auto netPortInfo = std::dynamic_pointer_cast<const NetSourcePortInfo>(enumInfo_->getSourcePortInfoList().front());
             if(netPortInfo) {
                 const auto deviceIp = netPortInfo->address;
-                // EgoDepth network firmware 1.2.0 adds the background
+                // EgoDepth network firmware 1.1.6 adds the background
                 // multipart-upload protocol.  Keep the existing 1.0.4 file
                 // service registration independent so older firmware retains
                 // its query/list/download/upload capabilities.
-                if(getFirmwareVersionInt() >= 10200) {
+                if(getFirmwareVersionInt() >= 10106) {
                     registerComponent(OB_DEV_COMPONENT_SDCARD_MULTIPART_UPLOAD, [this, deviceIp]() {
                         return std::make_shared<SdcardMultipartUploadPort>(this, deviceIp);
                     });
                 }
                 registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, deviceIp]() {
                     UploadPolicy policy;
-                    policy.firmwareQueueSupported = getFirmwareVersionInt() >= 10200;
+                    policy.firmwareQueueSupported = getFirmwareVersionInt() >= 10106;
                     return std::make_shared<HttpFileServiceManager>(this, deviceIp, policy);
                 });
             }
