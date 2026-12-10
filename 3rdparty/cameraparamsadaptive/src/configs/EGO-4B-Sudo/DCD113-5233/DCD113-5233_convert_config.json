@@ -1,6 +1,6 @@
 {
   // ============================================================================
-  // EGO-4B-TAU / DCD113-5233 - convert_config.json (format_version "2.5", file_type "config")
+  // EGO-4B-Sudo / DCD113-5233 - convert_config.json (format_version "2.5", file_type "config")
   //
   // 4 cameras, one module type (rgb2612), sensor 1920x1200:
   //   cam_0  rgb2612  1920x1200  <- master camera (carries the params_imu.yaml block)
@@ -17,7 +17,7 @@
   //  - readout_orientation takes part in the semantic fingerprint.
   // ============================================================================
   "format_version": "2.5",
-  "description": "EGO-4B-TAU / DCD113-5233 (4 cameras rgb2612, sensor usable area 1920x1200; identical to DCD113-5231, only the PID and model name differ)",
+  "description": "EGO-4B-Sudo / DCD113-5233 (4 cameras rgb2612, sensor usable area 1920x1200; Sudo customer customization, identical to DCD113-5231, only the PID and model name differ)",
   "file_type": "config",
   "fingerprint": "", // always empty here; the generated params records hash(source config semantic fields)
   "body_fingerprint": "", // always empty here; the generated params records hash(its own semantic fields)

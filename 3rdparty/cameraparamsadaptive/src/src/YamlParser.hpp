@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <sstream>
@@ -28,6 +29,23 @@ namespace internal {
 // ============================================================================
 // Shared helpers
 // ============================================================================
+
+inline std::vector<bool> yamlScientificTokens(const std::string &text) {
+    std::vector<bool> result;
+    const char       *p = text.c_str();
+    while(*p != '\0') {
+        char *end = nullptr;
+        std::strtod(p, &end);
+        if(end == p) {
+            ++p;
+            continue;
+        }
+        std::string token(p, static_cast<size_t>(end - p));
+        result.push_back(token.find('e') != std::string::npos || token.find('E') != std::string::npos);
+        p = end;
+    }
+    return result;
+}
 
 inline bool yamlIsComment(const std::string &line) {
     size_t pos = line.find_first_not_of(" \t");
@@ -607,6 +625,7 @@ private:
                && !content.empty() && content.front() == '[') {
                 std::vector<double> row = yamlParseInlineSequence(content);
                 if(row.size() == 3 && currentCamera_ && rotationRow_ < 3) {
+                    markNumberStyle(2, content);
                     for(int c = 0; c < 3; ++c) {
                         currentCamera_->extrinsics.rotation.m[rotationRow_][c] = row[c];
                     }
@@ -669,6 +688,19 @@ private:
         extraSection_ = section;
     }
 
+    /// Reserve bit 0..3 of `reserved[0]` on CameraParams for the source's numeric notation
+    /// (bit0 intrinsics, bit1 distortion, bit2 rotation, bit3 translation). Kept out of the public
+    /// fields so the ABI does not grow for a presentation detail.
+    static bool isScientificNumber(const std::string &text) {
+        return text.find('e') != std::string::npos || text.find('E') != std::string::npos;
+    }
+
+    void markNumberStyle(int bit, const std::string &text) {
+        if(currentCamera_ != nullptr && isScientificNumber(text)) {
+            currentCamera_->reserved[0] |= (1 << bit);
+        }
+    }
+
     void handleCamera(const std::string &key, const std::string &value) {
         if(!currentCamera_) return;
         if(key == "id") {
@@ -691,6 +723,7 @@ private:
 
     void handleIntrinsics(const std::string &key, const std::string &value) {
         if(!currentCamera_) return;
+        markNumberStyle(0, value);
         if(key == "fx") currentCamera_->intrinsics.fx = std::stod(value);
         else if(key == "fy") currentCamera_->intrinsics.fy = std::stod(value);
         else if(key == "cx") currentCamera_->intrinsics.cx = std::stod(value);
@@ -700,6 +733,7 @@ private:
 
     void handleDistortion(const std::string &key, const std::string &value) {
         if(!currentCamera_) return;
+        markNumberStyle(1, value);
         if(key == "k1") currentCamera_->distortion.k1 = std::stod(value);
         else if(key == "k2") currentCamera_->distortion.k2 = std::stod(value);
         else if(key == "k3") currentCamera_->distortion.k3 = std::stod(value);
@@ -717,6 +751,7 @@ private:
             state_       = CamYamlState::IN_EXTRINSICS_ROTATION;
             rotationRow_ = 0;
         } else if(key == "translation") {
+            markNumberStyle(3, value);
             std::vector<double> t = yamlParseInlineSequence(value);
             if(t.size() == 3) {
                 currentCamera_->extrinsics.translation.x = t[0];
@@ -822,16 +857,31 @@ public:
                         appendExtraBlockLine(std::string());
                         --pendingBlankLines_;
                     }
-                    appendExtraBlockLine(line);
+                    appendExtraBlockLine(magIndentContinuation_ ? ("   " + line) : line);
+                    continue;
+                }
+                // A known production anomaly: some calibration runs wrote T_imu_mag (or the typo
+                // T_img_mag) at column 0, i.e. as a sibling of mag0 instead of inside it. Detect it
+                // while mag0 is still the block being captured, indent it and its body, and keep it
+                // inside mag0 - the output then has the same structure as a normal file.
+                if(currentExtraBlockKey_ == "mag0" && isMagTransformKey(line)) {
+                    pendingBlankLines_ = 0;
+                    appendExtraBlockLine("   " + line);
+                    magIndentContinuation_ = true;
                     continue;
                 }
                 pendingBlankLines_ = 0;
                 extraBlockIndent_ = -1;  // a new top-level line ends the block; handled below
+                currentExtraBlockKey_.clear();
+                magIndentContinuation_ = false;
             }
             if(state_ != ImuYamlState::IN_IMU0 && isUnmodeledTopLevelBlockStart(line)) {
                 pendingBlankLines_ = 0;  // a separator blank never enters a NEW block
                 state_            = ImuYamlState::TOP;  // an unknown top-level key ends cam0
                 extraBlockIndent_ = 0;
+                currentExtraBlockKey_ = topLevelKeyOf(line);
+                magIndentContinuation_ = false;
+                data_.block_order.push_back(currentExtraBlockKey_);
                 appendExtraBlockLine(line);
                 continue;
             }
@@ -858,6 +908,8 @@ private:
     CameraImuParams data_;
     ImuYamlState   state_ = ImuYamlState::TOP;
     int            extraBlockIndent_ = -1;  ///< top-level unmodeled block being captured (-1 = none)
+    std::string    currentExtraBlockKey_;    ///< key of the block currently captured (for the mag0 anomaly)
+    bool           magIndentContinuation_ = false;  ///< inside a merged T_imu_mag/T_img_mag body
     int            pendingBlankLines_ = 0;  ///< blank lines seen inside a block: kept only if more body follows
     int            tRow_  = 0;
     std::string    pendingValue_;  // multi-line inline sequence being accumulated
@@ -868,6 +920,23 @@ private:
             data_.extra_blocks += '\n';
         }
         data_.extra_blocks += line;
+    }
+
+    /// Key part of a top-level block header, without the colon/value.
+    static std::string topLevelKeyOf(const std::string &line) {
+        const std::string stripped = yamlStrip(line);
+        const size_t      colon    = stripped.find(':');
+        return yamlStrip(stripped.substr(0, colon));
+    }
+
+    /// True for a T_imu_mag / T_img_mag block header at column 0. T_img_mag is a known typo in a
+    /// few production runs; both are treated as the mag0 transform.
+    static bool isMagTransformKey(const std::string &line) {
+        if(line.empty() || line[0] == ' ' || line[0] == '\t') {
+            return false;
+        }
+        const std::string key = topLevelKeyOf(line);
+        return key == "T_imu_mag" || key == "T_img_mag";
     }
 
     /// True for the head of a top-level block the IMU model does not know (`key:` at column 0).
@@ -942,6 +1011,12 @@ private:
         pendingKey_.clear();
 
         if(key.empty()) {
+            markNumberTokens(tRow_ * 4, value, 4);  // a T_cam_imu row
+        } else if(key == "gravity") {
+            markNumberStyle(15, value);
+        }
+
+        if(key.empty()) {
             // A T_cam_imu matrix row
             std::vector<double> row = yamlParseInlineSequence(value);
             if(row.size() == 4 && tRow_ < 3) {
@@ -966,12 +1041,34 @@ private:
         finalizeCam0Sequence(key, value);
     }
 
+    /// Same reserved[0] convention as CameraParams, for CameraImuParams:
+    /// bit0 T_cam_imu, bit1 timeshift_cam_imu, bit2 intrinsics, bit3 distortion_coeffs, bit4 gravity.
+    static bool isScientificNumber(const std::string &text) {
+        return text.find('e') != std::string::npos || text.find('E') != std::string::npos;
+    }
+
+    void markNumberStyle(int bit, const std::string &text) {
+        if(isScientificNumber(text)) {
+            data_.reserved[0] |= (1 << bit);
+        }
+    }
+
+    void markNumberTokens(int baseBit, const std::string &text, int count) {
+        const std::vector<bool> styles = yamlScientificTokens(text);
+        for(int i = 0; i < count && i < static_cast<int>(styles.size()); ++i) {
+            if(styles[i]) {
+                data_.reserved[0] |= (1 << (baseBit + i));
+            }
+        }
+    }
+
     void parseLine(const std::string &line) {
         std::string stripped = yamlStrip(line);
 
         if(yamlIsSequenceItem(stripped)) {
             std::string content = yamlStrip(stripped.substr(1));
             if(state_ == ImuYamlState::IN_CAM0_T_CAM_IMU) {
+                markNumberTokens(tRow_ * 4, content, 4);
                 if(startsBracketUnclosed(content)) {
                     pendingValue_ = content;
                     pendingKey_.clear();  // a T_cam_imu row
@@ -1005,14 +1102,18 @@ private:
         if(isCameraBlockKey(key)) {
             // The camera block. The master camera is ALWAYS cam_0 (params_imu.yaml is written with
             // it first), so the key is not recorded: the block is re-emitted as `cam0:`.
+            data_.block_order.push_back("cam0");
             state_ = ImuYamlState::IN_CAM0;
             return;
         }
         if(key == "imu0") {
+            data_.block_order.push_back("imu0");
             state_ = ImuYamlState::IN_IMU0;
             return;
         }
         if(key == "gravity") {
+            data_.block_order.push_back("gravity");
+            markNumberStyle(15, value);
             if(startsBracketUnclosed(value)) {
                 pendingValue_ = value;
                 pendingKey_   = "gravity";
@@ -1039,8 +1140,11 @@ private:
             data_.cam0_order.push_back(key);
         } else if(key == "timeshift_cam_imu") {
             data_.timeshift_cam_imu = std::stod(value);
+            markNumberStyle(12, value);
             data_.cam0_order.push_back(key);
         } else if(key == "intrinsics" || key == "distortion_coeffs" || key == "resolution") {
+            if(key == "intrinsics") markNumberStyle(13, value);
+            if(key == "distortion_coeffs") markNumberStyle(14, value);
             data_.cam0_order.push_back(key);
             if(startsBracketUnclosed(value)) {
                 pendingValue_ = value;

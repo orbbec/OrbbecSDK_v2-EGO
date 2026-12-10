@@ -535,7 +535,7 @@ ValidateResult validateCameraModelSets(const CalibrationData &calib) {
 }
 
 std::string getAlgorithmVersion() {
-    return "2.7.1";
+    return "2.8.0";
 }
 
 }  // namespace camadapt

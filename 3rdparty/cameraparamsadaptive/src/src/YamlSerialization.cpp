@@ -50,11 +50,54 @@ ImuIntrinsics parseImuIntrinsics(const std::string &yamlContent) {
 namespace {
 
 /**
+ * @brief Render one double with the shortest text that parses back to exactly the same value.
+ *
+ * The generated YAML is a data file: rounding to 6 or 9 decimals silently loses calibration data.
+ * 17 significant digits (max_digits10 for IEEE-754 double) round-trip every finite double; shorter
+ * forms are preferred while they still reparse to the identical bit pattern.
+ */
+bool styleBit(int reserved0, int bit) {
+    return (reserved0 & (1 << bit)) != 0;
+}
+
+/**
+ * @brief Render @p value in the source's notation: shortest scientific or plain text that parses
+ * back to the exact same double.
+ *
+ * `scientific` comes from the source token's `e/E` (recorded in reserved[0] by the parsers), so an
+ * output field keeps the same notation as the file it came from while losing no precision.
+ */
+std::string formatNumber(double value, bool scientific) {
+    if(value == 0.0) {
+        return "0";
+    }
+    char buffer[64];
+    if(scientific) {
+        for(int decimals = 0; decimals <= 16; ++decimals) {
+            std::snprintf(buffer, sizeof(buffer), "%.*e", decimals, value);
+            if(std::strtod(buffer, nullptr) == value) {
+                return std::string(buffer);
+            }
+        }
+        std::snprintf(buffer, sizeof(buffer), "%.16e", value);
+        return std::string(buffer);
+    }
+    for(int decimals = 0; decimals <= 340; ++decimals) {
+        std::snprintf(buffer, sizeof(buffer), "%.*f", decimals, value);
+        if(std::strtod(buffer, nullptr) == value) {
+            return std::string(buffer);
+        }
+    }
+    std::snprintf(buffer, sizeof(buffer), "%.17g", value);
+    return std::string(buffer);
+}
+
+/**
  * @brief Write a 3x3 rotation matrix row as YAML inline sequence.
  */
-void writeRotationRow(std::ostringstream &oss, int indent, const Mat33 &R, int row) {
-    oss << std::string(indent, ' ') << "- [" << std::fixed << std::setprecision(6) << R.m[row][0] << ", "
-        << R.m[row][1] << ", " << R.m[row][2] << "]\n";
+void writeRotationRow(std::ostringstream &oss, int indent, const Mat33 &R, int row, bool scientific) {
+    oss << std::string(indent, ' ') << "- [" << formatNumber(R.m[row][0], scientific) << ", "
+        << formatNumber(R.m[row][1], scientific) << ", " << formatNumber(R.m[row][2], scientific) << "]\n";
 }
 
 /**
@@ -149,34 +192,34 @@ void writeCameraParams(std::ostringstream &oss, const CameraParams &cam, int ind
     oss << in2 << "image_width: " << cam.image_size.width << "\n";
     oss << in2 << "image_height: " << cam.image_size.height << "\n";
 
-    // Intrinsics (fixed 9 decimals for stable round-trips)
+    // Intrinsics: shortest round-trip double, never a fixed decimal cut.
     oss << in2 << "intrinsics:\n";
-    oss << in4 << "fx: " << std::fixed << std::setprecision(9) << cam.intrinsics.fx << "\n";
-    oss << in4 << "fy: " << cam.intrinsics.fy << "\n";
-    oss << in4 << "cx: " << cam.intrinsics.cx << "\n";
-    oss << in4 << "cy: " << cam.intrinsics.cy << "\n";
+    oss << in4 << "fx: " << formatNumber(cam.intrinsics.fx, styleBit(cam.reserved[0], 0)) << "\n";
+    oss << in4 << "fy: " << formatNumber(cam.intrinsics.fy, styleBit(cam.reserved[0], 0)) << "\n";
+    oss << in4 << "cx: " << formatNumber(cam.intrinsics.cx, styleBit(cam.reserved[0], 0)) << "\n";
+    oss << in4 << "cy: " << formatNumber(cam.intrinsics.cy, styleBit(cam.reserved[0], 0)) << "\n";
     writeExtraFields(oss, cam, "intrinsics");
 
     // Distortion
     oss << in2 << "distortion:\n";
-    oss << in4 << "k1: " << std::fixed << std::setprecision(9) << cam.distortion.k1 << "\n";
-    oss << in4 << "k2: " << cam.distortion.k2 << "\n";
-    oss << in4 << "k3: " << cam.distortion.k3 << "\n";
-    oss << in4 << "k4: " << cam.distortion.k4 << "\n";
-    oss << in4 << "k5: " << cam.distortion.k5 << "\n";
-    oss << in4 << "k6: " << cam.distortion.k6 << "\n";
-    oss << in4 << "p1: " << cam.distortion.p1 << "\n";
-    oss << in4 << "p2: " << cam.distortion.p2 << "\n";
+    oss << in4 << "k1: " << formatNumber(cam.distortion.k1, styleBit(cam.reserved[0], 1)) << "\n";
+    oss << in4 << "k2: " << formatNumber(cam.distortion.k2, styleBit(cam.reserved[0], 1)) << "\n";
+    oss << in4 << "k3: " << formatNumber(cam.distortion.k3, styleBit(cam.reserved[0], 1)) << "\n";
+    oss << in4 << "k4: " << formatNumber(cam.distortion.k4, styleBit(cam.reserved[0], 1)) << "\n";
+    oss << in4 << "k5: " << formatNumber(cam.distortion.k5, styleBit(cam.reserved[0], 1)) << "\n";
+    oss << in4 << "k6: " << formatNumber(cam.distortion.k6, styleBit(cam.reserved[0], 1)) << "\n";
+    oss << in4 << "p1: " << formatNumber(cam.distortion.p1, styleBit(cam.reserved[0], 1)) << "\n";
+    oss << in4 << "p2: " << formatNumber(cam.distortion.p2, styleBit(cam.reserved[0], 1)) << "\n";
     writeExtraFields(oss, cam, "distortion");
 
     // Extrinsics
     oss << in2 << "extrinsics:\n";
     oss << in4 << "rotation:\n";
-    writeRotationRow(oss, indent + 6, cam.extrinsics.rotation, 0);
-    writeRotationRow(oss, indent + 6, cam.extrinsics.rotation, 1);
-    writeRotationRow(oss, indent + 6, cam.extrinsics.rotation, 2);
-    oss << in4 << "translation: [" << std::fixed << std::setprecision(6) << cam.extrinsics.translation.x << ", "
-        << cam.extrinsics.translation.y << ", " << cam.extrinsics.translation.z << "]\n";
+    writeRotationRow(oss, indent + 6, cam.extrinsics.rotation, 0, styleBit(cam.reserved[0], 2));
+    writeRotationRow(oss, indent + 6, cam.extrinsics.rotation, 1, styleBit(cam.reserved[0], 2));
+    writeRotationRow(oss, indent + 6, cam.extrinsics.rotation, 2, styleBit(cam.reserved[0], 2));
+    oss << in4 << "translation: [" << formatNumber(cam.extrinsics.translation.x, styleBit(cam.reserved[0], 3)) << ", "
+        << formatNumber(cam.extrinsics.translation.y, styleBit(cam.reserved[0], 3)) << ", " << formatNumber(cam.extrinsics.translation.z, styleBit(cam.reserved[0], 3)) << "]\n";
     writeExtraFields(oss, cam, "extrinsics");
 
     // Camera-item level unmodeled fields (e.g. `reproj_err_rmse`) keep the source's own lines.
@@ -249,26 +292,28 @@ static void writeCam0Field(std::ostringstream &oss, const CameraImuParams &imu, 
     if(entry == "T_cam_imu") {
         oss << "   T_cam_imu:\n";
         for(int r = 0; r < 3; ++r) {
-            oss << "      - [" << std::fixed << std::setprecision(6) << imu.T_cam_imu.rotation.m[r][0] << ", "
-                << imu.T_cam_imu.rotation.m[r][1] << ", " << imu.T_cam_imu.rotation.m[r][2] << ", ";
-            if(r == 0) oss << imu.T_cam_imu.translation.x << "]\n";
-            else if(r == 1) oss << imu.T_cam_imu.translation.y << "]\n";
-            else oss << imu.T_cam_imu.translation.z << "]\n";
+            oss << "      - [" << formatNumber(imu.T_cam_imu.rotation.m[r][0], styleBit(imu.reserved[0], r * 4 + 0)) << ", "
+                << formatNumber(imu.T_cam_imu.rotation.m[r][1], styleBit(imu.reserved[0], r * 4 + 1)) << ", "
+                << formatNumber(imu.T_cam_imu.rotation.m[r][2], styleBit(imu.reserved[0], r * 4 + 2)) << ", ";
+            if(r == 0) oss << formatNumber(imu.T_cam_imu.translation.x, styleBit(imu.reserved[0], 0 * 4 + 3)) << "]\n";
+            else if(r == 1) oss << formatNumber(imu.T_cam_imu.translation.y, styleBit(imu.reserved[0], 1 * 4 + 3)) << "]\n";
+            else oss << formatNumber(imu.T_cam_imu.translation.z, styleBit(imu.reserved[0], 2 * 4 + 3)) << "]\n";
         }
         oss << "      - [0.0, 0.0, 0.0, 1.0]\n";
     } else if(entry == "timeshift_cam_imu") {
-        oss << "   timeshift_cam_imu: " << std::fixed << std::setprecision(6) << imu.timeshift_cam_imu << "\n";
+        oss << "   timeshift_cam_imu: " << formatNumber(imu.timeshift_cam_imu, styleBit(imu.reserved[0], 12)) << "\n";
     } else if(entry == "intrinsics") {
         // params_imu.yaml order is [cx, cy, fx, fy] (OpenCV-style IMU format).
-        oss << "   intrinsics: [" << std::fixed << std::setprecision(6) << imu.intrinsics.cx << ", "
-            << imu.intrinsics.cy << ", " << imu.intrinsics.fx << ", " << imu.intrinsics.fy << "]\n";
+        oss << "   intrinsics: [" << formatNumber(imu.intrinsics.cx, styleBit(imu.reserved[0], 13)) << ", "
+            << formatNumber(imu.intrinsics.cy, styleBit(imu.reserved[0], 13)) << ", " << formatNumber(imu.intrinsics.fx, styleBit(imu.reserved[0], 13)) << ", "
+            << formatNumber(imu.intrinsics.fy, styleBit(imu.reserved[0], 13)) << "]\n";
     } else if(entry == "distortion_model") {
         oss << "   distortion_model: " << imu.distortion_model << "\n";
     } else if(entry == "distortion_coeffs") {
         oss << "   distortion_coeffs: [";
         for(size_t i = 0; i < imu.distortion_coeffs.size(); ++i) {
             if(i > 0) oss << ", ";
-            oss << std::fixed << std::setprecision(6) << imu.distortion_coeffs[i];
+            oss << formatNumber(imu.distortion_coeffs[i], styleBit(imu.reserved[0], 14));
         }
         oss << "]\n";
     } else if(entry == "resolution") {
@@ -281,35 +326,102 @@ static void writeCam0Field(std::ostringstream &oss, const CameraImuParams &imu, 
 
 std::string toYaml(const CameraImuParams &imu) {
     std::ostringstream oss;
-    // The master camera is always cam_0, so the block key is fixed.
-    oss << "cam0:\n";
-    if(imu.cam0_order.empty()) {
-        // Programmatically-built data without a recorded source order: standard order
-        writeCam0Field(oss, imu, "T_cam_imu");
-        writeCam0Field(oss, imu, "timeshift_cam_imu");
-        writeCam0Field(oss, imu, "intrinsics");
-        writeCam0Field(oss, imu, "distortion_model");
-        writeCam0Field(oss, imu, "distortion_coeffs");
-        writeCam0Field(oss, imu, "resolution");
-    } else {
-        for(const auto &entry : imu.cam0_order) {
-            writeCam0Field(oss, imu, entry);
+    auto               writeCam0 = [&]() {
+        // The master camera is always cam_0, so the block key is fixed.
+        oss << "cam0:\n";
+        if(imu.cam0_order.empty()) {
+            // Programmatically-built data without a recorded source order: standard order
+            writeCam0Field(oss, imu, "T_cam_imu");
+            writeCam0Field(oss, imu, "timeshift_cam_imu");
+            writeCam0Field(oss, imu, "intrinsics");
+            writeCam0Field(oss, imu, "distortion_model");
+            writeCam0Field(oss, imu, "distortion_coeffs");
+            writeCam0Field(oss, imu, "resolution");
+        } else {
+            for(const auto &entry : imu.cam0_order) {
+                writeCam0Field(oss, imu, entry);
+            }
+        }
+    };
+    auto writeImu0 = [&]() {
+        oss << "imu0:\n";
+        if(!imu.imu0_text.empty()) {
+            oss << imu.imu0_text << "\n";
+        }
+    };
+    auto writeGravity = [&]() {
+        oss << "gravity: [";
+        for(size_t i = 0; i < imu.gravity.size(); ++i) {
+            if(i > 0) oss << ", ";
+            oss << formatNumber(imu.gravity[i], styleBit(imu.reserved[0], 15));
+        }
+        oss << "]\n";
+    };
+
+    if(imu.block_order.empty()) {
+        // Data built in code (no source): keep the historical cam0 / imu0 / gravity / extras layout.
+        writeCam0();
+        writeImu0();
+        writeGravity();
+        if(!imu.extra_blocks.empty()) {
+            oss << "\n" << imu.extra_blocks << "\n";
+        }
+        return oss.str();
+    }
+
+    // Parsed data: emit the TOP-LEVEL blocks in the exact order the source file had them. This is
+    // what keeps `calibration_info` at the head of a new-format params_imu.yaml instead of moving
+    // it behind `gravity:`. Unmodeled blocks are already concatenated in capture order in
+    // extra_blocks; consume them in that same order whenever the order list names a non-modeled
+    // block. Unknown entries in block_order are treated as unmodeled blocks, so an older binary
+    // parsing a newer layout cannot lose one.
+    std::vector<std::string> extras;
+    if(!imu.extra_blocks.empty()) {
+        std::istringstream in(imu.extra_blocks);
+        std::string        line;
+        std::string        current;
+        while(std::getline(in, line)) {
+            if(!line.empty() && line[0] != ' ' && line[0] != '\t') {
+                if(!current.empty()) {
+                    extras.push_back(current);
+                    current.clear();
+                }
+            }
+            if(!current.empty()) {
+                current += '\n';
+            }
+            current += line;
+        }
+        if(!current.empty()) {
+            extras.push_back(current);
         }
     }
-    oss << "imu0:\n";
-    if(!imu.imu0_text.empty()) {
-        oss << imu.imu0_text << "\n";
+
+    bool wroteCam0 = false;
+    bool wroteImu0 = false;
+    bool wroteGravity = false;
+    size_t nextExtra = 0;
+    for(const auto &block : imu.block_order) {
+        if(block == "cam0" && !wroteCam0) {
+            writeCam0();
+            wroteCam0 = true;
+        } else if(block == "imu0" && !wroteImu0) {
+            writeImu0();
+            wroteImu0 = true;
+        } else if(block == "gravity" && !wroteGravity) {
+            writeGravity();
+            wroteGravity = true;
+        } else if(nextExtra < extras.size()) {
+            oss << extras[nextExtra++] << "\n";
+        }
     }
-    oss << "gravity: [";
-    for(size_t i = 0; i < imu.gravity.size(); ++i) {
-        if(i > 0) oss << ", ";
-        oss << std::fixed << std::setprecision(6) << imu.gravity[i];
-    }
-    oss << "]\n";
-    // Unmodeled top-level blocks (kept verbatim by the parser) follow the modeled content, so a
-    // newer params_imu.yaml format needs no library change.
-    if(!imu.extra_blocks.empty()) {
-        oss << "\n" << imu.extra_blocks << "\n";
+    // A handful of callers clear/keep block_order while editing modeled fields; never drop a
+    // modeled block or a leftover unknown block.
+    if(!wroteCam0) writeCam0();
+    if(!wroteImu0) writeImu0();
+    if(!wroteGravity && imu.gravity.size() == 3) writeGravity();
+    for(; nextExtra < extras.size(); ++nextExtra) {
+        oss << extras[nextExtra] << "\n";
     }
     return oss.str();
 }
@@ -484,12 +596,11 @@ std::string formatTimeValueLikeSource(const std::string &sourceNumber, double va
     return std::string(buffer);
 }
 
-/// The value the cam0 block will actually carry: toYaml() writes timeshift_cam_imu with 6 fixed
-/// decimals, so this is the number the written file shows. The imu0 alignment uses it, otherwise the
-/// two keys would differ in their last digits (full double vs the 1 µs the file can express) and a
-/// re-fed file would rewrite that line once more - the block is supposed to be byte-stable instead.
+/// The exact value the cam0 block carries. Both `timeshift_cam_imu` and `time_offset` are written
+/// with a shortest-round-trip double, so the alignment target is the value itself (no 1 µs
+/// quantization); the two keys then agree exactly and a re-fed file does not churn.
 double writtenTimeShift(double value) {
-    return std::round(value * 1e6) / 1e6;
+    return value;
 }
 
 /**

@@ -158,7 +158,7 @@ struct CameraParams {
     double       calibration_temperature;  ///< Calibration temperature (°C) from params_cam.yaml environment.temperature; NaN when the file provides none
     std::vector<std::string> quoted_fields;  ///< Names of the string fields that were double-quoted in the source params_cam.yaml (`id`, `name`, `distortion_model`); the YAML writer re-emits exactly those in double quotes, so the generated file keeps the source's quoting. Empty for programmatically built data
     std::vector<ExtraYamlField> extra_fields;  ///< Unmodeled camera fields (and unmodeled fields inside `intrinsics` / `distortion` / `extrinsics`), kept verbatim in source order and re-emitted unchanged, so a newer calibration format needs no library change (e.g. `reproj_err_rmse` / `reproj_err_mean`). Empty for older-format files and for programmatically built data
-    int          reserved[16];    ///< Reserved for future extension
+    int          reserved[16];    ///< Reserved for future extension. reserved[0] carries the source's per-value number-notation mask (internal; do not use).
 };
 
 // ============================================================================
@@ -241,7 +241,7 @@ struct CameraImuParams {
     /// yields deterministic zeros, never indeterminate memory.
     CameraImuParams()
         : intrinsics(), resolution(), distortion_model(), distortion_coeffs(), timeshift_cam_imu(0.0),
-          T_cam_imu(), cam0_order(), imu0_text(), gravity(), extra_blocks() {
+          T_cam_imu(), cam0_order(), imu0_text(), gravity(), extra_blocks(), block_order() {
         memset(reserved, 0, sizeof(reserved));
     }
 
@@ -254,8 +254,9 @@ struct CameraImuParams {
     std::vector<std::string> cam0_order;         ///< cam0 field emission order: known-key tokens ("T_cam_imu", "timeshift_cam_imu", "intrinsics", "distortion_model", "distortion_coeffs", "resolution") or raw "key: value" lines for non-modeled fields; preserves the source order on re-output
     std::string              imu0_text;          ///< Raw passthrough imu0 block (never transformed)
     std::vector<double>      gravity;            ///< Gravity vector [gx, gy, gz] in the **unified world frame (calibration-board plane 0)**, m/s^2 - NOT the IMU frame
-    std::string              extra_blocks;       ///< Unmodeled TOP-LEVEL blocks of params_imu.yaml (a `key:` header plus its indented body), kept verbatim and emitted after `gravity:`. The OpenCV flavour lines (`%YAML:1.0`, `---`), comments outside a block and storage-pad lines are NOT collected, so existing files keep their byte output
-    int                      reserved[16];       ///< Reserved for future extension
+    std::string              extra_blocks;       ///< Unmodeled TOP-LEVEL blocks of params_imu.yaml (a `key:` header plus its indented body), kept verbatim. The OpenCV flavour lines (`%YAML:1.0`, `---`), comments outside a block and storage-pad lines are NOT collected, so existing files keep their byte output
+    std::vector<std::string> block_order;        ///< TOP-LEVEL block order of the source params_imu.yaml: modeled tokens `cam0` / `imu0` / `gravity` or an unmodeled block key (`calibration_info`, `mag0`, ...). Empty for programmatically-built data, which then uses the legacy cam0/imu0/gravity/extra order.
+    int                      reserved[16];       ///< Reserved for future extension. reserved[0] carries the source's per-value number-notation mask (internal; do not use).
 };
 
 // ============================================================================
