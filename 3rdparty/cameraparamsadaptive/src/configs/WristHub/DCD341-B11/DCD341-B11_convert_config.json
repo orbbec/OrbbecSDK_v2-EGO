@@ -21,10 +21,6 @@
   "file_type": "config",
   "fingerprint": "", // always empty here; the generated params records hash(source config semantic fields)
   "body_fingerprint": "", // always empty here; the generated params records hash(its own semantic fields)
-  // Per-rate IMU delay compensation, applied regardless of the calibration_info.format_version
-  // in params_imu.yaml (new production must match the shipped timeshift too).
-  "imu_freq": [400, 1000],
-  "compensate_value": [-0.00685, -0.002833],
   "pid": "0x1214", // product PID; with the per-camera module it selects this file in multi-product firmware
   "cameras": [
     {
