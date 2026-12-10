@@ -170,6 +170,7 @@ void EGODepthNetDevice::init() {
     auto propertyServer         = getPropertyServer();
     auto vendorPropertyAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
     propertyServer->registerProperty(OB_STRUCT_DEVICE_MODEL_TYPE, "r", "r", vendorPropertyAccessor.get());
+    propertyServer->registerProperty(OB_STRUCT_EGO_STATE_REPORT, "r", "r", vendorPropertyAccessor.get());
 
     // Trim the sensor/component tree for the active depth work mode. Structural changes only: init() runs
     // from the constructor, so nothing here may instantiate a sensor/component (see postInitialize()).
