@@ -91,17 +91,20 @@ void UMIFingerNetDevice::init() {
     }
     fetchExtensionInfo();
 
+    const auto firmwareVersionInt = getFirmwareVersionInt();
+    LOG_INFO("UMIFingerNetDevice: firmware={}, firmwareInt={}", deviceInfo_->fwVersion_, firmwareVersionInt);
+
     auto netPortInfo = std::dynamic_pointer_cast<const NetSourcePortInfo>(enumInfo_->getSourcePortInfoList().front());
     if(netPortInfo) {
         const auto deviceIp = netPortInfo->address;
-        if(getFirmwareVersionInt() >= 10107) {
+        if(firmwareVersionInt >= 10017) {
             registerComponent(OB_DEV_COMPONENT_SDCARD_MULTIPART_UPLOAD, [this, deviceIp]() {
                 return std::make_shared<SdcardMultipartUploadPort>(this, deviceIp);
             });
         }
-        registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, deviceIp]() {
+        registerComponent(OB_DEV_COMPONENT_SDCARD_FILE_SERVICE_MANAGER, [this, deviceIp, firmwareVersionInt]() {
             UploadPolicy policy;
-            policy.firmwareQueueSupported = getFirmwareVersionInt() >= 10107;
+            policy.firmwareQueueSupported = firmwareVersionInt >= 10017;
             return std::make_shared<HttpFileServiceManager>(this, deviceIp, policy);
         });
     }

@@ -116,7 +116,7 @@ std::shared_ptr<ob::DataAcquisitionDevice> openDevice(ob::Context &context, cons
     }
     auto device = ob::DataAcquisitionDevice::fromDevice(raw);
     if(!device->isSdcardMultipartUploadSupported()) {
-        throw std::runtime_error("SD-card multipart upload requires a supported EGO-series device and firmware 1.2.14 or later");
+        throw std::runtime_error("SD-card multipart upload is unavailable for the current device, connection, or firmware");
     }
     return device;
 }
