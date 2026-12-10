@@ -198,14 +198,15 @@ double applyImuTimeShiftCompat(double timeshiftCamImu, const ImuTimeShiftCompat 
  * @brief Clock information the per-IMU-rate compensation needs from params_imu.yaml.
  *
  * `formatVersion` is `calibration_info.format_version` of the TOP-LEVEL block a new-format file
- * carries (`"2.0"` and later mean the new firmware, which needs no compensation). It is empty for
- * every pre-2026-11 file, which has no such block. `updateRate` is `imu0.update_rate` in Hz, or
- * -1 when the block has no usable `update_rate` key.
+ * carries. It is informational only: since 2.9.0 the per-rate compensation is applied to every
+ * version (new production must match the shipped timeshift), so it no longer gates anything. It is
+ * empty for every pre-2026-11 file. `updateRate` is `imu0.update_rate` in Hz, or -1 when the block
+ * has no usable `update_rate` key.
  */
 struct ImuClockInfo {
     ImuClockInfo() : formatVersion(), updateRate(-1) {}
 
-    std::string formatVersion;  ///< calibration_info.format_version (empty = legacy file)
+    std::string formatVersion;  ///< calibration_info.format_version (informational; no longer gates compensation)
     int         updateRate;     ///< imu0.update_rate in Hz (-1 = absent or unparsable)
 };
 

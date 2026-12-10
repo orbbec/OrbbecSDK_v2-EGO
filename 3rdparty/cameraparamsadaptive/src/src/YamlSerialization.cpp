@@ -467,30 +467,6 @@ std::string unquoteYamlScalar(const std::string &text) {
     return s;
 }
 
-/// True when @p version reads as a `major.minor` (or `major`) number at least major.minor. A
-/// non-numeric or empty value counts as older, which is the safe default for the legacy files.
-bool imuFormatVersionAtLeast(const std::string &version, int major, int minor) {
-    const std::string v = unquoteYamlScalar(version);
-    size_t            pos = 0;
-    while(pos < v.size() && std::isdigit(static_cast<unsigned char>(v[pos]))) {
-        ++pos;
-    }
-    if(pos == 0) {
-        return false;
-    }
-    const int parsedMajor = std::atoi(v.substr(0, pos).c_str());
-    int       parsedMinor = 0;
-    if(pos < v.size() && v[pos] == '.') {
-        const size_t start = ++pos;
-        while(pos < v.size() && std::isdigit(static_cast<unsigned char>(v[pos]))) {
-            ++pos;
-        }
-        if(pos > start) {
-            parsedMinor = std::atoi(v.substr(start, pos - start).c_str());
-        }
-    }
-    return parsedMajor > major || (parsedMajor == major && parsedMinor >= minor);
-}
 
 }  // namespace
 
@@ -551,9 +527,6 @@ double applyImuFrequencyCompensation(double timeshiftCamImu, const ImuTimeShiftC
                                      const ImuClockInfo &clock) {
     if(!compat.hasCompensation()) {
         return timeshiftCamImu;  // the config declares no per-rate compensation
-    }
-    if(imuFormatVersionAtLeast(clock.formatVersion, 2, 0)) {
-        return timeshiftCamImu;  // new-format params_imu.yaml: newly produced unit on new firmware
     }
     if(compat.imu_freq.size() != compat.compensate_value.size()) {
         throw std::runtime_error("imu_freq and compensate_value must have the same number of entries");
