@@ -86,6 +86,14 @@ OB_EXPORT void ob_device_get_time_sync_mode(const ob_device *device, ob_time_syn
 OB_EXPORT void ob_device_set_scheduled_exposure_time(ob_device *device, uint64_t exposure_time_us, ob_error **error);
 
 /**
+ * @brief Schedule an I-frame request at an absolute UTC time.
+ * @param[in] device The data-acquisition device.
+ * @param[in] request_time_us Microseconds since 1970-01-01T00:00:00Z.
+ * @param[out] error Set if the device rejects the request or the transfer fails.
+ */
+OB_EXPORT void ob_device_set_scheduled_i_frame_request_time(ob_device *device, uint64_t request_time_us, ob_error **error);
+
+/**
  * @brief Read the UTC-to-TSF offset for the current configuration.
  * @param[in] device The device.
  * @param[out] anchor The anchor, written only on success.

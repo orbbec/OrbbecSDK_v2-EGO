@@ -1153,6 +1153,13 @@ typedef enum {
      */
     OB_STRUCT_SCHEDULED_EXPOSURE_TIME = 1111,
 
+    /**
+     * @brief Schedule a future I-frame request. Write only.
+     * @details The payload is one 64-bit little-endian unsigned integer,
+     *          an absolute UTC timestamp in microseconds since 1970-01-01T00:00:00Z.
+     */
+    OB_STRUCT_SCHEDULED_I_FRAME_REQUEST_TIME = 1113,
+
 
     /**
      * @brief File name used for firmware SD-card recordings.

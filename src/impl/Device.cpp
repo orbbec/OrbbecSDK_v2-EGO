@@ -73,6 +73,7 @@ constexpr int32_t kBluetoothClearPairingValue = 1;
 constexpr size_t kNtpServerIpBufferSize = 46;
 
 static_assert(sizeof(OBScheduledExposureTime) == 8, "Scheduled exposure payload must occupy 8 bytes");
+static_assert(sizeof(OBScheduledIFrameRequestTime) == 8, "Scheduled I-frame request payload must occupy 8 bytes");
 
 bool isNtpServerIpLiteral(const char *address) {
     in_addr  ipv4{};
@@ -1257,6 +1258,17 @@ void ob_device_set_scheduled_exposure_time(ob_device *device, uint64_t exposure_
     propertyServer->setStructureData(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, payload, libobsensor::PROP_ACCESS_USER);
 }
 HANDLE_EXCEPTIONS_NO_RETURN(device, exposure_time_us)
+
+void ob_device_set_scheduled_i_frame_request_time(ob_device *device, uint64_t request_time_us, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    std::vector<uint8_t> payload(sizeof(OBScheduledIFrameRequestTime));
+    for(size_t i = 0; i < payload.size(); ++i) {
+        payload[i] = static_cast<uint8_t>(request_time_us >> (i * 8));
+    }
+    auto propertyServer = device->device->getPropertyServer();
+    propertyServer->setStructureData(OB_STRUCT_SCHEDULED_I_FRAME_REQUEST_TIME, payload, libobsensor::PROP_ACCESS_USER);
+}
+HANDLE_EXCEPTIONS_NO_RETURN(device, request_time_us)
 
 void ob_device_get_utc_tsf_anchor(ob_device *device, ob_utc_tsf_anchor *anchor, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);

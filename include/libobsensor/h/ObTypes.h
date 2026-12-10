@@ -2456,6 +2456,13 @@ typedef struct {
     uint64_t exposureTimeUs; /**< Absolute UTC microseconds since 1970-01-01T00:00:00Z. */
 } OBScheduledExposureTime, ob_scheduled_exposure_time;
 
+/**
+ * @brief Future I-frame request time for OB_STRUCT_SCHEDULED_I_FRAME_REQUEST_TIME.
+ */
+typedef struct {
+    uint64_t requestTimeUs; /**< Absolute UTC microseconds since 1970-01-01T00:00:00Z. */
+} OBScheduledIFrameRequestTime, ob_scheduled_i_frame_request_time;
+
 /** @brief Device time synchronization source. */
 typedef enum {
     OB_TIME_SYNC_MODE_BLE_PPS = 1, /**< Bluetooth Low Energy and PPS. */

@@ -620,6 +620,13 @@ public:
         Error::handle(&error);
     }
 
+    /** @brief Schedule an I-frame request at a future absolute UTC time. */
+    void setScheduledIFrameRequestTime(uint64_t requestTimeUs) const {
+        ob_error *error = nullptr;
+        ob_device_set_scheduled_i_frame_request_time(impl_, requestTimeUs, &error);
+        Error::handle(&error);
+    }
+
     /** @brief Read the UTC-to-TSF offset for the current configuration. */
     OBUtcTsfAnchor getUtcTsfAnchor() const {
         ob_error      *error = nullptr;
