@@ -48,6 +48,8 @@ extern "C" {
 
 namespace libobsensor {
 
+constexpr int GVCPClient::MAX_SOCKETS;
+
 GVCPClient::GVCPClient() {
     runtimeConfig_ = GVCPRuntimeConfig::getInstance();
 
@@ -57,105 +59,113 @@ GVCPClient::GVCPClient() {
         THROW_IO_EXCEPTION(utils::string::to_string() << "Failed to initialize WinSock! err_code=" << GET_LAST_ERROR());
     }
 #endif
-    openClientSockets();
+    std::fill(actionSocks_, actionSocks_ + MAX_SOCKETS, INVALID_SOCKET);
+    // The destructor does not run if construction fails; release published
+    // sockets and WinSock before rethrowing.
+    try {
+        openClientSockets();
+    }
+    catch(...) {
+        closeClientSockets();
+#if (defined(WIN32) || defined(_WIN32) || defined(WINCE))
+        WSACleanup();
+#endif
+        throw;
+    }
 }
 
 GVCPClient::~GVCPClient() {
     std::lock_guard<std::mutex> lck(queryMtx_);
     std::lock_guard<std::mutex> actionLck(actionSocketMtx_);
+    closeClientSockets();
 #if (defined(WIN32) || defined(_WIN32) || defined(WINCE))
     WSACleanup();
 #endif
-    closeClientSockets();
 }
 
 std::vector<GVCPDeviceInfo> GVCPClient::queryNetDeviceList() {
     std::lock_guard<std::mutex> lck(queryMtx_);
-
-    auto tmpList = devInfoList_;
-    devInfoList_.clear();
-
-    checkAndUpdateSockets();
-    std::vector<std::thread> threads;
+    auto                        tmpList = devInfoList_;
     try {
-        for(int i = 0; i < sockCount_; ++i) {
-            threads.emplace_back(&GVCPClient::sendGVCPDiscovery, this, socketInfos_[i]);
-        }
-    }
-    catch(const std::exception &e) {
-        LOG_ERROR("GVCPClient: failed to create discovery thread: {}", e.what());
-        for(auto &t: threads) {
-            if(t.joinable()) {
-                t.join();
-            }
-        }
-        return tmpList;
-    }
-
-    for(auto &thread: threads) {
-        thread.join();
-    }
-
-    // devInfoList_ remove duplication
-    if(!devInfoList_.empty()) {
-        auto iter = devInfoList_.begin();
-        while(iter != devInfoList_.end()) {
-            auto it = std::find_if(iter + 1, devInfoList_.end(), [&](const GVCPDeviceInfo &other) { return *iter == other; });
-            if(it != devInfoList_.end()) {
-                devInfoList_.erase(it);
-                continue;
-            }
-            iter++;
-        }
-    }
-    // devInfoList_ remove duplication from different virtual netinterface bind to the same physical netinterface
-    if(devInfoList_.size() > 1) {
-        // devInfoList_ to map
-        std::map<std::string, std::vector<GVCPDeviceInfo>> groups;
-        for(auto &info: devInfoList_) {
-            groups[info.mac].push_back(info);
+        if(!checkAndUpdateSockets()) {
+            return tmpList;
         }
         devInfoList_.clear();
-        for(auto &infos: groups) {
-            GVCPDeviceInfo *best = nullptr;
-            for(auto &info: infos.second) {
-                if(utils::isSameSubnet(info.localIp, info.ip, info.localSubnetLength)) {
-                    best = &info;
-                    break;
-                }
-            }
-            if(!best) {
-                std::sort(infos.second.begin(), infos.second.end(), [](const GVCPDeviceInfo &a, const GVCPDeviceInfo &b) { return a.localIp < b.localIp; });
-                best = &infos.second[0];
-            }
-            devInfoList_.push_back(*best);
-        }
-    }
 
-    // Compare two std::vector:
-    // 1. elements are unique in both vectors
-    // 2. order of the item may be different
-    auto compare = [](const std::vector<GVCPDeviceInfo> &vec1, std::vector<GVCPDeviceInfo> &vec2) -> bool {
-        if(vec1.size() != vec2.size()) {
-            return false;
+        // Futures join every started worker on success or unwinding and bring
+        // worker exceptions back to this boundary before the next query.
+        std::vector<std::future<void>> futures;
+        for(int i = 0; i < sockCount_; ++i) {
+            futures.emplace_back(std::async(std::launch::async, &GVCPClient::sendGVCPDiscovery, this, socketInfos_[i]));
         }
-        // For small vectors, linear search might be faster
-        for(const auto &item: vec2) {
-            if(std::find(vec1.begin(), vec1.end(), item) == vec1.end()) {
+        for(auto &future: futures) {
+            future.get();
+        }
+
+        // devInfoList_ remove duplication
+        if(!devInfoList_.empty()) {
+            auto iter = devInfoList_.begin();
+            while(iter != devInfoList_.end()) {
+                auto it = std::find_if(iter + 1, devInfoList_.end(), [&](const GVCPDeviceInfo &other) { return *iter == other; });
+                if(it != devInfoList_.end()) {
+                    devInfoList_.erase(it);
+                    continue;
+                }
+                iter++;
+            }
+        }
+        // devInfoList_ remove duplication from different virtual netinterface bind to the same physical netinterface
+        if(devInfoList_.size() > 1) {
+            // devInfoList_ to map
+            std::map<std::string, std::vector<GVCPDeviceInfo>> groups;
+            for(auto &info: devInfoList_) {
+                groups[info.mac].push_back(info);
+            }
+            devInfoList_.clear();
+            for(auto &infos: groups) {
+                GVCPDeviceInfo *best = nullptr;
+                for(auto &info: infos.second) {
+                    if(utils::isSameSubnet(info.localIp, info.ip, info.localSubnetLength)) {
+                        best = &info;
+                        break;
+                    }
+                }
+                if(!best) {
+                    std::sort(infos.second.begin(), infos.second.end(), [](const GVCPDeviceInfo &a, const GVCPDeviceInfo &b) { return a.localIp < b.localIp; });
+                    best = &infos.second[0];
+                }
+                devInfoList_.push_back(*best);
+            }
+        }
+
+        // Compare two std::vector:
+        // 1. elements are unique in both vectors
+        // 2. order of the item may be different
+        auto compare = [](const std::vector<GVCPDeviceInfo> &vec1, std::vector<GVCPDeviceInfo> &vec2) -> bool {
+            if(vec1.size() != vec2.size()) {
                 return false;
             }
+            // For small vectors, linear search might be faster
+            for(const auto &item: vec2) {
+                if(std::find(vec1.begin(), vec1.end(), item) == vec1.end()) {
+                    return false;
+                }
+            }
+
+            return true;
+        };
+
+        if(!compare(tmpList, devInfoList_)) {
+            LOG_DEBUG("queryNetDevice completed ({}):", devInfoList_.size());
+            for(auto &&info: devInfoList_) {
+                LOG_DEBUG("\t- mac:{}, ip:{}, sn:{}, pid:0x{:04x}, localIp: {}", info.mac, info.ip, info.sn, info.pid, info.localIp);
+            }
         }
 
-        return true;
-    };
-
-    if(!compare(tmpList, devInfoList_)) {
-        LOG_DEBUG("queryNetDevice completed ({}):", devInfoList_.size());
-        for(auto &&info: devInfoList_) {
-            LOG_DEBUG("\t- mac:{}, ip:{}, sn:{}, pid:0x{:04x}, localIp: {}", info.mac, info.ip, info.sn, info.pid, info.localIp);
-        }
+        return devInfoList_;
     }
-
+    CATCH_EXCEPTION
+    devInfoList_.swap(tmpList);
     return devInfoList_;
 }
 
@@ -181,14 +191,13 @@ bool GVCPClient::forceIpConfig(std::string macAddress, const OBNetIpConfig &conf
     return false;
 }
 
-bool GVCPClient::sendActionCommand(uint32_t deviceKey, uint32_t groupKey, uint32_t groupMask,
-                                   const std::string &destIp, uint64_t scheduledTime) {
+bool GVCPClient::sendActionCommand(uint32_t deviceKey, uint32_t groupKey, uint32_t groupMask, const std::string &destIp, uint64_t scheduledTime) {
     std::lock_guard<std::mutex> lck(actionSocketMtx_);
 
     SOCKADDR_IN destAddr;
     memset(&destAddr, 0, sizeof(destAddr));
-    destAddr.sin_family = AF_INET;
-    destAddr.sin_port   = htons(runtimeConfig_->getGvcpPort());
+    destAddr.sin_family        = AF_INET;
+    destAddr.sin_port          = htons(runtimeConfig_->getGvcpPort());
     const bool globalBroadcast = destIp.empty() || destIp == "255.255.255.255";
     if(globalBroadcast) {
         destAddr.sin_addr.s_addr = INADDR_BROADCAST;
@@ -198,7 +207,7 @@ bool GVCPClient::sendActionCommand(uint32_t deviceKey, uint32_t groupKey, uint32
         return false;
     }
 
-    const uint32_t destination = ntohl(destAddr.sin_addr.s_addr);
+    const uint32_t destination           = ntohl(destAddr.sin_addr.s_addr);
     const auto     isSameSubnetForSocket = [&](int index) {
         if(index < 0 || index >= sockCount_ || socketInfos_[index].subnetLength == 0 || socketInfos_[index].subnetLength > 32) {
             return false;
@@ -214,7 +223,7 @@ bool GVCPClient::sendActionCommand(uint32_t deviceKey, uint32_t groupKey, uint32
         const uint32_t local  = ntohl(localAddr.s_addr);
         return (destination & mask) == (local & mask);
     };
-    const auto     isDirectedBroadcastForSocket = [&](int index) {
+    const auto isDirectedBroadcastForSocket = [&](int index) {
         if(index < 0 || index >= sockCount_ || socketInfos_[index].subnetLength == 0 || socketInfos_[index].subnetLength >= 31) {
             return false;
         }
@@ -234,7 +243,7 @@ bool GVCPClient::sendActionCommand(uint32_t deviceKey, uint32_t groupKey, uint32
     int  unicastSocketIndex  = -1;
     if(!globalBroadcast) {
         for(int i = 0; i < actionSockCount_; ++i) {
-            if(actionSocks_[i] != 0 && actionSocks_[i] != INVALID_SOCKET && isDirectedBroadcastForSocket(i)) {
+            if(isValidSocket(actionSocks_[i]) && isDirectedBroadcastForSocket(i)) {
                 isDirectedBroadcast = true;
                 break;
             }
@@ -254,7 +263,7 @@ bool GVCPClient::sendActionCommand(uint32_t deviceKey, uint32_t groupKey, uint32
                         const char *localIp = inet_ntoa(localAddr.sin_addr);
                         if(localIp != nullptr) {
                             for(int i = 0; i < actionSockCount_; ++i) {
-                                if(actionSocks_[i] != 0 && actionSocks_[i] != INVALID_SOCKET && socketInfos_[i].address == localIp) {
+                                if(isValidSocket(actionSocks_[i]) && socketInfos_[i].address == localIp) {
                                     unicastSocketIndex = i;
                                     break;
                                 }
@@ -270,10 +279,9 @@ bool GVCPClient::sendActionCommand(uint32_t deviceKey, uint32_t groupKey, uint32
                 // probing is unavailable or the selected interface is not ready.
                 uint8_t bestPrefix = 0;
                 for(int i = 0; i < actionSockCount_; ++i) {
-                    if(actionSocks_[i] != 0 && actionSocks_[i] != INVALID_SOCKET && isSameSubnetForSocket(i)
-                       && (unicastSocketIndex < 0 || socketInfos_[i].subnetLength > bestPrefix)) {
+                    if(isValidSocket(actionSocks_[i]) && isSameSubnetForSocket(i) && (unicastSocketIndex < 0 || socketInfos_[i].subnetLength > bestPrefix)) {
                         unicastSocketIndex = i;
-                        bestPrefix          = socketInfos_[i].subnetLength;
+                        bestPrefix         = socketInfos_[i].subnetLength;
                     }
                 }
             }
@@ -294,7 +302,7 @@ bool GVCPClient::sendActionCommand(uint32_t deviceKey, uint32_t groupKey, uint32
     uint8_t  buffer[64];
     uint16_t payloadLen;
     if(scheduledTime != 0) {
-        payloadLen = sizeof(gvcp_action_cmd_scheduled_payload);
+        payloadLen  = sizeof(gvcp_action_cmd_scheduled_payload);
         header.wLen = htons(payloadLen);
         memcpy(buffer, &header, sizeof(header));
         uint32_t dk = htonl(deviceKey);
@@ -310,7 +318,7 @@ bool GVCPClient::sendActionCommand(uint32_t deviceKey, uint32_t groupKey, uint32
         }
     }
     else {
-        payloadLen = sizeof(gvcp_action_cmd_payload);
+        payloadLen  = sizeof(gvcp_action_cmd_payload);
         header.wLen = htons(payloadLen);
         memcpy(buffer, &header, sizeof(header));
         uint32_t dk = htonl(deviceKey);
@@ -323,7 +331,7 @@ bool GVCPClient::sendActionCommand(uint32_t deviceKey, uint32_t groupKey, uint32
 
     bool actionCommandSent = false;
     for(int i = 0; i < actionSockCount_; ++i) {
-        if(actionSocks_[i] == 0 || actionSocks_[i] == INVALID_SOCKET) {
+        if(!isValidSocket(actionSocks_[i])) {
             continue;
         }
         if(!globalBroadcast && ((isDirectedBroadcast && !isDirectedBroadcastForSocket(i)) || (!isDirectedBroadcast && i != unicastSocketIndex))) {
@@ -388,102 +396,69 @@ std::string getGateway(const std::string &ifName) {
 }
 #endif  // __linux__ || __ANDROID__
 
-int GVCPClient::openClientSockets() {
+static std::string formatMacAddress(const unsigned char *mac) {
+    std::ostringstream macAddressStream;
+    for(int i = 0; i < 6; ++i) {
+        macAddressStream << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(mac[i]);
+        if(i < 5) {
+            macAddressStream << ":";
+        }
+    }
+    return macAddressStream.str();
+}
+
+bool GVCPClient::getLocalInterfaces(std::vector<GVCPLocalInterfaceInfo> &interfaces) {
+    interfaces.clear();
+
 #if (defined(WIN32) || defined(_WIN32) || defined(WINCE))
     DWORD                                                                   ret;
     DWORD                                                                   size = 0;
     std::unique_ptr<IP_ADAPTER_ADDRESSES, void (*)(IP_ADAPTER_ADDRESSES *)> adapterAddresses(nullptr, [](IP_ADAPTER_ADDRESSES *p) { free(p); });
 
     ret = GetAdaptersAddresses(AF_INET, GAA_FLAG_INCLUDE_PREFIX, NULL, NULL, &size);
+    if(ret == ERROR_NO_DATA) {
+        // No usable address; a genuine empty result.
+        return true;
+    }
     if(ret != ERROR_BUFFER_OVERFLOW) {
-        fprintf(stderr, "GetAdaptersAddresses() failed...");
-        return -1;
+        LOG_ERROR_INTVL_MS(MAX_LOG_INTERVAL, "GetAdaptersAddresses() failed to query buffer size, err_code={}", ret);
+        return false;
     }
-    adapterAddresses.reset(reinterpret_cast<IP_ADAPTER_ADDRESSES *>(malloc(size)));
 
-    ret = GetAdaptersAddresses(AF_INET, GAA_FLAG_INCLUDE_PREFIX, NULL, adapterAddresses.get(), &size);
+    // The adapter set can change between the size query and the data query, so
+    // ERROR_BUFFER_OVERFLOW can still be returned here. Retry with the updated
+    // size instead of reporting a failure.
+    for(int attempt = 0; attempt < 3; ++attempt) {
+        adapterAddresses.reset(reinterpret_cast<IP_ADAPTER_ADDRESSES *>(malloc(size)));
+        if(adapterAddresses == nullptr) {
+            LOG_ERROR_INTVL_MS(MAX_LOG_INTERVAL, "failed to allocate adapter address buffer");
+            return false;
+        }
+
+        ret = GetAdaptersAddresses(AF_INET, GAA_FLAG_INCLUDE_PREFIX, NULL, adapterAddresses.get(), &size);
+        if(ret == ERROR_SUCCESS) {
+            break;
+        }
+        if(ret == ERROR_NO_DATA) {
+            // No usable address; a genuine empty result.
+            return true;
+        }
+        if(ret != ERROR_BUFFER_OVERFLOW) {
+            LOG_ERROR_INTVL_MS(MAX_LOG_INTERVAL, "GetAdaptersAddresses() failed, err_code={}", ret);
+            return false;
+        }
+    }
     if(ret != ERROR_SUCCESS) {
-        fprintf(stderr, "GetAdaptersAddresses() failed...");
-        return -1;
+        LOG_ERROR_INTVL_MS(MAX_LOG_INTERVAL, "GetAdaptersAddresses() failed after retries, err_code={}", ret);
+        return false;
     }
-
-    int index = 0;
 
     for(PIP_ADAPTER_ADDRESSES aa = adapterAddresses.get(); aa != NULL; aa = aa->Next) {
-        std::ostringstream macAddressStream;
-        for(int i = 0; i < 6; i++) {
-            macAddressStream << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(aa->PhysicalAddress[i]);
-            if(i < 5)
-                macAddressStream << ":";
-        }
-        std::string macAddress = macAddressStream.str();
+        std::string macAddress = aa->PhysicalAddressLength >= 6 ? formatMacAddress(aa->PhysicalAddress) : "unknown";
 
         for(PIP_ADAPTER_UNICAST_ADDRESS ua = aa->FirstUnicastAddress; ua != NULL; ua = ua->Next) {
             SOCKADDR_IN addrSrv;
-            addrSrv                  = *(SOCKADDR_IN *)ua->Address.lpSockaddr;
-            addrSrv.sin_family       = AF_INET;
-            addrSrv.sin_port         = htons(0);
-            std::string ipStr        = inet_ntoa(addrSrv.sin_addr);
-            uint8_t     subnetLength = ua->OnLinkPrefixLength;
-            std::string gateway      = "";
-            if(aa->FirstGatewayAddress != nullptr) {
-                SOCKADDR_IN *gatewayAddr = reinterpret_cast<SOCKADDR_IN *>(aa->FirstGatewayAddress->Address.lpSockaddr);
-                gateway                  = inet_ntoa(gatewayAddr->sin_addr);
-            }
-            // "127.0.0.1" is loopback address
-            if(strcmp(ipStr.c_str(), "127.0.0.1") == 0) {
-                continue;
-            }
-
-            SOCKET socket                       = openClientSocket(addrSrv);
-            int    curIndex                     = index++;
-            socketInfos_[curIndex].sock         = socket;
-            try {
-                std::lock_guard<std::mutex> actionLock(actionSocketMtx_);
-                actionSocks_[curIndex] = openActionSocket(addrSrv);
-            }
-            catch(const std::exception &e) {
-                LOG_WARN("Failed to create Action Command socket for {}: {}", ipStr, e.what());
-            }
-            socketInfos_[curIndex].mac          = macAddress;
-            socketInfos_[curIndex].address      = ipStr;
-            socketInfos_[curIndex].subnetLength = subnetLength;
-            socketInfos_[curIndex].gateway      = gateway;
-            LOG_DEBUG("local mac address: {},local ip address:{}", macAddress, ipStr);
-        }
-    }
-    sockCount_ = index;
-    {
-        std::lock_guard<std::mutex> actionLock(actionSocketMtx_);
-        actionSockCount_ = index;
-    }
-#else
-    struct ifaddrs *ifaddr, *ifa;
-    int             family, s, n;
-    char            host[NI_MAXHOST];
-
-    if(getifaddrs(&ifaddr) == -1) {
-        perror("getifaddrs");
-        exit(EXIT_FAILURE);
-    }
-
-    int index = 0;
-
-    for(ifa = ifaddr, n = 0; ifa != NULL; ifa = ifa->ifa_next, n++) {
-        if(ifa->ifa_addr == NULL)
-            continue;
-
-        family = ifa->ifa_addr->sa_family;
-
-        if(family == AF_INET) {
-            s = getnameinfo(ifa->ifa_addr, sizeof(struct sockaddr_in), host, NI_MAXHOST, NULL, 0, NI_NUMERICHOST);
-            if(s != 0) {
-                LOG_TRACE("getnameinfo() failed: {}", gai_strerror(s));
-                exit(EXIT_FAILURE);
-            }
-
-            SOCKADDR_IN addrSrv;
-            addrSrv            = *(SOCKADDR_IN *)ifa->ifa_addr;
+            addrSrv            = *(SOCKADDR_IN *)ua->Address.lpSockaddr;
             addrSrv.sin_family = AF_INET;
             addrSrv.sin_port   = htons(0);
             std::string ipStr  = inet_ntoa(addrSrv.sin_addr);
@@ -491,20 +466,66 @@ int GVCPClient::openClientSockets() {
             if(strcmp(ipStr.c_str(), "127.0.0.1") == 0) {
                 continue;
             }
-            ipAddressStrSet_.insert(ipStr);
 
-            SOCKET socket                   = openClientSocket(addrSrv);
-            int    curIndex                 = index++;
-            socketInfos_[curIndex].sock     = socket;
-            socketInfos_[curIndex].sockRecv = openClientRecvSocket(socket);
-            try {
-                std::lock_guard<std::mutex> actionLock(actionSocketMtx_);
-                actionSocks_[curIndex] = openActionSocket(addrSrv);
+            GVCPLocalInterfaceInfo info;
+            info.mac          = macAddress;
+            info.ip           = ipStr;
+            info.subnetLength = ua->OnLinkPrefixLength;
+            if(aa->FirstGatewayAddress != nullptr) {
+                SOCKADDR_IN *gatewayAddr = reinterpret_cast<SOCKADDR_IN *>(aa->FirstGatewayAddress->Address.lpSockaddr);
+                info.gateway             = inet_ntoa(gatewayAddr->sin_addr);
             }
-            catch(const std::exception &e) {
-                LOG_WARN("Failed to create Action Command socket for {}: {}", ipStr, e.what());
+            interfaces.push_back(info);
+        }
+    }
+#else
+    struct ifaddrs *ifaddr = nullptr;
+    if(getifaddrs(&ifaddr) == -1) {
+        LOG_ERROR_INTVL_MS(MAX_LOG_INTERVAL, "getifaddrs() failed, err_code={}", GET_LAST_ERROR());
+        return false;
+    }
+    std::unique_ptr<struct ifaddrs, void (*)(struct ifaddrs *)> ifaddrGuard(ifaddr, [](struct ifaddrs *p) {
+        if(p != nullptr) {
+            freeifaddrs(p);
+        }
+    });
+
+    // A temporary socket is only needed to query the MAC address with ioctl.
+    SOCKET ctrlSock = INVALID_SOCKET;
+#if !defined(__APPLE__)
+    ctrlSock = socket(AF_INET, SOCK_DGRAM, 0);
+#endif
+    std::unique_ptr<SOCKET, void (*)(SOCKET *)> ctrlSockGuard(&ctrlSock, [](SOCKET *s) { closeSocket(*s); });
+
+    int  family;
+    char host[NI_MAXHOST];
+    for(struct ifaddrs *ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next) {
+        if(ifa->ifa_addr == NULL) {
+            continue;
+        }
+
+        family = ifa->ifa_addr->sa_family;
+        if(family == AF_INET) {
+            struct sockaddr_in *sin = reinterpret_cast<struct sockaddr_in *>(ifa->ifa_addr);
+            if(inet_ntop(AF_INET, &sin->sin_addr, host, NI_MAXHOST) == nullptr) {
+                // Abort the whole enumeration: skipping just this interface
+                // would make reconciliation close its discovery sockets.
+                interfaces.clear();
+                LOG_ERROR_INTVL_MS(MAX_LOG_INTERVAL, "inet_ntop() failed, err_code={}", GET_LAST_ERROR());
+                return false;
             }
-            int prefixLength = 0;
+            std::string ipStr(host);
+            // "127.0.0.1" is loopback address
+            if(strcmp(ipStr.c_str(), "127.0.0.1") == 0) {
+                continue;
+            }
+
+            GVCPLocalInterfaceInfo info;
+            info.ip               = ipStr;
+            info.netInterfaceName = ifa->ifa_name;
+            info.mac              = "unknown";
+            info.gateway          = "unknown";
+            int prefixLength      = 0;
             if(ifa->ifa_netmask != NULL) {
                 struct sockaddr_in *netmask = (struct sockaddr_in *)ifa->ifa_netmask;
                 uint32_t            mask    = ntohl(netmask->sin_addr.s_addr);
@@ -513,74 +534,145 @@ int GVCPClient::openClientSockets() {
                     mask >>= 1;
                 }
             }
+            info.subnetLength = static_cast<uint8_t>(prefixLength);
 
-            LOG_DEBUG("getnameinfo-name: {}", ifa->ifa_name);
 #if defined(__APPLE__)
             auto mac = getMACAddress(ifaddr, ifa->ifa_name);
             if(mac != nullptr) {
-#else
-            struct ifreq ifr;
-            std::memset(&ifr, 0, sizeof(ifr));
-            std::strncpy(ifr.ifr_name, ifa->ifa_name, IFNAMSIZ - 1);
-
-            if(ioctl(socket, SIOCGIFHWADDR, &ifr) >= 0) {
-                unsigned char *mac = reinterpret_cast<unsigned char *>(ifr.ifr_hwaddr.sa_data);
-#endif
-                std::ostringstream macAddressStream;
-                for(int i = 0; i < 6; ++i) {
-                    macAddressStream << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(mac[i]);
-                    if(i < 5) {
-                        macAddressStream << ":";
-                    }
-                }
-
-                std::string interfaceNameStr(ifa->ifa_name);
-#if defined(__APPLE__)
-                // TODO get gateway for macOS
-                std::string gateway = "0.0.0.0";
-#else
-                std::string gateway = getGateway(interfaceNameStr);
-#endif
-                std::string macAddress                  = macAddressStream.str();
-                socketInfos_[curIndex].mac              = macAddress;
-                socketInfos_[curIndex].address          = ipStr;
-                socketInfos_[curIndex].netInterfaceName = interfaceNameStr;
-                socketInfos_[curIndex].gateway          = gateway;
-                socketInfos_[curIndex].subnetLength     = prefixLength;
-                LOG_DEBUG("local mac address: {},local ip address:{}, interfaceName:{}", macAddress, ipStr, interfaceNameStr);
+                info.mac = formatMacAddress(reinterpret_cast<const unsigned char *>(mac));
             }
+            // TODO get gateway for macOS
+            info.gateway = "0.0.0.0";
+#else
+            if(isValidSocket(ctrlSock)) {
+                struct ifreq ifr;
+                std::memset(&ifr, 0, sizeof(ifr));
+                std::strncpy(ifr.ifr_name, ifa->ifa_name, IFNAMSIZ - 1);
+                if(ioctl(ctrlSock, SIOCGIFHWADDR, &ifr) >= 0) {
+                    unsigned char *mac = reinterpret_cast<unsigned char *>(ifr.ifr_hwaddr.sa_data);
+                    info.mac           = formatMacAddress(mac);
+                }
+            }
+            info.gateway = getGateway(info.netInterfaceName);
+#endif
+
+            interfaces.push_back(info);
         }
     }
 
-    sockCount_ = index;
-    {
-        std::lock_guard<std::mutex> actionLock(actionSocketMtx_);
-        actionSockCount_ = index;
-    }
-    freeifaddrs(ifaddr);
 #endif
+
+    return true;
+}
+
+int GVCPClient::openClientSockets() {
+    sockCount_       = 0;
+    actionSockCount_ = 0;
+
+    std::vector<GVCPLocalInterfaceInfo> interfaces;
+    if(!getLocalInterfaces(interfaces)) {
+        // Enumeration failure is logged inside getLocalInterfaces().
+        return 0;
+    }
+
+    for(const auto &iface: interfaces) {
+        if(sockCount_ >= MAX_SOCKETS) {
+            LOG_ERROR("too many local network interfaces, only the first {} are used", MAX_SOCKETS);
+            break;
+        }
+        // Expected failures return false; a standard exception is a real
+        // construction failure and aborts, so the constructor can clean up.
+        addSocketInfo(iface);
+    }
 
     return sockCount_;
 }
 
+bool GVCPClient::addSocketInfo(const GVCPLocalInterfaceInfo &iface) {
+    SOCKADDR_IN addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port   = htons(0);
+    if(inet_pton(AF_INET, iface.ip.c_str(), &addr.sin_addr) != 1) {
+        LOG_WARN_INTVL_MS(MAX_LOG_INTERVAL, "invalid local ip address {}", iface.ip);
+        return false;
+    }
+
+    SOCKET sock = openClientSocket(addr);
+    if(!isValidSocket(sock)) {
+        LOG_WARN_INTVL_MS(MAX_LOG_INTERVAL, "failed to open discovery socket on {} ({})", iface.ip, iface.netInterfaceName);
+        return false;
+    }
+
+    SOCKET recvSock   = INVALID_SOCKET;
+    SOCKET actionSock = INVALID_SOCKET;
+    try {
+        recvSock   = openClientRecvSocket(sock);
+        actionSock = openActionSocket(addr);
+
+        GVCPSocketInfo info;
+        info.mac              = iface.mac;
+        info.address          = iface.ip;
+        info.netInterfaceName = iface.netInterfaceName;
+        info.gateway          = iface.gateway;
+        info.subnetLength     = iface.subnetLength;
+        info.sock             = sock;
+        info.sockRecv         = recvSock;
+
+        // Keep the log above the publish point: spdlog formatting may allocate
+        // and throw.
+        LOG_DEBUG("local mac address: {},local ip address:{}, interfaceName:{}", iface.mac, iface.ip, iface.netInterfaceName);
+
+        int index = sockCount_;
+        // Publish point. socketInfos_[index] is the last statement allowed to
+        // throw: it runs before the counts are updated, so a failure leaves the
+        // entry unpublished. After sockCount_ / actionSockCount_ are updated,
+        // no statement may throw; otherwise catch(...) below would close
+        // descriptors that are already visible to the discovery thread and
+        // counted as live, i.e. use-after-close once the OS reuses the numbers.
+        {
+            // socketInfos_ and actionSocks_ are indexed together; publish both
+            // under the same lock so sendActionCommand() never sees a
+            // half-updated pair.
+            std::lock_guard<std::mutex> actionLock(actionSocketMtx_);
+            socketInfos_[index] = info;
+            actionSocks_[index] = actionSock;
+            actionSockCount_    = index + 1;
+            sockCount_          = index + 1;
+        }
+        return true;
+    }
+    catch(...) {
+        closeSocket(sock);
+        closeSocket(recvSock);
+        closeSocket(actionSock);
+        throw;
+    }
+}
+
 void GVCPClient::closeClientSockets() {
     for(int i = 0; i < sockCount_; i++) {
-        closesocket(socketInfos_[i].sock);
-        if(socketInfos_[i].sockRecv > 0) {
-            closesocket(socketInfos_[i].sockRecv);
-        }
-        if(actionSocks_[i] != 0 && actionSocks_[i] != INVALID_SOCKET) {
-            closesocket(actionSocks_[i]);
-            actionSocks_[i] = 0;
-        }
+        closeSocket(socketInfos_[i].sock);
+        closeSocket(socketInfos_[i].sockRecv);
+        socketInfos_[i].sock     = INVALID_SOCKET;
+        socketInfos_[i].sockRecv = INVALID_SOCKET;
     }
+    for(int i = 0; i < actionSockCount_; i++) {
+        closeSocket(actionSocks_[i]);
+        actionSocks_[i] = INVALID_SOCKET;
+    }
+    sockCount_       = 0;
     actionSockCount_ = 0;
 }
 
 SOCKET GVCPClient::openActionSocket(SOCKADDR_IN addr) {
-    auto socket = openClientSocket(addr);
-    LOG_DEBUG("Created Action Command socket on {}", inet_ntoa(addr.sin_addr));
-    return socket;
+    // No success log: the caller does not own the descriptor yet, so a throwing
+    // log would leak it. Failure only disables sendActionCommand().
+    auto sock = openClientSocket(addr);
+    if(!isValidSocket(sock)) {
+        LOG_WARN_INTVL_MS(MAX_LOG_INTERVAL, "failed to create Action Command socket on {}", inet_ntoa(addr.sin_addr));
+    }
+    return sock;
 }
 
 SOCKET GVCPClient::openClientRecvSocket(SOCKET srcSock) {
@@ -593,8 +685,8 @@ SOCKET GVCPClient::openClientRecvSocket(SOCKET srcSock) {
     SOCKADDR_IN srcAddr;
     socklen_t   addrLen = sizeof(srcAddr);
     if(getsockname(srcSock, (struct sockaddr *)&srcAddr, &addrLen) == -1) {
-        LOG_TRACE("getsockname() failed: {}", strerror(errno));
-        return 0;
+        LOG_DEBUG_INTVL_MS(MAX_LOG_INTERVAL, "getsockname() failed, err_code={}", GET_LAST_ERROR());
+        return INVALID_SOCKET;
     }
 
     // create new socket
@@ -604,15 +696,27 @@ SOCKET GVCPClient::openClientRecvSocket(SOCKET srcSock) {
     addrSrv.sin_addr.s_addr = INADDR_ANY;
     addrSrv.sin_port        = srcAddr.sin_port;
 
-    return openClientSocket(addrSrv);
+    SOCKET recvSock = openClientSocket(addrSrv);
+    if(!isValidSocket(recvSock)) {
+        // Reconciliation retries the creation on every round while it keeps
+        // failing.
+        LOG_WARN_INTVL_MS(MAX_LOG_INTERVAL, "failed to create discovery receive socket on port {}", ntohs(srcAddr.sin_port));
+    }
+    return recvSock;
 #endif
 }
 
 SOCKET GVCPClient::openClientSocket(SOCKADDR_IN addr) {
+    // A throwing log would leak the unpublished descriptor, so log only before
+    // socket() or after closesocket().
+    std::string ip = inet_ntoa(addr.sin_addr);
+    LOG_INTVL(LOG_INTVL_OBJECT_TAG + "GVCP bind", MAX_LOG_INTERVAL, spdlog::level::debug, "bind {}:{}", ip, ntohs(addr.sin_port));
+
     // Create socket
     SOCKET sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if(sock == INVALID_SOCKET) {
-        THROW_IO_EXCEPTION(utils::string::to_string() << "Failed to create socket! err_code=" << GET_LAST_ERROR());
+        LOG_DEBUG_INTVL_MS(MAX_LOG_INTERVAL, "Failed to create socket, err_code={}", GET_LAST_ERROR());
+        return INVALID_SOCKET;
     }
 
     // Set broadcast options
@@ -620,20 +724,26 @@ SOCKET GVCPClient::openClientSocket(SOCKADDR_IN addr) {
 #if (defined(WIN32) || defined(_WIN32) || defined(WINCE))
     int err = setsockopt(sock, SOL_SOCKET, SO_BROADCAST, (char *)&bBroadcast, sizeof(bBroadcast));
     if(err == SOCKET_ERROR) {
+        int errCode = GET_LAST_ERROR();
         closesocket(sock);
-        THROW_INVALID_PARAM_EXCEPTION(utils::string::to_string() << "Failed to set socket broadcast option! err_code=" << GET_LAST_ERROR());
+        LOG_DEBUG_INTVL_MS(MAX_LOG_INTERVAL, "Failed to set socket broadcast option, err_code={}", errCode);
+        return INVALID_SOCKET;
     }
 #else
     // int     err = setsockopt(sock, SOL_SOCKET, SO_BROADCAST | SO_REUSEADDR, (char *)&bBroadcast, sizeof(bBroadcast));
     int err = setsockopt(sock, SOL_SOCKET, SO_BROADCAST, (char *)&bBroadcast, sizeof(bBroadcast));
     if(err == SOCKET_ERROR) {
+        int errCode = GET_LAST_ERROR();
         closesocket(sock);
-        THROW_INVALID_PARAM_EXCEPTION(utils::string::to_string() << "Failed to set socket boardcast option! err_code=" << GET_LAST_ERROR());
+        LOG_DEBUG_INTVL_MS(MAX_LOG_INTERVAL, "Failed to set socket boardcast option, err_code={}", errCode);
+        return INVALID_SOCKET;
     }
     err = setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (char *)&bBroadcast, sizeof(bBroadcast));
     if(err == SOCKET_ERROR) {
+        int errCode = GET_LAST_ERROR();
         closesocket(sock);
-        THROW_INVALID_PARAM_EXCEPTION(utils::string::to_string() << "Failed to set socket reuseaddr option! err_code=" << GET_LAST_ERROR());
+        LOG_DEBUG_INTVL_MS(MAX_LOG_INTERVAL, "Failed to set socket reuseaddr option, err_code={}", errCode);
+        return INVALID_SOCKET;
     }
 #endif
 
@@ -647,19 +757,21 @@ SOCKET GVCPClient::openClientSocket(SOCKADDR_IN addr) {
 #endif
     err = setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (char *)&dwTimeout, sizeof(dwTimeout));
     if(err == SOCKET_ERROR) {
+        int errCode = GET_LAST_ERROR();
         closesocket(sock);
-        THROW_INVALID_PARAM_EXCEPTION(utils::string::to_string() << "Failed to set socket timeout option! err_code=" << GET_LAST_ERROR());
+        LOG_DEBUG_INTVL_MS(MAX_LOG_INTERVAL, "Failed to set socket timeout option, err_code={}", errCode);
+        return INVALID_SOCKET;
     }
 
 #if (defined(__linux__) || defined(OS_IOS) || defined(OS_MACOS) || defined(__ANDROID__))
     // addr.sin_addr.s_addr = inet_addr("0.0.0.0");
 #endif
-    std::string ip = inet_ntoa(addr.sin_addr);
-    LOG_INTVL(LOG_INTVL_OBJECT_TAG + "GVCP bind", MAX_LOG_INTERVAL, spdlog::level::debug, "bind {}:{}", ip, ntohs(addr.sin_port));
     err = bind(sock, (SOCKADDR *)&addr, sizeof(SOCKADDR));
     if(err == SOCKET_ERROR) {
+        int errCode = GET_LAST_ERROR();
         closesocket(sock);
-        return 0;
+        LOG_DEBUG_INTVL_MS(MAX_LOG_INTERVAL, "Failed to bind discovery socket on {}:{}, err_code={}", ip, ntohs(addr.sin_port), errCode);
+        return INVALID_SOCKET;
     }
 
     return sock;
@@ -826,13 +938,24 @@ void GVCPClient::sendGVCPDiscovery(GVCPSocketInfo socketInfo) {
     int failedCount = 100;
     do {
         std::vector<SocketPollFd> pollFds = { { socketInfo.sock, SOCKET_POLL_EVENT_READ } };
-        if(socketInfo.sockRecv > 0) {
+        if(isValidSocket(socketInfo.sockRecv)) {
             pollFds.push_back({ socketInfo.sockRecv, SOCKET_POLL_EVENT_READ });
         }
 
         res = waitForSocketEvents(pollFds, 1000);
         if(res > 0) {
-            if(pollFds[0].revents & (SOCKET_POLL_EVENT_READ | SOCKET_POLL_EVENT_HANGUP | SOCKET_POLL_EVENT_ERROR | SOCKET_POLL_EVENT_INVALID)) {
+            bool pollFailed = false;
+            for(const auto &fd: pollFds) {
+                if((fd.revents & (SOCKET_POLL_EVENT_ERROR | SOCKET_POLL_EVENT_HANGUP | SOCKET_POLL_EVENT_INVALID)) && !(fd.revents & SOCKET_POLL_EVENT_READ)) {
+                    LOG_WARN("GVCP socket poll event error: {}", fd.revents);
+                    pollFailed = true;
+                    break;
+                }
+            }
+            if(pollFailed) {
+                break;
+            }
+            if(pollFds[0].revents & SOCKET_POLL_EVENT_READ) {
                 err = recvAndParseGVCPResponse(socketInfo.sock, socketInfo, gvcpPort);
                 if(err == SOCKET_ERROR) {
                     if(failedCount-- < 0) {
@@ -841,8 +964,7 @@ void GVCPClient::sendGVCPDiscovery(GVCPSocketInfo socketInfo) {
                     }
                 }
             }
-            if(socketInfo.sockRecv > 0
-               && pollFds[1].revents & (SOCKET_POLL_EVENT_READ | SOCKET_POLL_EVENT_HANGUP | SOCKET_POLL_EVENT_ERROR | SOCKET_POLL_EVENT_INVALID)) {
+            if(isValidSocket(socketInfo.sockRecv) && (pollFds[1].revents & SOCKET_POLL_EVENT_READ)) {
                 err = recvAndParseGVCPResponse(socketInfo.sockRecv, socketInfo, gvcpPort);
                 if(err == SOCKET_ERROR) {
                     if(failedCount-- < 0) {
@@ -907,13 +1029,24 @@ bool GVCPClient::sendGVCPForceIP(GVCPSocketInfo socketInfo, std::string mac, con
 
     do {
         std::vector<SocketPollFd> pollFds = { { socketInfo.sock, SOCKET_POLL_EVENT_READ } };
-        if(socketInfo.sockRecv > 0) {
+        if(isValidSocket(socketInfo.sockRecv)) {
             pollFds.push_back({ socketInfo.sockRecv, SOCKET_POLL_EVENT_READ });
         }
 
         res = waitForSocketEvents(pollFds, 1000);
         if(res > 0) {
-            if(pollFds[0].revents & (SOCKET_POLL_EVENT_READ | SOCKET_POLL_EVENT_HANGUP | SOCKET_POLL_EVENT_ERROR | SOCKET_POLL_EVENT_INVALID)) {
+            bool pollFailed = false;
+            for(const auto &fd: pollFds) {
+                if((fd.revents & (SOCKET_POLL_EVENT_ERROR | SOCKET_POLL_EVENT_HANGUP | SOCKET_POLL_EVENT_INVALID)) && !(fd.revents & SOCKET_POLL_EVENT_READ)) {
+                    LOG_WARN("GVCP socket poll event error: {}", fd.revents);
+                    pollFailed = true;
+                    break;
+                }
+            }
+            if(pollFailed) {
+                break;
+            }
+            if(pollFds[0].revents & SOCKET_POLL_EVENT_READ) {
                 uint8_t     buffer[1024]{};
                 SOCKADDR_IN senderAddr{};
                 socklen_t   senderLen = sizeof(senderAddr);
@@ -932,8 +1065,7 @@ bool GVCPClient::sendGVCPForceIP(GVCPSocketInfo socketInfo, std::string mac, con
                     break;
                 }
             }
-            if(socketInfo.sockRecv > 0
-               && pollFds[1].revents & (SOCKET_POLL_EVENT_READ | SOCKET_POLL_EVENT_HANGUP | SOCKET_POLL_EVENT_ERROR | SOCKET_POLL_EVENT_INVALID)) {
+            if(isValidSocket(socketInfo.sockRecv) && (pollFds[1].revents & SOCKET_POLL_EVENT_READ)) {
                 uint8_t     buffer[1024]{};
                 SOCKADDR_IN senderAddr{};
                 socklen_t   senderLen = sizeof(senderAddr);
@@ -971,254 +1103,116 @@ bool GVCPClient::sendGVCPForceIP(GVCPSocketInfo socketInfo, std::string mac, con
     return false;
 }
 
-void GVCPClient::checkAndUpdateSockets() {
-#if (defined(WIN32) || defined(_WIN32) || defined(WINCE))
-    DWORD                                                                   ret;
-    DWORD                                                                   size = 0;
-    std::unique_ptr<IP_ADAPTER_ADDRESSES, void (*)(IP_ADAPTER_ADDRESSES *)> adapterAddresses(nullptr, [](IP_ADAPTER_ADDRESSES *p) { free(p); });
-
-    ret = GetAdaptersAddresses(AF_INET, GAA_FLAG_INCLUDE_PREFIX, NULL, NULL, &size);
-    if(ret != ERROR_BUFFER_OVERFLOW) {
-        LOG_ERROR("GetAdaptersAddresses() failed...");
-        return;
-    }
-    adapterAddresses.reset(reinterpret_cast<IP_ADAPTER_ADDRESSES *>(malloc(size)));
-
-    ret = GetAdaptersAddresses(AF_INET, GAA_FLAG_INCLUDE_PREFIX, NULL, adapterAddresses.get(), &size);
-    if(ret != ERROR_SUCCESS) {
-        LOG_ERROR("GetAdaptersAddresses() failed...");
-        return;
+bool GVCPClient::checkAndUpdateSockets() {
+    std::vector<GVCPLocalInterfaceInfo> interfaces;
+    if(!getLocalInterfaces(interfaces)) {
+        // The failure is logged inside getLocalInterfaces(); keep current sockets.
+        return false;
     }
 
-    int index = sockCount_;
+    // Entries backed by a current interface or address.
+    bool                                present[MAX_SOCKETS] = { false };
+    std::vector<GVCPLocalInterfaceInfo> toAdd;
 
-    for(PIP_ADAPTER_ADDRESSES aa = adapterAddresses.get(); aa != NULL; aa = aa->Next) {
-        for(PIP_ADAPTER_UNICAST_ADDRESS ua = aa->FirstUnicastAddress; ua != NULL; ua = ua->Next) {
-            SOCKADDR_IN addrSrv;
-            addrSrv                  = *(SOCKADDR_IN *)ua->Address.lpSockaddr;
-            addrSrv.sin_family       = AF_INET;
-            addrSrv.sin_port         = htons(0);
-            std::string ipStr        = inet_ntoa(addrSrv.sin_addr);
-            uint8_t     subnetLength = ua->OnLinkPrefixLength;
-            std::string gateway      = "";
-            if(aa->FirstGatewayAddress != nullptr) {
-                SOCKADDR_IN *gatewayAddr = reinterpret_cast<SOCKADDR_IN *>(aa->FirstGatewayAddress->Address.lpSockaddr);
-                gateway                  = inet_ntoa(gatewayAddr->sin_addr);
+    for(const auto &iface: interfaces) {
+        int foundIndex = -1;
+        for(int i = 0; i < sockCount_; ++i) {
+            if(socketInfos_[i].address == iface.ip) {
+                foundIndex = i;
+                break;
             }
-            if(strcmp(ipStr.c_str(), "127.0.0.1") == 0) {
-                continue;
-            }
+        }
 
-            bool found       = false;
-            int  foundIndex  = -1;
-            int  socketIndex = 0;
-            for(const auto &socketInfo: socketInfos_) {
-                if(socketInfo.sock == 0) {
-                    ++socketIndex;
-                    continue;
-                }
-
-                SOCKADDR_IN addr;
-                socklen_t   addrLen = sizeof(addr);
-                if(getsockname(socketInfo.sock, (struct sockaddr *)&addr, &addrLen) == 0) {
-                    std::string sockIp = inet_ntoa(addr.sin_addr);
-                    if(ipStr == sockIp) {
-                        found      = true;
-                        foundIndex = socketIndex;
-                        break;
-                    }
-                }
-                else {
-                    LOG_INFO("get socket ip addr failed,{}", ipStr);
-                }
-                ++socketIndex;
-            }
-
-            if(found && foundIndex >= 0) {
+        if(foundIndex >= 0) {
+            present[foundIndex] = true;
+            {
                 std::lock_guard<std::mutex> actionLock(actionSocketMtx_);
-                if(actionSocks_[foundIndex] == 0 || actionSocks_[foundIndex] == INVALID_SOCKET) {
-                    try {
-                        actionSocks_[foundIndex] = openActionSocket(addrSrv);
+                // Refresh the interface metadata; addresses can change through DHCP, VPN, etc.
+                socketInfos_[foundIndex].mac              = iface.mac;
+                socketInfos_[foundIndex].netInterfaceName = iface.netInterfaceName;
+                socketInfos_[foundIndex].gateway          = iface.gateway;
+                socketInfos_[foundIndex].subnetLength     = iface.subnetLength;
+
+                // Retry a receive socket that failed to open at publish time
+                // (e.g. fd exhaustion); Windows leaves sockRecv invalid by design.
+                if(!isValidSocket(socketInfos_[foundIndex].sockRecv)) {
+                    socketInfos_[foundIndex].sockRecv = openClientRecvSocket(socketInfos_[foundIndex].sock);
+                }
+
+                if(!isValidSocket(actionSocks_[foundIndex])) {
+                    SOCKADDR_IN addr;
+                    memset(&addr, 0, sizeof(addr));
+                    addr.sin_family = AF_INET;
+                    addr.sin_port   = htons(0);
+                    if(inet_pton(AF_INET, iface.ip.c_str(), &addr.sin_addr) != 1) {
+                        LOG_WARN_INTVL_MS(MAX_LOG_INTERVAL, "invalid local ip address {}", iface.ip);
                     }
-                    catch(const std::exception &e) {
-                        LOG_WARN("Failed to create Action Command socket for {}: {}", ipStr, e.what());
+                    else {
+                        actionSocks_[foundIndex] = openActionSocket(addr);
                     }
                 }
             }
-
-            if(!found) {
-                try {
-                    auto socketFd = openClientSocket(addrSrv);
-                    if(socketFd != 0) {
-                        // socks_[index++] = socketFd;
-                        // LOG_INFO("new ip segment found,new ip addr:{}", ipStr);
-
-                        std::ostringstream macAddressStream;
-                        for(int i = 0; i < 6; i++) {
-                            macAddressStream << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(aa->PhysicalAddress[i]);
-                            if(i < 5)
-                                macAddressStream << ":";
-                        }
-                        std::string macAddress = macAddressStream.str();
-
-                        int curIndex                        = index++;
-                        socketInfos_[curIndex].sock         = socketFd;
-                        try {
-                            std::lock_guard<std::mutex> actionLock(actionSocketMtx_);
-                            actionSocks_[curIndex] = openActionSocket(addrSrv);
-                        }
-                        catch(const std::exception &e) {
-                            LOG_WARN("Failed to create Action Command socket for {}: {}", ipStr, e.what());
-                        }
-                        socketInfos_[curIndex].mac          = macAddress;
-                        socketInfos_[curIndex].address      = ipStr;
-                        socketInfos_[curIndex].subnetLength = subnetLength;
-                        socketInfos_[curIndex].gateway      = gateway;
-                        LOG_INFO("New ip segment found,new ip addr:{}, mac:{}", ipStr, macAddress);
-                    }
-                }
-                catch(const std::exception &) {
-                    LOG_WARN("Open client socket failed");
-                }
-            }
+            continue;
         }
+
+        toAdd.push_back(iface);
     }
-    sockCount_ = index;
+
+    // Close sockets of disappeared interfaces/addresses and compact the table
+    // before adding new ones, so their slots can be reused in this round.
+    int writeIndex = 0;
     {
         std::lock_guard<std::mutex> actionLock(actionSocketMtx_);
-        actionSockCount_ = index;
-    }
-#else
-    struct ifaddrs *ifaddr, *ifa;
-    int             family, s, n;
-    char            host[NI_MAXHOST];
-
-    if(getifaddrs(&ifaddr) == -1) {
-        perror("getifaddrs");
-        exit(EXIT_FAILURE);
-    }
-
-    int index = sockCount_;
-
-    for(ifa = ifaddr, n = 0; ifa != NULL; ifa = ifa->ifa_next, n++) {
-        if(ifa->ifa_addr == NULL)
-            continue;
-
-        family = ifa->ifa_addr->sa_family;
-
-        if(family == AF_INET) {
-            s = getnameinfo(ifa->ifa_addr, sizeof(struct sockaddr_in), host, NI_MAXHOST, NULL, 0, NI_NUMERICHOST);
-            if(s != 0) {
-                LOG_TRACE("getnameinfo() failed: {}", gai_strerror(s));
-                exit(EXIT_FAILURE);
-            }
-
-            SOCKADDR_IN addrSrv;
-            addrSrv            = *(SOCKADDR_IN *)ifa->ifa_addr;
-            addrSrv.sin_family = AF_INET;
-            addrSrv.sin_port   = htons(0);
-            std::string ipStr  = inet_ntoa(addrSrv.sin_addr);
-            // "127.0.0.1" is loopback address
-            if(strcmp(ipStr.c_str(), "127.0.0.1") == 0) {
+        for(int i = 0; i < sockCount_; ++i) {
+            if(present[i]) {
+                if(writeIndex != i) {
+                    // Swap is noexcept for GVCPSocketInfo (std::string swap and
+                    // SOCKET copy). The destination slot was released by an
+                    // earlier absent entry or swap, so the source slot receives
+                    // invalid handles. This keeps exactly one owner per
+                    // descriptor even if a later log or compaction step throws.
+                    std::swap(socketInfos_[writeIndex], socketInfos_[i]);
+                    std::swap(actionSocks_[writeIndex], actionSocks_[i]);
+                }
+                ++writeIndex;
                 continue;
             }
 
-            bool found = false;
-            for(auto sockIp: ipAddressStrSet_) {
-                if(ipStr == sockIp) {
-                    found = true;
-                    break;
-                }
-            }
+            LOG_INFO("removing discovery sockets of vanished address {}, interface:{}", socketInfos_[i].address, socketInfos_[i].netInterfaceName);
+            closeSocket(socketInfos_[i].sock);
+            closeSocket(socketInfos_[i].sockRecv);
+            closeSocket(actionSocks_[i]);
+            socketInfos_[i] = GVCPSocketInfo{};
+            actionSocks_[i] = INVALID_SOCKET;
+        }
+        sockCount_       = writeIndex;
+        actionSockCount_ = writeIndex;
+    }
 
-            if(found) {
-                for(int i = 0; i < sockCount_; ++i) {
-                    if(ipStr == socketInfos_[i].address) {
-                        std::lock_guard<std::mutex> actionLock(actionSocketMtx_);
-                        if(actionSocks_[i] == 0 || actionSocks_[i] == INVALID_SOCKET) {
-                            try {
-                                actionSocks_[i] = openActionSocket(addrSrv);
-                            }
-                            catch(const std::exception &e) {
-                                LOG_WARN("Failed to create Action Command socket for {}: {}", ipStr, e.what());
-                            }
-                        }
-                        break;
-                    }
-                }
-            }
-
-            if(!found) {
-                auto sock                       = openClientSocket(addrSrv);
-                int  curIndex                   = index++;
-                socketInfos_[curIndex].sock     = sock;
-                socketInfos_[curIndex].sockRecv = openClientRecvSocket(sock);
-                try {
-                    std::lock_guard<std::mutex> actionLock(actionSocketMtx_);
-                    actionSocks_[curIndex] = openActionSocket(addrSrv);
-                }
-                catch(const std::exception &e) {
-                    LOG_WARN("Failed to create Action Command socket for {}: {}", ipStr, e.what());
-                }
-
-                LOG_DEBUG("getnameinfo-name: {}", ifa->ifa_name);
-
-                int prefixLength = 0;
-                if(ifa->ifa_netmask != NULL) {
-                    struct sockaddr_in *netmask = (struct sockaddr_in *)ifa->ifa_netmask;
-                    uint32_t            mask    = ntohl(netmask->sin_addr.s_addr);
-                    while(mask) {
-                        prefixLength += (mask & 1);
-                        mask >>= 1;
-                    }
-                }
-
-#if defined(__APPLE__)
-                auto mac = getMACAddress(ifaddr, ifa->ifa_name);
-                if(mac != nullptr) {
-#else
-                struct ifreq ifr;
-                std::memset(&ifr, 0, sizeof(ifr));
-                std::strncpy(ifr.ifr_name, ifa->ifa_name, IFNAMSIZ - 1);
-
-                if(ioctl(sock, SIOCGIFHWADDR, &ifr) >= 0) {
-                    unsigned char *mac = reinterpret_cast<unsigned char *>(ifr.ifr_hwaddr.sa_data);
-#endif
-                    std::ostringstream macAddressStream;
-                    for(int i = 0; i < 6; ++i) {
-                        macAddressStream << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(mac[i]);
-                        if(i < 5) {
-                            macAddressStream << ":";
-                        }
-                    }
-
-                    std::string interfaceNameStr(ifa->ifa_name);
-#if defined(__APPLE__)
-                    // TODO get gateway for macOS
-                    std::string gateway = "0.0.0.0";
-#else
-                    std::string gateway = getGateway(interfaceNameStr);
-#endif
-                    std::string macAddress                  = macAddressStream.str();
-                    socketInfos_[curIndex].mac              = macAddress;
-                    socketInfos_[curIndex].address          = ipStr;
-                    socketInfos_[curIndex].netInterfaceName = interfaceNameStr;
-                    socketInfos_[curIndex].gateway          = gateway;
-                    socketInfos_[curIndex].subnetLength     = prefixLength;
-                    LOG_INFO("New ip segment found,new ip addr:{}, mac:{}, interfaceName:{}", ipStr, macAddress, interfaceNameStr);
-                }
-
-                ipAddressStrSet_.insert(ipStr);
+    for(const auto &iface: toAdd) {
+        // getLocalInterfaces() may return the same address twice; the
+        // collect/compact/add flow no longer guarantees implicit uniqueness.
+        bool duplicate = false;
+        for(int i = 0; i < sockCount_; ++i) {
+            if(socketInfos_[i].address == iface.ip) {
+                duplicate = true;
+                break;
             }
         }
+        if(duplicate) {
+            LOG_DEBUG("ignoring duplicate local address {}", iface.ip);
+            continue;
+        }
+        if(sockCount_ >= MAX_SOCKETS) {
+            // A full table persists across rounds; throttle the per-address log.
+            LOG_ERROR_INTVL_MS(MAX_LOG_INTERVAL, "socket table is full ({} entries), ignoring new address {}", int(MAX_SOCKETS), iface.ip);
+            continue;
+        }
+        if(addSocketInfo(iface)) {
+            LOG_INFO("new ip segment found, ip:{}, mac:{}, interfaceName:{}", iface.ip, iface.mac, iface.netInterfaceName);
+        }
     }
-    sockCount_ = index;
-    {
-        std::lock_guard<std::mutex> actionLock(actionSocketMtx_);
-        actionSockCount_ = index;
-    }
-    freeifaddrs(ifaddr);
-#endif
+    return true;
 }
 
 }  // namespace libobsensor
