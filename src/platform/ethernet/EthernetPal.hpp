@@ -51,6 +51,12 @@ private:
     void removeVendorNetEndpoint(const std::string &mac, const std::string &address);
 
 private:
+    // Protects the watcher thread lifecycle. EthernetPal is shared by all
+    // network enumerators created by the platform, so start/stop must be
+    // serialized and start must be idempotent.
+    std::mutex         lifecycleMutex_;
+    bool               running_ = false;
+
     std::mutex         sourcePortInfoMutex_;
     SourcePortInfoList sourcePortInfoList_;
 

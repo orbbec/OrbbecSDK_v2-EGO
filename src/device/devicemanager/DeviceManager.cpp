@@ -98,21 +98,31 @@ DeviceManager::~DeviceManager() noexcept {
     disableDeviceClockSync();
     stopDeviceActivitySync();
 
-    for(auto &enumerator: deviceEnumerators_) {
+    std::vector<std::shared_ptr<IDeviceEnumerator>> enumerators;
+    std::lock_guard<std::mutex> lifecycleLock(enumeratorLifecycleMutex_);
+    {
+        std::lock_guard<std::mutex> lock(enumeratorMutex_);
+        enumerators.swap(deviceEnumerators_);
+    }
+    for(auto &enumerator: enumerators) {
         if(enumerator) {
             enumerator->stop();
         }
     }
-    deviceEnumerators_.clear();
 
     LOG_DEBUG("DeviceManager Destructors done");
+}
+
+std::vector<std::shared_ptr<IDeviceEnumerator>> DeviceManager::getDeviceEnumeratorsSnapshot() const {
+    std::lock_guard<std::mutex> lock(enumeratorMutex_);
+    return deviceEnumerators_;
 }
 
 std::shared_ptr<IDevice> DeviceManager::createNetDevice(std::string address, uint16_t port, OBDeviceAccessMode accessMode) {
 #if defined(BUILD_NET_PAL)
     LOG_DEBUG("DeviceManager createNetDevice.... address={0}, port={1}", address, port);
     DeviceEnumInfoList deviceInfoList;
-    for(auto &enumerator: deviceEnumerators_) {
+    for(auto &enumerator: getDeviceEnumeratorsSnapshot()) {
         auto infos = enumerator->getDeviceInfoList();
         deviceInfoList.insert(deviceInfoList.end(), infos.begin(), infos.end());
     }
@@ -217,7 +227,7 @@ std::shared_ptr<IDevice> DeviceManager::createDevice(const std::shared_ptr<const
 bool DeviceManager::forceIpConfig(std::string deviceUid, const OBNetIpConfig &config) {
 #if defined(BUILD_NET_PAL)
     std::shared_ptr<NetDeviceEnumerator> netEnumerator;
-    for(auto &enumerator: deviceEnumerators_) {
+    for(auto &enumerator: getDeviceEnumeratorsSnapshot()) {
         netEnumerator = std::dynamic_pointer_cast<NetDeviceEnumerator>(enumerator);
         if(netEnumerator) {
             return netEnumerator->forceIpConfig(deviceUid, config);
@@ -233,7 +243,7 @@ bool DeviceManager::forceIpConfig(std::string deviceUid, const OBNetIpConfig &co
 
 bool DeviceManager::sendActionCommand(uint32_t deviceKey, uint32_t groupKey, uint32_t groupMask, const std::string &destIp, uint64_t scheduledTime) {
 #if defined(BUILD_NET_PAL)
-    for(auto &enumerator: deviceEnumerators_) {
+    for(auto &enumerator: getDeviceEnumeratorsSnapshot()) {
         auto netEnumerator = std::dynamic_pointer_cast<NetDeviceEnumerator>(enumerator);
         if(netEnumerator) {
             return netEnumerator->sendActionCommand(deviceKey, groupKey, groupMask, destIp, scheduledTime);
@@ -253,7 +263,7 @@ bool DeviceManager::sendActionCommand(uint32_t deviceKey, uint32_t groupKey, uin
 void DeviceManager::triggerDeviceOffline(std::string deviceUid, bool requery) {
 #if defined(BUILD_NET_PAL)
     std::shared_ptr<NetDeviceEnumerator> netEnumerator;
-    for(auto &enumerator: deviceEnumerators_) {
+    for(auto &enumerator: getDeviceEnumeratorsSnapshot()) {
         netEnumerator = std::dynamic_pointer_cast<NetDeviceEnumerator>(enumerator);
         if(netEnumerator) {
             netEnumerator->triggerDeviceOffline(deviceUid, requery);
@@ -269,7 +279,7 @@ void DeviceManager::triggerDeviceOffline(std::string deviceUid, bool requery) {
 void DeviceManager::setGvcpPortscheme(OBGvcpPortScheme scheme) {
 #if defined(BUILD_NET_PAL)
     std::shared_ptr<NetDeviceEnumerator> netEnumerator;
-    for(auto &enumerator: deviceEnumerators_) {
+    for(auto &enumerator: getDeviceEnumeratorsSnapshot()) {
         netEnumerator = std::dynamic_pointer_cast<NetDeviceEnumerator>(enumerator);
         if(netEnumerator) {
             netEnumerator->setGvcpPortscheme(scheme);
@@ -285,7 +295,7 @@ void DeviceManager::setGvcpPortscheme(OBGvcpPortScheme scheme) {
 OBGvcpPortScheme DeviceManager::getGvcpPortscheme() const {
 #if defined(BUILD_NET_PAL)
     std::shared_ptr<NetDeviceEnumerator> netEnumerator;
-    for(auto &enumerator: deviceEnumerators_) {
+    for(auto &enumerator: getDeviceEnumeratorsSnapshot()) {
         netEnumerator = std::dynamic_pointer_cast<NetDeviceEnumerator>(enumerator);
         if(netEnumerator) {
             return netEnumerator->getGvcpPortscheme();
@@ -304,7 +314,7 @@ DeviceEnumInfoList DeviceManager::getDeviceInfoList() {
     }
 
     DeviceEnumInfoList deviceInfoList;
-    for(auto &enumerator_: deviceEnumerators_) {
+    for(auto &enumerator_: getDeviceEnumeratorsSnapshot()) {
         auto infos = enumerator_->getDeviceInfoList();
         deviceInfoList.insert(deviceInfoList.end(), infos.begin(), infos.end());
     }
@@ -516,18 +526,55 @@ void DeviceManager::disableDeviceClockSync() {
 void DeviceManager::enableNetDeviceEnumeration(bool enable) {
 #if defined(BUILD_NET_PAL)
     LOG_INFO("Enable net device enumeration: {0}", enable);
-    auto iter = std::find_if(deviceEnumerators_.begin(), deviceEnumerators_.end(), [](const std::shared_ptr<IDeviceEnumerator> &enumerator) {  //
-        return std::dynamic_pointer_cast<NetDeviceEnumerator>(enumerator) != nullptr;
-    });
-    if(enable && iter == deviceEnumerators_.end()) {
+    bool printCurrentDeviceList = false;
+    std::unique_lock<std::mutex> lifecycleLock(enumeratorLifecycleMutex_);
+
+    if(destroy_) {
+        return;
+    }
+
+    std::shared_ptr<IDeviceEnumerator> removedEnumerator;
+    {
+        std::lock_guard<std::mutex> lock(enumeratorMutex_);
+        auto iter = std::find_if(deviceEnumerators_.begin(), deviceEnumerators_.end(), [](const std::shared_ptr<IDeviceEnumerator> &enumerator) {
+            return std::dynamic_pointer_cast<NetDeviceEnumerator>(enumerator) != nullptr;
+        });
+
+        if(enable && iter == deviceEnumerators_.end()) {
+            // Do not construct while holding enumeratorMutex_: construction
+            // starts watcher threads, whose callbacks may query this manager.
+            printCurrentDeviceList = true;
+        }
+        else if(!enable && iter != deviceEnumerators_.end()) {
+            removedEnumerator = *iter;
+            deviceEnumerators_.erase(iter);
+        }
+    }
+
+    if(enable && printCurrentDeviceList) {
         auto netDeviceEnumerator = std::make_shared<NetDeviceEnumerator>(
             [&](DeviceEnumInfoList removed, DeviceEnumInfoList added) { onDeviceChanged(removed, added); }, deviceActivityManager_);
-        deviceEnumerators_.emplace_back(netDeviceEnumerator);
+
+        if(destroy_) {
+            // The manager began destruction while the enumerator was being
+            // constructed. Do not publish it; let its destructor stop it.
+            return;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(enumeratorMutex_);
+            deviceEnumerators_.emplace_back(std::move(netDeviceEnumerator));
+        }
+    }
+
+    // Destroy outside enumeratorMutex_ so a watcher callback can safely query
+    // the manager while stop() joins the watcher threads. The lifecycle lock
+    // remains held, preventing a new start until stop has completed.
+    removedEnumerator.reset();
+
+    if(printCurrentDeviceList) {
         auto deviceInfoList = getDeviceInfoList();
         printDeviceList("Current device(s) list", deviceInfoList);
-    }
-    else if(!enable && iter != deviceEnumerators_.end()) {
-        deviceEnumerators_.erase(iter);
     }
 #else
     utils::unusedVar(enable);
@@ -536,10 +583,11 @@ void DeviceManager::enableNetDeviceEnumeration(bool enable) {
 
 bool DeviceManager::isNetDeviceEnumerationEnable() const {
 #if defined(BUILD_NET_PAL)
-    auto iter = std::find_if(deviceEnumerators_.begin(), deviceEnumerators_.end(), [](const std::shared_ptr<IDeviceEnumerator> &enumerator) {  //
+    auto enumerators = getDeviceEnumeratorsSnapshot();
+    auto iter = std::find_if(enumerators.begin(), enumerators.end(), [](const std::shared_ptr<IDeviceEnumerator> &enumerator) {  //
         return std::dynamic_pointer_cast<NetDeviceEnumerator>(enumerator) != nullptr;
     });
-    return iter != deviceEnumerators_.end();
+    return iter != enumerators.end();
 #endif
     return false;
 }

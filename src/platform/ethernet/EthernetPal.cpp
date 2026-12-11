@@ -10,6 +10,7 @@
 #include "logger/Logger.hpp"
 #include "gvcp/GVCPRuntimeConfig.hpp"
 #include <future>
+#include <utility>
 
 namespace libobsensor {
 
@@ -57,9 +58,7 @@ EthernetPal::EthernetPal() {
 }
 
 EthernetPal::~EthernetPal() noexcept {
-    if(!stopWatch_) {
-        stop();
-    }
+    stop();
     mdnsDiscovery_.reset();
     gvcpClient_.reset();
 }
@@ -117,67 +116,95 @@ void EthernetPal::queryGvcpDevice(bool singleShot) {
 }
 
 void EthernetPal::start(deviceChangedCallback callback) {
-    callback_  = callback;
+    std::lock_guard<std::mutex> lock(lifecycleMutex_);
+
+    // Platform owns one EthernetPal instance. Multiple NetDeviceEnumerator
+    // instances must not start its watcher threads a second time: assigning a
+    // new std::thread to a joinable thread calls std::terminate().
+    if(running_ || deviceWatchThread_.joinable() || mdnsWatchThread_.joinable()) {
+        LOG_DEBUG("EthernetPal watcher is already running, ignore duplicate start");
+        return;
+    }
+
+    callback_  = std::move(callback);
     stopWatch_ = false;
 
-    // GVCP device
-    deviceWatchThread_ = std::thread([&]() { queryGvcpDevice(false); });
+    try {
+        // GVCP device
+        deviceWatchThread_ = std::thread([this]() { queryGvcpDevice(false); });
 
-    // mDNS device
-    mdnsWatchThread_ = std::thread([&]() {
-        std::mutex                   mutex;
-        std::unique_lock<std::mutex> lock(mutex);
-        int                          socketRefreshCounter    = 0;
-        const int                    SOCKET_REFRESH_INTERVAL = 3;
+        // mDNS device
+        mdnsWatchThread_ = std::thread([this]() {
+            std::mutex                   mutex;
+            std::unique_lock<std::mutex> lock(mutex);
+            int                          socketRefreshCounter    = 0;
+            const int                    SOCKET_REFRESH_INTERVAL = 3;
 
-        while(!stopWatch_) {
-            auto list    = mdnsDiscovery_->queryDeviceList();
-            auto start   = utils::getSteadyTimeMs();
-            auto added   = utils::subtract_sets(list, mdnsDevInfoList_);
-            auto removed = utils::subtract_sets(mdnsDevInfoList_, list);
-            updateMDNSDeviceSourceInfo(added, removed);
+            while(!stopWatch_) {
+                auto list    = mdnsDiscovery_->queryDeviceList();
+                auto start   = utils::getSteadyTimeMs();
+                auto added   = utils::subtract_sets(list, mdnsDevInfoList_);
+                auto removed = utils::subtract_sets(mdnsDevInfoList_, list);
+                updateMDNSDeviceSourceInfo(added, removed);
 
-            for(auto &&info: removed) {
-                if(!callback_(OB_DEVICE_REMOVED, info.mac)) {
-                    // If the device is still online, keep the old record and discard newly scanned entries with the same MAC.
-                    restoreRemovedDeviceAndDropNewSameMac(
-                        info, list, added, [this](const std::vector<MDNSDeviceInfo> &addedDevices, const std::vector<MDNSDeviceInfo> &removedDevices) {
-                            updateMDNSDeviceSourceInfo(addedDevices, removedDevices);
-                        });
+                for(auto &&info: removed) {
+                    if(!callback_(OB_DEVICE_REMOVED, info.mac)) {
+                        // If the device is still online, keep the old record and discard newly scanned entries with the same MAC.
+                        restoreRemovedDeviceAndDropNewSameMac(
+                            info, list, added, [this](const std::vector<MDNSDeviceInfo> &addedDevices, const std::vector<MDNSDeviceInfo> &removedDevices) {
+                                updateMDNSDeviceSourceInfo(addedDevices, removedDevices);
+                            });
+                    }
                 }
-            }
-            for(auto &&info: added) {
-                callback_(OB_DEVICE_ARRIVAL, info.mac);
+                for(auto &&info: added) {
+                    callback_(OB_DEVICE_ARRIVAL, info.mac);
+                }
+
+                // refresh sockets periodically
+                if(++socketRefreshCounter >= SOCKET_REFRESH_INTERVAL) {
+                    mdnsDiscovery_->refreshQuery();
+                    socketRefreshCounter = 0;
+                }
+
+                mdnsDevInfoList_ = list;
+
+                // calc the interval
+                int64_t interval = DEVICE_WATCHER_POLLING_INTERVAL_MSEC;
+                if(netDevInfoList_.empty()) {
+                    // Speed up discovery when no devices are found
+                    interval = DEVICE_WATCHER_POLLING_SHORT_INTERVAL_MSEC;
+                }
+                auto now = utils::getSteadyTimeMs();
+                if(now >= start + interval) {
+                    // Callback takes too long, query the device list immediately for optimization
+                    continue;
+                }
+                interval = start + interval - now;
+                mdnsCondVar_.wait_for(lock, std::chrono::milliseconds(interval), [&]() { return stopWatch_.load(); });
             }
 
-            // refresh sockets periodically
-            if(++socketRefreshCounter >= SOCKET_REFRESH_INTERVAL) {
-                mdnsDiscovery_->refreshQuery();
-                socketRefreshCounter = 0;
-            }
+            mdnsDiscovery_->refreshQuery();
+        });
 
-            mdnsDevInfoList_ = list;
-
-            // calc the interval
-            int64_t interval = DEVICE_WATCHER_POLLING_INTERVAL_MSEC;
-            if(netDevInfoList_.empty()) {
-                // Speed up discovery when no devices are found
-                interval = DEVICE_WATCHER_POLLING_SHORT_INTERVAL_MSEC;
-            }
-            auto now = utils::getSteadyTimeMs();
-            if(now >= start + interval) {
-                // Callback takes too long, query the device list immediately for optimization
-                continue;
-            }
-            interval = start + interval - now;
-            mdnsCondVar_.wait_for(lock, std::chrono::milliseconds(interval), [&]() { return stopWatch_.load(); });
+        running_ = true;
+    }
+    catch(...) {
+        stopWatch_ = true;
+        condVar_.notify_all();
+        mdnsCondVar_.notify_all();
+        if(deviceWatchThread_.joinable()) {
+            deviceWatchThread_.join();
         }
-
-        mdnsDiscovery_->refreshQuery();
-    });
+        if(mdnsWatchThread_.joinable()) {
+            mdnsWatchThread_.join();
+        }
+        running_ = false;
+        throw;
+    }
 }
 
 void EthernetPal::stop() {
+    std::lock_guard<std::mutex> lock(lifecycleMutex_);
     stopWatch_ = true;
     condVar_.notify_all();
     mdnsCondVar_.notify_all();
@@ -187,6 +214,7 @@ void EthernetPal::stop() {
     if(mdnsWatchThread_.joinable()) {
         mdnsWatchThread_.join();
     }
+    running_ = false;
 }
 
 std::shared_ptr<ISourcePort> EthernetPal::getSourcePort(std::shared_ptr<const SourcePortInfo> portInfo) {

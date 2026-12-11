@@ -52,6 +52,7 @@ public:
 
 private:
     void onDeviceChanged(const DeviceEnumInfoList &removed, const DeviceEnumInfoList &added);
+    std::vector<std::shared_ptr<IDeviceEnumerator>> getDeviceEnumeratorsSnapshot() const;
 
     void startDeviceActivitySync();
     void stopDeviceActivitySync();
@@ -76,6 +77,8 @@ private:
     std::atomic<void *>  multiDeviceSyncCaller_{ nullptr };
 
     std::vector<std::shared_ptr<IDeviceEnumerator>> deviceEnumerators_;
+    mutable std::mutex                                enumeratorMutex_;
+    std::mutex                                         enumeratorLifecycleMutex_;
 
     std::map<std::string, std::shared_ptr<const IDeviceEnumInfo>> customConnectedDevices_;
     std::mutex                                                    customConnectedDevicesMutex_;
