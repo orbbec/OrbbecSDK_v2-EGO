@@ -379,8 +379,8 @@ int VendorTCPClient::read(uint8_t *data, const uint32_t dataLen, utils::TimeInte
                 }
 #else
                 if(rst == EAGAIN || rst == EWOULDBLOCK) {
-                    // Timed out with no data; return 0 to indicate "no data available" (normal case).
-                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    LOG_WARN("TCP read timed out: addr={}, port={}, socket={}, err_code={}", address_, port_, socketFd_, rst);
+                    // Return 0 to indicate that no data was received.
                     return 0;
                 }
                 else if(rst == EINTR) {
