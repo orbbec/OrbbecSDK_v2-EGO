@@ -220,6 +220,12 @@ HpStatus execute(const std::shared_ptr<IVendorDataPort> &dataPort, uint8_t *reqD
             break;
         }
 
+        if(nRetriesLeft > 0) {
+            LOG_WARN("Retrying protocol request in 100ms: requestId={}, nextAttempt={}/{}, statusCode={}, respErrorCode={}, msg={}",
+                     requestId, HP_NOT_READY_RETRIES - nRetriesLeft + 1, HP_NOT_READY_RETRIES, static_cast<int>(hpStatus.statusCode),
+                     static_cast<int>(hpStatus.respErrorCode), hpStatus.msg);
+        }
+
         // Retry after delay
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
