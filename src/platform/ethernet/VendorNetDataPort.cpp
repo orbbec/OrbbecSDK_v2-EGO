@@ -37,6 +37,14 @@ uint32_t VendorNetDataPort::sendAndReceive(const uint8_t *sendData, uint32_t sen
     {
         tcpClient_->write(sendData, sendLen, timing ? &timing->send : nullptr);
         int recvd = tcpClient_->read(recvData, OB_VENDOR_CMD_RECV_LEN, timing ? &timing->recv : nullptr);
+        if(recvd == 0) {
+            LOG_WARN("Network control receive timed out: addr={}, port={}; reconnecting without resending current request",
+                     portInfo_->address, portInfo_->port);
+            // Isolate late responses on the old connection before ending this request.
+            tcpClient_->socketReconnect();
+            // A normal IO exception stops protocol::execute() without resending.
+            THROW_IO_EXCEPTION("Network control receive timed out");
+        }
         if(recvd < 0) {
             LOG_ERROR("Failed to read data from tcp client, error_code: {}", recvd);
             return 0;
