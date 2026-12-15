@@ -215,6 +215,26 @@ typedef struct uvc_device_info {
 #define LIBUVC_FRAME_POOL_MAX_BYTES (64u * 1024u * 1024u)
 #define LIBUVC_MAX_FRAME_BUF_SIZE (LIBUVC_FRAME_POOL_MAX_BYTES / LIBUVC_FRAME_POOL_MIN_SLOTS)
 
+/* Opt-in EGO diagnostics. The USB thread only snapshots the chosen header and
+ * the last rejected packet; the SDK logs from its frame-consumer thread. */
+typedef struct {
+    uint32_t transfer;
+    uint32_t requested;
+    uint32_t actual;
+    uint32_t assembly_seq;
+    uint8_t  previous_fid;
+    uint8_t  prefix_size;
+    uint8_t  prefix[16];
+} uvc_ego_header_packet_t;
+
+typedef struct {
+    uvc_ego_header_packet_t cached;
+    uvc_ego_header_packet_t rejected;
+    uint32_t publish_transfer;
+    uint8_t  publish_flags;
+    uint8_t  published_by_fid;
+} uvc_ego_header_trace_t;
+
 typedef struct {
     uint8_t         *buf;
     uint8_t         *meta_buf;
@@ -226,6 +246,7 @@ typedef struct {
     uint32_t         pts;
     uint32_t         last_scr;
     struct timespec  capture_time_finished;
+    uvc_ego_header_trace_t ego_header_trace;
 } uvc_frame_slot_t;
 
 struct uvc_stream_handle {
@@ -288,6 +309,24 @@ struct uvc_stream_handle {
     /* payload header */
     uint8_t *payload_header_outbuf;
     size_t   payload_header_got_bytes;
+
+    uint64_t               ego_trace_id;
+    uint8_t                ego_trace_is_right;
+    uint8_t                ego_trace_enabled;
+    uint32_t               ego_transfer;
+    uint32_t               ego_requested;
+    uint32_t               ego_zero_completions;
+    uint32_t               ego_full_completions;
+    uint32_t               ego_multiple_completions;
+    uint32_t               ego_failed_completions;
+    uint32_t               ego_cancelled_completions;
+    uint32_t               ego_bad_length;
+    uint32_t               ego_invalid_layout;
+    uint32_t               ego_error_headers;
+    uint32_t               ego_eoh_missing;
+    uvc_ego_header_trace_t ego_header_trace;
+    /* Read only by the user callback on the callback thread; valid until it returns. */
+    const uvc_ego_header_trace_t *ego_callback_header_trace;
 
     uvc_frame_slot_t fq_slots[LIBUVC_FRAME_POOL_MAX_SLOTS];
     int              fq_ready[LIBUVC_FRAME_POOL_MAX_SLOTS];

@@ -4,6 +4,7 @@
 #include "SensorBase.hpp"
 #include "IDeviceSyncConfigurator.hpp"
 #include "utils/PublicTypeHelper.hpp"
+#include "frame/UvcTimestampTrace.hpp"
 #include "frame/Frame.hpp"
 #include "stream/StreamProfile.hpp"
 #include "logger/LoggerInterval.hpp"
@@ -12,6 +13,8 @@
 #include "IDevice.hpp"
 #include "IDepthWorkModeManager.hpp"
 #include "context/Context.hpp"
+#include <algorithm>
+#include <string>
 #ifdef __linux__
 #include "usb/uvc/UvcDevicePort.hpp"
 #endif
@@ -21,6 +24,138 @@
 namespace libobsensor {
 
 #define GetCurrentSN() owner_->getSn()
+
+namespace {
+std::string uvcHex(const uint8_t *data, size_t size) {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string           result(size * 2, '0');
+    for(size_t i = 0; i < size; ++i) {
+        result[2 * i]     = digits[data[i] >> 4];
+        result[2 * i + 1] = digits[data[i] & 0x0f];
+    }
+    return result;
+}
+
+bool logUvcTimestampTrace(const Frame &frame, const UvcTimestampTrace &trace) {
+    auto &stream             = *trace.stream;
+    const auto finalUs       = frame.getTimeStampUsec();
+    const auto previousUs    = stream.previousTimestamp;
+    const bool hasPrevious   = stream.hasPreviousTimestamp;
+    const bool nonIncreasing = hasPrevious && finalUs <= previousUs;
+    const bool finalTooLarge = finalUs >= kMaxEgoTimestampUsec;
+    const bool rawTooLarge   = trace.rawTimestamp >= kMaxEgoTimestampUsec;
+    const bool tooLarge      = finalTooLarge || rawTooLarge;
+    const bool hasSei        = frame.hasDerivedMetadataValue(OB_FRAME_METADATA_TYPE_TIMESTAMP);
+    const auto seiUs         = hasSei ? static_cast<uint64_t>(frame.getMetadataValue(OB_FRAME_METADATA_TYPE_TIMESTAMP)) : 0;
+    const bool dropInvalidTimestamp = finalUs == 0 || finalTooLarge || nonIncreasing;
+    const bool valueChanged  = trace.calculated && finalUs != trace.calculatedUs;
+    if(!dropInvalidTimestamp) {
+        stream.previousTimestamp    = finalUs;
+        stream.hasPreviousTimestamp = true;
+    }
+
+    const auto &cached        = trace.cached;
+    const auto &invalid       = trace.lastInvalid;
+    const size_t headerLen    = cached.prefixSize > 0 ? static_cast<size_t>(cached.prefix[0]) : 0;
+    const auto flags          = cached.prefixSize >= 2 ? cached.prefix[1] : 0;
+    const bool hasPts         = (flags & 0x04) != 0;
+    const bool hasScr         = (flags & 0x08) != 0;
+    const bool validLength    = headerLen >= 2 && static_cast<uint32_t>(headerLen) <= cached.actual;
+    const size_t minHeaderLen = 2 + (hasPts ? 4 : 0) + (hasScr ? 6 : 0);
+    const bool ptsFits        = !hasPts || (validLength && headerLen >= 6);
+    const bool scrFits        = !hasScr || (validLength && headerLen >= 2 + (hasPts ? 4 : 0) + 6);
+    const bool eoh            = (flags & 0x80) != 0;
+    const bool err            = (flags & 0x40) != 0;
+    const bool fitsEgoLayout  = validLength && headerLen >= minHeaderLen && ptsFits && scrFits && trace.copiedHeaderBytes >= minHeaderLen;
+    const bool cachedAtNextFid = trace.publishedByFid && cached.transfer != 0 && cached.transfer == trace.publishTransfer;
+    bool annexBInTimestamp = false;
+    for(size_t i = 2; i + 4 <= std::min<size_t>(10, cached.prefixSize); ++i) {
+        if(cached.prefix[i] == 0 && cached.prefix[i + 1] == 0 && cached.prefix[i + 2] == 0 && cached.prefix[i + 3] == 1) {
+            annexBInTimestamp = true;
+            break;
+        }
+    }
+    const bool headerConcern = !fitsEgoLayout || !eoh || err || cachedAtNextFid || invalid.transfer != 0 || annexBInTimestamp;
+    const bool timestampConcern = tooLarge || nonIncreasing;
+    // Normal frames are silent. Keep detailed diagnostics only for an actual
+    // timestamp anomaly or a suspicious UVC header. The stop summary remains
+    // the authoritative count for all transfers.
+    constexpr unsigned int maxTimestampReports = 8;
+    constexpr unsigned int maxHeaderReports = 4;
+    const bool timestampDiagnostic = timestampConcern || finalUs == 0 || trace.timestampSource == 0;
+    bool reportTimestamp = timestampDiagnostic;
+    bool reportHeader = headerConcern;
+
+    if(reportTimestamp) {
+        auto &reports = tooLarge ? stream.rangeReports : stream.orderReports;
+        auto &limitReported = tooLarge ? stream.rangeLimitReported : stream.orderLimitReported;
+        if(reports >= maxTimestampReports) {
+            if(!limitReported) {
+                limitReported = true;
+                SPDLOG_LOGGER_WARN(spdlog::default_logger(),
+                                  "EGO_TS_TRACE_LIMIT id={} kind={} limit={} first_omitted_sdk_index={} wall_us={}",
+                                  stream.id, tooLarge ? "range" : "order", maxTimestampReports, frame.getNumber(), trace.captureWallUs);
+            }
+            reportTimestamp = false;
+        }
+        else {
+            ++reports;
+        }
+    }
+
+    if(reportHeader) {
+        if(stream.headerReports >= maxHeaderReports) {
+            reportHeader = false;
+        }
+        else {
+            ++stream.headerReports;
+        }
+    }
+
+    if(!reportTimestamp && !reportHeader) {
+        return dropInvalidTimestamp;
+    }
+
+    const auto invalidLen = invalid.prefixSize > 0 ? invalid.prefix[0] : 0;
+    const auto invalidAction = invalid.transfer == 0                     ? "none"
+                               : static_cast<uint32_t>(invalidLen) > invalid.actual ? "reject_length"
+                               : invalidLen < 2                          ? "accept_short_header"
+                                                                         : "reject_err";
+    const auto device = frame.getDeviceInfo();
+    if(reportHeader) {
+        SPDLOG_LOGGER_WARN(spdlog::default_logger(),
+             "EGO_UVC_HEADER id={} uvc_seq={} sdk_index={} device={} firmware={} wall_us={} transfer={} requested={} actual={} "
+             "cached={} cache_seq={} previous_fid={} header_len={} flags=0x{:02x} length_ok={} pts_flag={} scr_flag={} "
+             "pts_fits={} scr_fits={} eoh={} err={} "
+             "fits_ego_layout={} prefix={} publish_by={} publish_transfer={} publish_flags=0x{:02x} cached_at_next_fid={} "
+             "annexb_in_timestamp_region={} last_invalid_transfer={} last_invalid_requested={} last_invalid_actual={} "
+             "last_invalid_action={} last_invalid_prefix={}",
+             stream.id, trace.uvcSequence, frame.getNumber(), device ? device->deviceSn_ : "", device ? device->fwVersion_ : "",
+             trace.captureWallUs, cached.transfer, cached.requested, cached.actual, cached.transfer != 0,
+             cached.assemblySequence, cached.previousFid, headerLen, flags, validLength, hasPts, hasScr, ptsFits, scrFits, eoh, err,
+             fitsEgoLayout, uvcHex(cached.prefix.data(), cached.prefixSize), trace.publishedByFid ? "fid" : "eof",
+             trace.publishTransfer, trace.publishFlags, cachedAtNextFid, annexBInTimestamp, invalid.transfer, invalid.requested,
+             invalid.actual, invalidAction, uvcHex(invalid.prefix.data(), invalid.prefixSize));
+    }
+
+    if(reportTimestamp) {
+        SPDLOG_LOGGER_WARN(spdlog::default_logger(),
+             "EGO_TS_MISMATCH id={} uvc_seq={} sdk_index={} eye={} class={} actual_head={} copied_head={} appended_meta={} "
+             "meta_size={} metadata_prefix={} scr_calculator_ran={} read_crosses_uvc_header={} pts=0x{:08x} scr=0x{:08x} raw_u64=0x{:016x} "
+             "clock_hz={} double_us={:.17g} calculator_us={} output_us={} has_previous={} previous_us={} "
+             "too_large={} non_increasing={} changed_after_calculator={} from_host={} has_sei={} sei_us={} timestamp_source={}",
+             stream.id, trace.uvcSequence, frame.getNumber(), frame.getType() == OB_FRAME_COLOR_LEFT ? "left" : "right",
+             timestampConcern ? "timestamp" : headerConcern ? "header" : valueChanged ? "adjusted" : "initial",
+             trace.headerBytes, trace.copiedHeaderBytes,
+             trace.appendedMetadataBytes, frame.getMetadataSize(), uvcHex(frame.getMetadata(), std::min<size_t>(12, frame.getMetadataSize())),
+             trace.calculated, trace.calculated && trace.copiedHeaderBytes < 10, trace.pts, trace.scr, trace.rawTimestamp,
+             trace.clockHz, trace.convertedDoubleUs, trace.calculatedUs,
+             finalUs, hasPrevious, previousUs, tooLarge, nonIncreasing, valueChanged, frame.isDeviceTimestampFromHost(), hasSei, seiUs,
+             static_cast<uint32_t>(trace.timestampSource));
+    }
+    return dropInvalidTimestamp;
+}
+}  // namespace
 
 SensorBase::SensorBase(IDevice *owner, OBSensorType sensorType, const std::shared_ptr<ISourcePort> &backend)
     : owner_(owner),
@@ -486,6 +621,15 @@ void SensorBase::outputFrame(std::shared_ptr<Frame> frame) {
 
     if(globalTimestampCalculator_) {
         TRY_EXECUTE(globalTimestampCalculator_->calculate(frame));
+    }
+
+    if(const auto &trace = frame->getUvcTimestampTrace()) {
+        bool dropTimestampFrame = false;
+        TRY_EXECUTE(dropTimestampFrame = logUvcTimestampTrace(*frame, *trace));
+        if(dropTimestampFrame) {
+            droppedFrameStatus_.fetch_or(OB_SDK_STATUS_FRAME_DROP_TIMESTAMP, std::memory_order_relaxed);
+            return;
+        }
     }
 
     if(timestampAnomalyDetector_) {

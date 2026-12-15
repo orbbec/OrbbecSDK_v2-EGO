@@ -13,6 +13,7 @@
 #include <mutex>
 #include <vector>
 #include <typeinfo>
+#include <utility>
 
 namespace libobsensor {
 
@@ -20,6 +21,7 @@ class logger;
 class FrameMemoryPool;
 class FrameMemoryAllocator;
 struct DeviceInfo;
+struct UvcTimestampTrace;
 class FrameBackendLifeSpan {
 public:
     FrameBackendLifeSpan();
@@ -77,6 +79,13 @@ public:
 
     uint8_t *getMetadataMutable() const;  // use with caution, metadata may be changed while other threads are using it
     void     setMetadataSize(size_t metadataSize);
+
+    void setUvcTimestampTrace(std::shared_ptr<UvcTimestampTrace> trace) {
+        uvcTimestampTrace_ = std::move(trace);
+    }
+    const std::shared_ptr<UvcTimestampTrace> &getUvcTimestampTrace() const {
+        return uvcTimestampTrace_;
+    }
 
     void    registerMetadataParsers(std::shared_ptr<IFrameMetadataParserContainer> parsers);
     bool    hasMetadata(OBFrameMetadataType type) const;
@@ -149,6 +158,7 @@ private:
     mutable bool sensorTimestampMetadataValid_ = false;
 
     std::map<OBFrameMetadataType, int64_t> derivedMetadataValues_;
+    std::shared_ptr<UvcTimestampTrace> uvcTimestampTrace_;
 
     uint8_t const         *frameData_;
     const size_t           dataBufSize_;

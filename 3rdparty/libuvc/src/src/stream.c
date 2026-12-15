@@ -39,6 +39,7 @@
 #include "libuvc/libuvc.h"
 #include "libuvc/libuvc_internal.h"
 #include "errno.h"
+#include <stdarg.h>
 
 #ifdef _MSC_VER
 
@@ -610,6 +611,9 @@ static void _uvc_reset_assembly(uvc_stream_handle_t *strmh) {
     strmh->payload_header_got_bytes = 0;
     strmh->last_scr                 = 0;
     strmh->pts                      = 0;
+    if(strmh->ego_trace_enabled) {
+        memset(&strmh->ego_header_trace, 0, sizeof(strmh->ego_header_trace));
+    }
 }
 
 static void _uvc_set_assembly_slot(uvc_stream_handle_t *strmh, int slot_idx) {
@@ -627,7 +631,7 @@ static void _uvc_set_assembly_slot(uvc_stream_handle_t *strmh, int slot_idx) {
  * next frame.  When the consumer falls behind, discard the oldest ready frame
  * so streaming remains real-time and bounded.
  */
-void _uvc_swap_buffers(uvc_stream_handle_t *strmh) {
+static void _uvc_swap_buffers(uvc_stream_handle_t *strmh, uint8_t header_info, uint8_t published_by_fid) {
     pthread_mutex_lock(&strmh->cb_mutex);
 
     uvc_frame_slot_t *completed = &strmh->fq_slots[strmh->fq_outbuf_slot];
@@ -638,6 +642,12 @@ void _uvc_swap_buffers(uvc_stream_handle_t *strmh) {
     completed->seq                  = strmh->seq;
     completed->pts                  = strmh->pts;
     completed->last_scr             = strmh->last_scr;
+    if(strmh->ego_trace_enabled) {
+        completed->ego_header_trace                  = strmh->ego_header_trace;
+        completed->ego_header_trace.publish_transfer = strmh->ego_transfer;
+        completed->ego_header_trace.publish_flags    = header_info;
+        completed->ego_header_trace.published_by_fid = published_by_fid;
+    }
 
     if(strmh->fq_free_count == 0 && strmh->fq_ready_count > 0) {
         int evicted = strmh->fq_ready[strmh->fq_ready_head];
@@ -680,6 +690,53 @@ void _uvc_swap_buffers(uvc_stream_handle_t *strmh) {
  * transfer (bulk mode)
  * @param payload_len Length of the payload transfer
  */
+static void _uvc_ego_snapshot_header(uvc_stream_handle_t *strmh, uvc_ego_header_packet_t *packet, const uint8_t *payload, size_t payload_len) {
+    const size_t prefix_size = payload_len < sizeof(packet->prefix) ? payload_len : sizeof(packet->prefix);
+    packet->transfer     = strmh->ego_transfer;
+    packet->requested    = strmh->ego_requested;
+    packet->actual       = (uint32_t)payload_len;
+    packet->assembly_seq = strmh->seq;
+    packet->previous_fid = strmh->fid;
+    packet->prefix_size  = (uint8_t)prefix_size;
+    memcpy(packet->prefix, payload, prefix_size);
+}
+
+/* libuvc must not write Android logcat directly. Route EGO diagnostics through
+ * the existing callback so the platform adapter owns the final log sink. */
+static void _uvc_ego_report(uvc_stream_handle_t *strmh, const char *format, ...) {
+    if(!strmh->diagnostic_cb)
+        return;
+
+    char message[512];
+    int  prefix_len = snprintf(message, sizeof(message), "[EGO_UVC] ");
+    if(prefix_len < 0 || (size_t)prefix_len >= sizeof(message))
+        return;
+
+    va_list args;
+    va_start(args, format);
+    vsnprintf(message + prefix_len, sizeof(message) - (size_t)prefix_len, format, args);
+    va_end(args);
+    /* A malformed payload is recoverable by dropping the current assembly and
+     * waiting for the next FID; report it as an important SDK warning. Using
+     * IMPORTANT keeps this evidence enabled even when detailed transfer
+     * diagnostics are disabled. */
+    strmh->diagnostic_cb(UVC_DIAG_IMPORTANT, message, strmh->diagnostic_user);
+}
+
+static void _uvc_ego_drop_invalid_header(uvc_stream_handle_t *strmh, const uint8_t *payload, size_t payload_len,
+                                         size_t header_len, uint8_t header_info, uint32_t *counter, const char *type) {
+    strmh->dropping_frame = 1;
+    _uvc_reset_assembly(strmh);
+    ++(*counter);
+    _uvc_ego_snapshot_header(strmh, &strmh->ego_header_trace.rejected, payload, payload_len);
+    if(*counter <= 8) {
+        _uvc_ego_report(strmh, "type=%s id=%llu transfer=%u payload_len=%zu header_len=%zu flags=0x%02x action=drop_frame prefix=%02x%02x%02x%02x",
+                        type, (unsigned long long)strmh->ego_trace_id, strmh->ego_transfer, payload_len, header_len, header_info,
+                        payload_len >= 1 ? payload[0] : 0, payload_len >= 2 ? payload[1] : 0,
+                        payload_len >= 3 ? payload[2] : 0, payload_len >= 4 ? payload[3] : 0);
+    }
+}
+
 void _uvc_process_payload(uvc_stream_handle_t *strmh, uint8_t *payload, size_t payload_len) {
     size_t  header_len;
     uint8_t header_info;
@@ -709,9 +766,31 @@ void _uvc_process_payload(uvc_stream_handle_t *strmh, uint8_t *payload, size_t p
     else {
         header_len = payload[0];
 
-        if(header_len > payload_len) {
+        if(header_len > payload_len || (strmh->ego_trace_enabled && payload_len < 2)) {
+            if(strmh->ego_trace_enabled)
+                _uvc_ego_drop_invalid_header(strmh, payload, payload_len, header_len, payload_len >= 2 ? payload[1] : 0,
+                                              &strmh->ego_bad_length, "invalid_header_len");
+            else {
+                strmh->dropping_frame = 1;
+                _uvc_reset_assembly(strmh);
+            }
             UVC_DEBUG("bogus packet: actual_len=%zd, header_len=%zd\n", payload_len, header_len);
             return;
+        }
+
+        if(strmh->ego_trace_enabled) {
+            const uint8_t flags = payload[1];
+            size_t min_header_len = 2;
+            if(flags & UVC_STREAM_PTS)
+                min_header_len += 4;
+            if(flags & UVC_STREAM_SCR)
+                min_header_len += 6;
+            const int length_mismatch = header_len < min_header_len;
+            if(length_mismatch) {
+                _uvc_ego_drop_invalid_header(strmh, payload, payload_len, header_len, flags,
+                                              &strmh->ego_invalid_layout, "invalid_header_layout");
+                return;
+            }
         }
 
         if(strmh->devh->is_isight)
@@ -723,18 +802,53 @@ void _uvc_process_payload(uvc_stream_handle_t *strmh, uint8_t *payload, size_t p
     if(strmh->payload_header_got_bytes == 0 && header_len <= LIBUVC_XFER_PAYLOAD_HEADER_BUF_SIZE) {
         strmh->payload_header_got_bytes = header_len;
         memcpy(strmh->payload_header_outbuf, payload, header_len);
+        if(strmh->ego_trace_enabled && header_len != 0) {
+            _uvc_ego_snapshot_header(strmh, &strmh->ego_header_trace.cached, payload, payload_len);
+        }
     }
 
     if(header_len < 2) {
+        if(strmh->ego_trace_enabled) {
+            ++strmh->ego_bad_length;
+            _uvc_ego_snapshot_header(strmh, &strmh->ego_header_trace.rejected, payload, payload_len);
+        }
         header_info = 0;
     }
     else {
-        /** @todo we should be checking the end-of-header bit */
         size_t variable_offset = 2;
 
         header_info = payload[1];
 
-        if(header_info & 0x40) {
+        const unsigned int eoh_missing = !(header_info & UVC_STREAM_EOH);
+        const unsigned int stream_error = (header_info & 0x40) != 0;
+        if(strmh->ego_trace_enabled) {
+            if(eoh_missing)
+                ++strmh->ego_eoh_missing;
+            if(stream_error) {
+                ++strmh->ego_error_headers;
+            }
+
+            /* Both conditions commonly describe the same transfer. Emit one
+             * combined record while retaining separate summary counters. */
+            const int report_header_flags =
+                (eoh_missing && strmh->ego_eoh_missing <= 8) || (stream_error && strmh->ego_error_headers <= 8);
+            if(report_header_flags) {
+                _uvc_ego_report(strmh,
+                                "type=header_flags id=%llu transfer=%u payload_len=%zu header_len=%zu flags=0x%02x "
+                                "eoh_missing=%u stream_error=%u fid=%u eof=%u pts=%u scr=%u eoh=%u action=%s prefix=%02x%02x%02x%02x",
+                                (unsigned long long)strmh->ego_trace_id, strmh->ego_transfer, payload_len, header_len, header_info,
+                                eoh_missing, stream_error, header_info & UVC_STREAM_FID ? 1 : 0, header_info & UVC_STREAM_EOF ? 1 : 0,
+                                header_info & UVC_STREAM_PTS ? 1 : 0, header_info & UVC_STREAM_SCR ? 1 : 0,
+                                header_info & UVC_STREAM_EOH ? 1 : 0, stream_error ? "drop_frame" : "continue",
+                                payload[0], payload[1], payload_len >= 3 ? payload[2] : 0, payload_len >= 4 ? payload[3] : 0);
+            }
+        }
+
+        if(stream_error) {
+            strmh->dropping_frame = 1;
+            _uvc_reset_assembly(strmh);
+            if(strmh->ego_trace_enabled)
+                _uvc_ego_snapshot_header(strmh, &strmh->ego_header_trace.rejected, payload, payload_len);
             UVC_DEBUG("bad packet: error bit set");
             return;
         }
@@ -747,7 +861,7 @@ void _uvc_process_payload(uvc_stream_handle_t *strmh, uint8_t *payload, size_t p
             else if(strmh->got_bytes != 0) {
                 /* The frame ID bit was flipped without EOF. Publish the
                  * completed data as the legacy implementation did. */
-                _uvc_swap_buffers(strmh);
+                _uvc_swap_buffers(strmh, header_info, 1);
             }
         }
 
@@ -789,7 +903,7 @@ void _uvc_process_payload(uvc_stream_handle_t *strmh, uint8_t *payload, size_t p
 
         if(!strmh->dropping_frame && (header_info & (1 << 1))) {
             /* The EOF bit is set, so publish the complete frame */
-            _uvc_swap_buffers(strmh);
+            _uvc_swap_buffers(strmh, header_info, 0);
         }
     }
 
@@ -1118,6 +1232,26 @@ static void _uvc_retry_parked_slots_locked(uvc_stream_handle_t *strmh) {
 
 void LIBUSB_CALL _uvc_stream_callback(struct libusb_transfer *transfer) {
     uvc_stream_handle_t *strmh = transfer->user_data;
+
+    if(strmh->ego_trace_enabled) {
+        ++strmh->ego_transfer;
+        strmh->ego_requested = (uint32_t)transfer->length;
+        if(transfer->status == LIBUSB_TRANSFER_CANCELLED) {
+            ++strmh->ego_cancelled_completions;
+        }
+        else if(transfer->status != LIBUSB_TRANSFER_COMPLETED) {
+            ++strmh->ego_failed_completions;
+        }
+        else if(transfer->actual_length == 0) {
+            ++strmh->ego_zero_completions;
+        }
+        else {
+            if(transfer->actual_length == transfer->length)
+                ++strmh->ego_full_completions;
+            if(transfer->actual_length % 512 == 0)
+                ++strmh->ego_multiple_completions;
+        }
+    }
 
     int resubmit = 1;
     _uvc_diagnostic_callback_entry(strmh, transfer);
@@ -1513,6 +1647,43 @@ uvc_error_t uvc_stream_start(uvc_stream_handle_t *strmh, uvc_frame_callback_t *c
      * (UVC 1.5: 2.4.3. VideoStreaming Interface) */
     isochronous = interface->num_altsetting > 1;
 
+    if(strmh->ego_trace_id != 0) {
+        const int speed = libusb_get_device_speed(libusb_get_device(strmh->devh->usb_devh));
+        const struct libusb_interface_descriptor *alt = interface->num_altsetting > 0 ? &interface->altsetting[0] : NULL;
+        unsigned int packet_size = 0;
+        int bulk_in = 0;
+        for(int i = 0; alt && i < alt->bNumEndpoints; ++i) {
+            const struct libusb_endpoint_descriptor *ep = &alt->endpoint[i];
+            if(ep->bEndpointAddress == format_desc->parent->bEndpointAddress) {
+                packet_size = ep->wMaxPacketSize & 0x07ff;
+                bulk_in = (ep->bEndpointAddress & LIBUSB_ENDPOINT_IN) && ((ep->bmAttributes & 3) == LIBUSB_TRANSFER_TYPE_BULK);
+                break;
+            }
+        }
+        /* Some Android file-descriptor-backed handles do not report link speed. */
+        const int inferred_high_speed = speed == LIBUSB_SPEED_UNKNOWN && packet_size == 512;
+        strmh->ego_trace_enabled = !isochronous && bulk_in && (speed == LIBUSB_SPEED_HIGH || inferred_high_speed)
+                                   && strmh->cur_ctrl.dwMaxPayloadTransferSize == 16384;
+        strmh->ego_transfer = strmh->ego_requested = 0;
+        strmh->ego_zero_completions = strmh->ego_full_completions = strmh->ego_multiple_completions = strmh->ego_failed_completions = 0;
+        strmh->ego_cancelled_completions = 0;
+        strmh->ego_bad_length = strmh->ego_invalid_layout = strmh->ego_error_headers = strmh->ego_eoh_missing = 0;
+        memset(&strmh->ego_header_trace, 0, sizeof(strmh->ego_header_trace));
+        if(strmh->diagnostic_cb) {
+            char message[384];
+            snprintf(message, sizeof(message),
+                     "EGO_UVC_OPEN id=%llu eye=%s stream=%p endpoint=0x%02x libusb_speed=%d usb2_high=%u high_speed_inferred=%u "
+                     "bulk_in=%u isochronous=%u "
+                     "max_packet=%u max_payload=%u trace_enabled=%u",
+                     (unsigned long long)strmh->ego_trace_id, strmh->ego_trace_is_right ? "right" : "left",
+                     (void *)strmh, format_desc->parent->bEndpointAddress, speed,
+                     (unsigned int)(speed == LIBUSB_SPEED_HIGH), (unsigned int)inferred_high_speed,
+                     (unsigned int)bulk_in, (unsigned int)isochronous,
+                     packet_size, strmh->cur_ctrl.dwMaxPayloadTransferSize, (unsigned int)strmh->ego_trace_enabled);
+            strmh->diagnostic_cb(UVC_DIAG_IMPORTANT, message, strmh->diagnostic_user);
+        }
+    }
+
     if(isochronous) {
         /* For isochronous streaming, we choose an appropriate altsetting for the endpoint
          * and set up several transfers */
@@ -1756,8 +1927,12 @@ void *_uvc_user_caller(void *arg) {
         }
 
         pthread_mutex_unlock(&strmh->cb_mutex);
-        if(frame_desc)
+        if(frame_desc) {
+            if(strmh->ego_trace_enabled)
+                strmh->ego_callback_header_trace = &slot->ego_header_trace;
             strmh->user_cb(&callback_frame, strmh->user_ptr);
+            strmh->ego_callback_header_trace = NULL;
+        }
 
         pthread_mutex_lock(&strmh->cb_mutex);
         strmh->fq_free[strmh->fq_free_count++] = slot_idx;
@@ -1985,6 +2160,15 @@ static void _uvc_log_frame_pool_summary(uvc_stream_handle_t *strmh) {
              "ready_high_watermark=%u",
              (void *)strmh, strmh->stream_if->bEndpointAddress, frame_capacity, slot_count, dropped, queue_full_dropped, ready_high);
     strmh->diagnostic_cb(UVC_DIAG_IMPORTANT, message, strmh->diagnostic_user);
+    if(strmh->ego_trace_enabled) {
+        snprintf(message, sizeof(message),
+                 "EGO_UVC_HEADER_SUMMARY id=%llu transfers=%u full=%u positive_512_multiples=%u zero_completions=%u failed=%u cancelled=%u "
+                 "bad_head_len=%u invalid_layout=%u err_headers=%u eoh_missing=%u",
+                 (unsigned long long)strmh->ego_trace_id, strmh->ego_transfer, strmh->ego_full_completions,
+                 strmh->ego_multiple_completions, strmh->ego_zero_completions, strmh->ego_failed_completions, strmh->ego_cancelled_completions,
+                  strmh->ego_bad_length, strmh->ego_invalid_layout, strmh->ego_error_headers, strmh->ego_eoh_missing);
+        strmh->diagnostic_cb(UVC_DIAG_IMPORTANT, message, strmh->diagnostic_user);
+    }
 }
 
 /** @brief Stop stream.

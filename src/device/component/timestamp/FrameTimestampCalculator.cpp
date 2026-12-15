@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 #include "FrameTimestampCalculator.hpp"
+#include "frame/UvcTimestampTrace.hpp"
 #include "frame/Frame.hpp"
 #include "usb/uvc/UvcTypes.hpp"
 #include "utils/Utils.hpp"
@@ -154,8 +155,60 @@ void FrameTimestampCalculatorOverUvcSCR::calculate(std::shared_ptr<Frame> frame)
     // using the low 4 bytes of scrSourceClock as high 4 bytes of timestamp
     uint32_t high4Bytes    = *reinterpret_cast<const uint32_t *>(uvcPayloadHeader->scrSourceClock);
     uint64_t timestamp     = static_cast<uint64_t>(high4Bytes) << 32 | low4Bytes;
-    auto     timestampUsec = static_cast<double>(timestamp) / clockFreq_ * 1000000;
+    const auto uvcTimestampUsec = static_cast<double>(timestamp) / clockFreq_ * 1000000;
+    const auto &trace = frame->getUvcTimestampTrace();
+    auto       timestampUsec = uvcTimestampUsec;
+    if(trace) {
+        const auto previousTimestamp = trace->stream->previousTimestamp;
+        const bool hasPrevious       = trace->stream->hasPreviousTimestamp;
+        const auto isIncreasing      = [&](uint64_t candidate) {
+            return candidate > 0 && candidate < kMaxEgoTimestampUsec && (!hasPrevious || candidate > previousTimestamp);
+        };
+
+        const auto &cachedHeader = trace->cached;
+        const size_t headerLength = cachedHeader.prefixSize > 0 ? static_cast<size_t>(cachedHeader.prefix[0]) : 0;
+        const uint8_t headerFlags = cachedHeader.prefixSize >= 2 ? cachedHeader.prefix[1] : 0;
+        const bool hasPts         = (headerFlags & 0x04) != 0;
+        const bool hasScr         = (headerFlags & 0x08) != 0;
+        const bool headerLengthOk = headerLength >= 2 && static_cast<uint32_t>(headerLength) <= cachedHeader.actual;
+        const size_t minHeaderLength = 2 + (hasPts ? 4 : 0) + (hasScr ? 6 : 0);
+        const bool uvcHeaderValid = headerLengthOk && hasPts && hasScr && (headerFlags & 0x80) != 0 && (headerFlags & 0x40) == 0
+                                    && headerLength >= minHeaderLength && trace->copiedHeaderBytes >= minHeaderLength;
+
+        const auto seiTimestamp = frame->hasDerivedMetadataValue(OB_FRAME_METADATA_TYPE_TIMESTAMP)
+                                      ? static_cast<uint64_t>(frame->getMetadataValue(OB_FRAME_METADATA_TYPE_TIMESTAMP))
+                                      : 0;
+        const bool seiValid = isIncreasing(seiTimestamp);
+        const bool uvcValid = uvcHeaderValid && uvcTimestampUsec > 0 && uvcTimestampUsec < static_cast<double>(kMaxEgoTimestampUsec)
+                              && isIncreasing(static_cast<uint64_t>(uvcTimestampUsec));
+
+        if(seiValid) {
+            // Prefer a valid, increasing EGO H.264 SEI timestamp.
+            timestampUsec         = static_cast<double>(seiTimestamp);
+            trace->timestampSource = 1;
+        }
+        else if(uvcValid) {
+            // A repeated/older SEI is not usable; fall back to an increasing UVC SCR/PTS.
+            timestampUsec         = uvcTimestampUsec;
+            trace->timestampSource = 2;
+        }
+        else {
+            // Neither source is usable.  Leave an explicit invalid timestamp for
+            // SensorBase to drop instead of exposing a stale or malformed value.
+            timestampUsec         = 0;
+            trace->timestampSource = 0;
+        }
+    }
     frame->setTimeStampUsec(static_cast<uint64_t>(timestampUsec));
+    if(trace) {
+        trace->pts               = low4Bytes;
+        trace->scr               = high4Bytes;
+        trace->rawTimestamp      = timestamp;
+        trace->clockHz           = clockFreq_;
+        trace->convertedDoubleUs = uvcTimestampUsec;
+        trace->calculatedUs      = frame->getTimeStampUsec();
+        trace->calculated        = true;
+    }
 }
 
 void FrameTimestampCalculatorOverUvcSCR::clear() {}

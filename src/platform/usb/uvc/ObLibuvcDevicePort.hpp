@@ -21,6 +21,8 @@
 
 namespace libobsensor {
 
+struct UvcTimestampTraceStream;
+
 class ObLibuvcDevicePort : public UvcDevicePort {
 private:
     struct OBUvcStreamHandle {
@@ -31,6 +33,7 @@ private:
         std::function<void(std::shared_ptr<Frame>)> callback;
         uvc_stream_handle_t                        *streamHandle;
         std::atomic<std::uint64_t>                  loopFrameIndex = { 0 };
+        std::shared_ptr<UvcTimestampTraceStream> uvcTimestampTrace;
     };
 
     typedef struct {

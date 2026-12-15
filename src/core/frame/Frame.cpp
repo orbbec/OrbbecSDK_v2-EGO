@@ -334,6 +334,7 @@ void Frame::copyInfoFromOther(const std::shared_ptr<const Frame> otherFrame) {
     timestampMetadataValid_       = otherFrame->timestampMetadataValid_;
     sensorTimestampMetadataValid_ = otherFrame->sensorTimestampMetadataValid_;
     derivedMetadataValues_        = otherFrame->derivedMetadataValues_;
+    uvcTimestampTrace_            = otherFrame->uvcTimestampTrace_;
     frameToken_                   = otherFrame->frameToken_;
     deviceInfo_                   = otherFrame->deviceInfo_;
 }

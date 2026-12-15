@@ -8,6 +8,8 @@
 #include "utils/Utils.hpp"
 #include "utils/PublicTypeHelper.hpp"
 #include "frame/FrameFactory.hpp"
+#include "frame/UvcTimestampTrace.hpp"
+#include "common/DeviceSeriesInfo.hpp"
 #include "stream/StreamProfileFactory.hpp"
 #include "stream/StreamProfile.hpp"
 #include "usb/enumerator/UsbEnumeratorLibusb.hpp"
@@ -28,6 +30,19 @@
 
 namespace libobsensor {
 using utils::fourCc2Int;
+
+static UvcHeaderPacket copyUvcHeaderPacket(const uvc_ego_header_packet_t &source) {
+    UvcHeaderPacket packet;
+    packet.transfer         = source.transfer;
+    packet.requested        = source.requested;
+    packet.actual           = source.actual;
+    packet.assemblySequence = source.assembly_seq;
+    packet.previousFid      = source.previous_fid;
+    packet.prefixSize       = source.prefix_size;
+    std::copy_n(source.prefix, packet.prefixSize, packet.prefix.begin());
+    return packet;
+}
+
 const std::map<uint32_t, uvc_frame_format> fourccToUvcFormatMap = {
     { fourCc2Int('U', 'Y', 'V', 'Y'), UVC_FRAME_FORMAT_UYVY }, { fourCc2Int('Y', 'U', 'Y', '2'), UVC_FRAME_FORMAT_YUYV },
     { fourCc2Int('N', 'V', '1', '2'), UVC_FRAME_FORMAT_NV12 }, { fourCc2Int('I', '4', '2', '0'), UVC_FRAME_FORMAT_I420 },
@@ -168,6 +183,18 @@ void ObLibuvcDevicePort::startStream(std::shared_ptr<const StreamProfile> profil
             bufNum = LIBUVC_NUM_TRANSFER_LOW_FRAME_BUFS;
         }
         auto obStreamHandle = std::make_shared<OBUvcStreamHandle>(videoProfile, callback, uvcStreamHandle);
+        const auto type = profile->getType();
+        // Enable the EGO USB protection automatically for the known EGO device/profile on
+        // every libuvc platform. Do not apply EGO-specific parsing rules to unrelated UVC devices.
+        if(std::any_of(EGODevPids.begin(), EGODevPids.end(), [&](const DeviceIdentifier &device) {
+                  return device.vid_ == portInfo_->vid && device.pid_ == portInfo_->pid;
+              })) {
+            static std::atomic<uint64_t> nextTraceId{ 1 };
+            obStreamHandle->uvcTimestampTrace     = std::make_shared<UvcTimestampTraceStream>();
+            obStreamHandle->uvcTimestampTrace->id = nextTraceId.fetch_add(1, std::memory_order_relaxed);
+            uvcStreamHandle->ego_trace_id          = obStreamHandle->uvcTimestampTrace->id;
+            uvcStreamHandle->ego_trace_is_right   = type == OB_STREAM_COLOR_RIGHT;
+        }
         // std::shared_ptr<OBUvcStreamHandle>(new OBUvcStreamHandle(profile, callback, uvcStreamHandle));
         streamHandles_.push_back(obStreamHandle);
         obStreamHandle->loopFrameIndex.store(1);  // frame number start from 1
@@ -503,6 +530,24 @@ void ObLibuvcDevicePort::onFrameCallback(uvc_frame *frame, void *userPtr) {
         // when UVC data reception encounters errors.
         videoFrame->setNumber(handle->loopFrameIndex);
         handle->loopFrameIndex++;
+
+        if(const auto *source = handle->streamHandle->ego_callback_header_trace) {
+            TRY_EXECUTE({
+                auto trace                   = std::make_shared<UvcTimestampTrace>();
+                trace->stream                = handle->uvcTimestampTrace;
+                trace->cached                = copyUvcHeaderPacket(source->cached);
+                trace->lastInvalid           = copyUvcHeaderPacket(source->rejected);
+                trace->uvcSequence           = frame->sequence;
+                trace->publishTransfer       = source->publish_transfer;
+                trace->publishFlags          = source->publish_flags;
+                trace->publishedByFid        = source->published_by_fid != 0;
+                trace->headerBytes           = static_cast<uint32_t>(frame->payload_header_bytes);
+                trace->copiedHeaderBytes     = static_cast<uint32_t>(payload_header_bytes);
+                trace->appendedMetadataBytes = static_cast<uint32_t>(metadata_bytes);
+                trace->captureWallUs         = timestamp.systemTimeUs;
+                videoFrame->setUvcTimestampTrace(std::move(trace));
+            });
+        }
 
         handle->callback(videoFrame);
     });
