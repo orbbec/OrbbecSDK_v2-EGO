@@ -63,7 +63,7 @@ bool logUvcTimestampTrace(const Frame &frame, const UvcTimestampTrace &trace) {
     const bool validLength    = headerLen >= 2 && static_cast<uint32_t>(headerLen) <= cached.actual;
     const size_t minHeaderLen = 2 + (hasPts ? 4 : 0) + (hasScr ? 6 : 0);
     const bool ptsFits        = !hasPts || (validLength && headerLen >= 6);
-    const bool scrFits        = !hasScr || (validLength && headerLen >= 2 + (hasPts ? 4 : 0) + 6);
+    const bool scrFits        = !hasScr || (validLength && headerLen >= minHeaderLen);
     const bool eoh            = (flags & 0x80) != 0;
     const bool err            = (flags & 0x40) != 0;
     const bool fitsEgoLayout  = validLength && headerLen >= minHeaderLen && ptsFits && scrFits && trace.copiedHeaderBytes >= minHeaderLen;
