@@ -2431,7 +2431,7 @@ typedef enum {
 } OBEgoStateFlag,
     ob_ego_state_flag;
 
-#define OB_BLUETOOTH_PAIRED_DEVICE_MAX_COUNT 8U
+#define OB_BLUETOOTH_PAIRED_DEVICE_MAX_COUNT 11U
 #define OB_BLUETOOTH_DEVICE_NAME_MAX_SIZE    32U
 #define OB_WIFI_NAME_MAX_SIZE                 64U
 #define OB_WIFI_PASSWORD_MAX_SIZE             64U
