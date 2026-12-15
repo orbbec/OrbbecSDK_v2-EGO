@@ -17,6 +17,7 @@
 #if defined(BUILD_NET_PAL)
 #include "NetDeviceEnumerator.hpp"
 #include "ethernet/EthernetPal.hpp"
+#include <exception>
 #endif
 
 namespace libobsensor {
@@ -31,6 +32,56 @@ std::shared_ptr<const NetSourcePortInfo> findNetControlPort(const IDeviceEnumInf
     }
     return nullptr;
 }
+
+#if defined(BUILD_NET_PAL)
+enum class EndpointIdentity { SameDevice, DifferentDevice, Unconfirmed };
+
+bool hasValidEndpoint(const NetSourcePortInfo &port) {
+    return !port.address.empty() && port.address != "0.0.0.0" && port.port != 0;
+}
+
+std::string getKnownMac(const NetSourcePortInfo &port) {
+    auto mac = utils::string::toUpper(port.mac);
+    // Missing MACs can be reported as a placeholder or the IP:port fallback.
+    if(mac.size() != 17 || mac == "00:00:00:00:00:00" || mac == "FF:FF:FF:FF:FF:FF") {
+        return {};
+    }
+    for(size_t i = 0; i < mac.size(); ++i) {
+        if(i % 3 == 2 ? mac[i] != ':' : std::string("0123456789ABCDEF").find(mac[i]) == std::string::npos) {
+            return {};
+        }
+    }
+    return mac;
+}
+
+EndpointIdentity probeConnectedEndpoint(const IDeviceEnumInfo &expected, const NetSourcePortInfo &endpoint) {
+    const auto expectedMac = getKnownMac(endpoint);
+    constexpr int maxAttempts = 2;
+    for(int attempt = 1; attempt <= maxAttempts; ++attempt) {
+        try {
+            const auto current = NetDeviceEnumerator::queryNetDevice(endpoint.address, endpoint.port);
+            const auto currentPort = current ? findNetControlPort(*current) : nullptr;
+            const auto currentMac = currentPort ? getKnownMac(*currentPort) : std::string{};
+            const bool pidKnown = current && current->getPid() != 0 && expected.getPid() != 0;
+            const bool macKnown = !currentMac.empty() && !expectedMac.empty();
+
+            if((pidKnown && current->getPid() != expected.getPid()) || (macKnown && currentMac != expectedMac)) {
+                return EndpointIdentity::DifferentDevice;
+            }
+            if(pidKnown && macKnown) {
+                return EndpointIdentity::SameDevice;
+            }
+        }
+        catch(const std::exception &e) {
+            LOG_DEBUG("Device identity probe {}/{} failed: ip={}, port={}, error={}", attempt, maxAttempts, endpoint.address, endpoint.port, e.what());
+        }
+        if(attempt < maxAttempts) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+    return EndpointIdentity::Unconfirmed;
+}
+#endif
 
 }  // namespace
 
@@ -141,8 +192,15 @@ std::shared_ptr<IDevice> DeviceManager::createNetDevice(std::string address, uin
     if(!deviceInfo) {
         THROW_INVALID_PARAM_EXCEPTION("Failed to query Net Device, address=" + address + ", port=" + std::to_string(port));
     }
+    std::shared_ptr<IDevice> device;
     isCustomConnectedDevice_ = true;
-    auto device              = createDevice(deviceInfo, accessMode);
+    try {
+        device = createDevice(deviceInfo, accessMode);
+    }
+    catch(...) {
+        isCustomConnectedDevice_ = false;
+        throw;
+    }
     isCustomConnectedDevice_ = false;
     {
         std::unique_lock<std::mutex> lock(customConnectedDevicesMutex_);
@@ -186,6 +244,25 @@ std::shared_ptr<IDevice> DeviceManager::createDevice(const std::shared_ptr<const
                         << "! Name: " << devInfo->name_ << ", SN/ID: " << devInfo->deviceSn_ << ", FW : " << devInfo->fwVersion_;
                     THROW_ACCESS_DENIED_EXCEPTION(oss.str());
                 }
+#if defined(BUILD_NET_PAL)
+                if(info->getConnectionType() == "Ethernet") {
+                    const auto requestedPort = findNetControlPort(*info);
+                    const auto deviceBase    = std::dynamic_pointer_cast<const DeviceBase>(dev);
+                    const auto creationInfo  = deviceBase ? deviceBase->getCreationEnumInfo() : nullptr;
+                    const auto connectedPort = creationInfo ? findNetControlPort(*creationInfo) : nullptr;
+
+                    if(!requestedPort || !connectedPort || !hasValidEndpoint(*requestedPort) || !hasValidEndpoint(*connectedPort)) {
+                        THROW_IO_EXCEPTION("Cannot verify network endpoint for existing device, uid=" + info->getUid());
+                    }
+
+                    if(requestedPort->address != connectedPort->address || requestedPort->port != connectedPort->port) {
+                        std::ostringstream oss;
+                        oss << "Cannot reuse device across network endpoints, uid=" << info->getUid() << ", connected=" << connectedPort->address << ':'
+                            << connectedPort->port << ", requested=" << requestedPort->address << ':' << requestedPort->port;
+                        THROW_IO_EXCEPTION(oss.str());
+                    }
+                }
+#endif
                 LOG_DEBUG("Device has already been created, return existing device! Name: {0}, PID: 0x{1:04x}, SN/ID: {2}, FW: {3}", devInfo->name_,
                           devInfo->pid_, devInfo->deviceSn_, devInfo->fwVersion_);
                 return dev;
@@ -375,6 +452,7 @@ void DeviceManager::onDeviceChanged(const DeviceEnumInfoList &removed, const Dev
     }
 
     LOG_INFO("Device changed! removed: {0}, added: {1}", removed.size(), added.size());
+    DeviceEnumInfoList confirmedRemoved;
     if(!removed.empty()) {
         std::unique_lock<std::mutex> lock(createdDevicesMutex_);
         for(const auto &info: removed) {
@@ -383,19 +461,42 @@ void DeviceManager::onDeviceChanged(const DeviceEnumInfoList &removed, const Dev
             if(iter != createdDevices_.end()) {
                 auto dev = iter->second.lock();
                 if(dev) {
+#if defined(BUILD_NET_PAL)
                     if(info->getConnectionType() == "Ethernet") {
                         const auto removedPort = findNetControlPort(*info);
                         const auto deviceBase = std::dynamic_pointer_cast<const DeviceBase>(dev);
                         const auto creationInfo = deviceBase ? deviceBase->getCreationEnumInfo() : nullptr;
                         const auto connectedPort = creationInfo ? findNetControlPort(*creationInfo) : nullptr;
 
-                        if(removedPort && connectedPort && !removedPort->address.empty() && removedPort->address != "0.0.0.0"
-                           && !connectedPort->address.empty() && connectedPort->address != "0.0.0.0" && removedPort->address != connectedPort->address) {
-                            LOG_INFO("Keep device handle after endpoint removal: uid={}, removedIp={}, connectedIp={}", uid, removedPort->address,
-                                     connectedPort->address);
-                            continue;
+                        if(removedPort && connectedPort && hasValidEndpoint(*removedPort) && hasValidEndpoint(*connectedPort)
+                           && (removedPort->address != connectedPort->address || removedPort->port != connectedPort->port)) {
+                            lock.unlock();
+                            const auto identity = probeConnectedEndpoint(*creationInfo, *connectedPort);
+                            lock.lock();
+
+                            if(destroy_) {
+                                return;
+                            }
+                            iter = createdDevices_.find(uid);
+                            if(iter == createdDevices_.end() || iter->second.lock() != dev) {
+                                // The probed handle was removed or replaced while the lock was released.
+                                continue;
+                            }
+                            if(identity == EndpointIdentity::SameDevice) {
+                                LOG_INFO("Ignore stale endpoint removal: uid={}, removedIp={}, connectedIp={}", uid, removedPort->address,
+                                         connectedPort->address);
+                                continue;
+                            }
+                            if(identity == EndpointIdentity::Unconfirmed) {
+                                LOG_WARN("Keep device handle after inconclusive endpoint probes: uid={}, removedIp={}, connectedIp={}", uid,
+                                         removedPort->address, connectedPort->address);
+                                continue;
+                            }
+                            LOG_INFO("Deactivate device handle after endpoint identity changed: uid={}, connectedIp={}, port={}", uid,
+                                     connectedPort->address, connectedPort->port);
                         }
                     }
+#endif
 
                     dev->registerRebootCallback(nullptr);
                     dev->deactivate(true);
@@ -403,15 +504,21 @@ void DeviceManager::onDeviceChanged(const DeviceEnumInfoList &removed, const Dev
                 createdDevices_.erase(iter);
             }
             deviceActivityManager_->removeActivity(uid);
+            confirmedRemoved.push_back(info);
         }
-        printDeviceList("Removed device(s) list", removed);
+    }
+    if(confirmedRemoved.empty() && added.empty()) {
+        return;
+    }
+    if(!confirmedRemoved.empty()) {
+        printDeviceList("Removed device(s) list", confirmedRemoved);
     }
     auto deviceInfoList = getDeviceInfoList();
     printDeviceList("Current device(s) list", deviceInfoList);
 
     std::unique_lock<std::mutex> lock(callbackMutex_);
     for(auto &it: devChangedCallbacks_) {
-        it.second(removed, added);
+        it.second(confirmedRemoved, added);
     }
 }
 
