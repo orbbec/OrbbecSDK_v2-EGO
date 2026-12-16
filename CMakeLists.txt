@@ -76,6 +76,20 @@ endif()
 add_subdirectory(extensions)
 add_subdirectory(src)
 
+# The BLE property implementation reuses the SDK device protocol layer. The
+# device target is created by src/, so this link must be added after src/ is
+# configured (OmniBle itself is created earlier by cmake/omnible.cmake).
+if(OB_BUILD_OMNIBLE AND TARGET OmniBle AND TARGET ob::device)
+    if(POLICY CMP0079)
+        cmake_policy(PUSH)
+        cmake_policy(SET CMP0079 NEW)
+        target_link_libraries(OmniBle PRIVATE ob::device)
+        cmake_policy(POP)
+    else()
+        target_link_libraries(OmniBle PRIVATE ob::device)
+    endif()
+endif()
+
 if(OB_BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif()

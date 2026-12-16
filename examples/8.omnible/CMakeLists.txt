@@ -5,7 +5,8 @@
 cmake_minimum_required(VERSION 3.21)
 find_package(Threads REQUIRED)
 
-foreach(_ob_omnible_demo IN ITEMS omnible_demo omnible_scan_demo omnible_multi_device_wifi_config)
+foreach(_ob_omnible_demo IN ITEMS omnible_demo omnible_scan_demo omnible_multi_device_wifi_config
+                                  omnible_property_recording_sample)
     add_executable(ob_${_ob_omnible_demo} ${_ob_omnible_demo}.cpp)
     set_property(TARGET ob_${_ob_omnible_demo} PROPERTY CXX_STANDARD 11)
     set_property(TARGET ob_${_ob_omnible_demo} PROPERTY CXX_STANDARD_REQUIRED ON)

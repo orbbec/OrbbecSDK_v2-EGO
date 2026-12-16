@@ -374,7 +374,7 @@ OMNIBLE_API OmniBleStatus omnible_scan_devices(OmniBleHandle handle, int scan_ti
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
 OMNIBLE_API OmniBleStatus omnible_scan_devices_realtime(OmniBleHandle handle, int scan_timeout_ms, OmniBleScanResultCallback callback, void *user_data,
-                                                      OmniBleDeviceInfo **out_items, size_t *out_item_count);
+                                                        OmniBleDeviceInfo **out_items, size_t *out_item_count);
 
 /**
  * @brief Performs one scan and retains the platform-native peripheral objects for
@@ -488,8 +488,8 @@ OMNIBLE_API void omnible_destroy_scan_snapshot(OmniBleScanSnapshot snapshot);
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
 OMNIBLE_API OmniBleStatus omnible_provision_wifi_batch(OmniBleScanSnapshot snapshot, const OmniBleBatchProvisionRequest *request,
-                                                     OmniBleBatchProvisionResult *out_results, size_t *out_result_count, OmniBleBatchProvisionCallback callback,
-                                                     void *user_data);
+                                                       OmniBleBatchProvisionResult *out_results, size_t *out_result_count,
+                                                       OmniBleBatchProvisionCallback callback, void *user_data);
 
 /**
  * @brief Enumerates the characteristics exposed by the connected peripheral.
@@ -532,7 +532,7 @@ OMNIBLE_API OmniBleStatus omnible_read(OmniBleHandle handle, const char *service
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
 OMNIBLE_API OmniBleStatus omnible_write_request(OmniBleHandle handle, const char *service_uuid, const char *characteristic_uuid, const uint8_t *data,
-                                               size_t data_size);
+                                                size_t data_size);
 
 /**
  * @brief Writes data using ATT Write Command semantics.
@@ -547,7 +547,7 @@ OMNIBLE_API OmniBleStatus omnible_write_request(OmniBleHandle handle, const char
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
 OMNIBLE_API OmniBleStatus omnible_write_command(OmniBleHandle handle, const char *service_uuid, const char *characteristic_uuid, const uint8_t *data,
-                                               size_t data_size);
+                                                size_t data_size);
 
 /**
  * @brief Configures the BLE service and characteristics used by the protocol-layer APIs below.
@@ -576,7 +576,7 @@ OMNIBLE_API OmniBleStatus omnible_protocol_configure_channel(OmniBleHandle handl
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
 OMNIBLE_API OmniBleStatus omnible_protocol_transceive(OmniBleHandle handle, uint16_t opcode, const uint8_t *request_payload, size_t request_payload_size,
-                                                     uint8_t **response_payload, size_t *response_payload_size, OmniBleProtocolResponseInfo *response_info);
+                                                      uint8_t **response_payload, size_t *response_payload_size, OmniBleProtocolResponseInfo *response_info);
 
 /**
  * @brief Builds and sends the protocol command that configures the device Wi-Fi credentials.
@@ -604,7 +604,7 @@ OMNIBLE_API OmniBleStatus omnible_set_wifi_config(OmniBleHandle handle, const ch
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
 OMNIBLE_API OmniBleStatus omnible_get_ip_address(OmniBleHandle handle, char *buffer, size_t buffer_size, size_t *required_size,
-                                               OmniBleProtocolResponseInfo *response_info);
+                                                 OmniBleProtocolResponseInfo *response_info);
 
 /**
  * @brief Subscribes to notifications or indications, then waits for one value update.
@@ -621,7 +621,7 @@ OMNIBLE_API OmniBleStatus omnible_get_ip_address(OmniBleHandle handle, char *buf
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
 OMNIBLE_API OmniBleStatus omnible_wait_for_notification(OmniBleHandle handle, const char *notify_service_uuid, const char *notify_characteristic_uuid,
-                                                      int timeout_ms, uint8_t **notify_data, size_t *notify_data_size);
+                                                        int timeout_ms, uint8_t **notify_data, size_t *notify_data_size);
 
 /**
  * @brief Subscribes to notifications or indications, performs an ATT Write Request, then waits for one value update.
@@ -642,9 +642,10 @@ OMNIBLE_API OmniBleStatus omnible_wait_for_notification(OmniBleHandle handle, co
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
 OMNIBLE_API OmniBleStatus omnible_write_request_and_wait_for_notification(OmniBleHandle handle, const char *write_service_uuid,
-                                                                     const char *write_characteristic_uuid, const uint8_t *write_data, size_t write_data_size,
-                                                                     const char *notify_service_uuid, const char *notify_characteristic_uuid, int timeout_ms,
-                                                                     uint8_t **notify_data, size_t *notify_data_size);
+                                                                          const char *write_characteristic_uuid, const uint8_t *write_data,
+                                                                          size_t write_data_size, const char *notify_service_uuid,
+                                                                          const char *notify_characteristic_uuid, int timeout_ms, uint8_t **notify_data,
+                                                                          size_t *notify_data_size);
 
 /**
  * @brief Subscribes to notifications or indications, performs an ATT Write Command, then waits for one value update.
@@ -665,9 +666,10 @@ OMNIBLE_API OmniBleStatus omnible_write_request_and_wait_for_notification(OmniBl
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
 OMNIBLE_API OmniBleStatus omnible_write_command_and_wait_for_notification(OmniBleHandle handle, const char *write_service_uuid,
-                                                                     const char *write_characteristic_uuid, const uint8_t *write_data, size_t write_data_size,
-                                                                     const char *notify_service_uuid, const char *notify_characteristic_uuid, int timeout_ms,
-                                                                     uint8_t **notify_data, size_t *notify_data_size);
+                                                                          const char *write_characteristic_uuid, const uint8_t *write_data,
+                                                                          size_t write_data_size, const char *notify_service_uuid,
+                                                                          const char *notify_characteristic_uuid, int timeout_ms, uint8_t **notify_data,
+                                                                          size_t *notify_data_size);
 
 /**
  * @brief Performs an ATT Write Request, then polls reads until a non-empty value is returned or the timeout expires.
@@ -689,8 +691,9 @@ OMNIBLE_API OmniBleStatus omnible_write_command_and_wait_for_notification(OmniBl
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
 OMNIBLE_API OmniBleStatus omnible_write_request_and_poll_read(OmniBleHandle handle, const char *write_service_uuid, const char *write_characteristic_uuid,
-                                                          const uint8_t *write_data, size_t write_data_size, const char *read_service_uuid,
-                                                          const char *read_characteristic_uuid, int timeout_ms, uint8_t **read_data, size_t *read_data_size);
+                                                              const uint8_t *write_data, size_t write_data_size, const char *read_service_uuid,
+                                                              const char *read_characteristic_uuid, int timeout_ms, uint8_t **read_data,
+                                                              size_t *read_data_size);
 
 /**
  * @brief Sends the A001 Wi-Fi provisioning command using a write request, then polls reads for the response.
@@ -709,7 +712,7 @@ OMNIBLE_API OmniBleStatus omnible_write_request_and_poll_read(OmniBleHandle hand
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
 OMNIBLE_API OmniBleStatus omnible_configure_wifi(OmniBleHandle handle, const char *ssid, const char *password, int timeout_ms,
-                                                OmniBleWifiConfigResponse *response);
+                                                 OmniBleWifiConfigResponse *response);
 
 /**
  * @brief Sends the A002 IP query command using a write request, then polls reads for the response.
@@ -760,7 +763,7 @@ OMNIBLE_API OmniBleStatus omnible_request_ip(OmniBleHandle handle, int timeout_m
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
 OMNIBLE_API OmniBleStatus omnible_scan_wifi(OmniBleHandle handle, const char *ssid_prefix, uint16_t scan_time_seconds, uint16_t fragment_size, int timeout_ms,
-                                           OmniBleWifiScanResult **results, size_t *result_count, uint8_t *device_status_code);
+                                            OmniBleWifiScanResult **results, size_t *result_count, uint8_t *device_status_code);
 
 /**
  * @brief Sends the A004 wrist Bluetooth sync command using a write request on characteristic FF06.
@@ -780,6 +783,25 @@ OMNIBLE_API OmniBleStatus omnible_scan_wifi(OmniBleHandle handle, const char *ss
  * @return OMNIBLE_STATUS_OK on success, otherwise an error status.
  */
 OMNIBLE_API OmniBleStatus omnible_sync_wrist_bluetooth_names(OmniBleHandle handle, const char *const *device_names, size_t device_count);
+
+/** Read or write an integer over the independent BLE Property Channel. Response info is optional. */
+OMNIBLE_API OmniBleStatus omnible_get_int_property(OmniBleHandle handle, uint32_t property_id, int32_t *value, OmniBleProtocolResponseInfo *response_info);
+OMNIBLE_API OmniBleStatus omnible_set_int_property(OmniBleHandle handle, uint32_t property_id, int32_t value, OmniBleProtocolResponseInfo *response_info);
+
+/** Read raw structured property data. Release the returned buffer with omnible_free_memory(). */
+OMNIBLE_API OmniBleStatus omnible_get_structured_data(OmniBleHandle handle, uint32_t property_id, uint8_t **data, size_t *data_size,
+                                                      OmniBleProtocolResponseInfo *response_info);
+/** Write raw structured property data. Recording text properties include their two-byte length prefix. */
+OMNIBLE_API OmniBleStatus omnible_set_structured_data(OmniBleHandle handle, uint32_t property_id, const uint8_t *data, size_t data_size,
+                                                      OmniBleProtocolResponseInfo *response_info);
+
+/** Start or stop device-side recording. Success is the firmware property result. */
+OMNIBLE_API OmniBleStatus omnible_start_recording(OmniBleHandle handle);
+OMNIBLE_API OmniBleStatus omnible_stop_recording(OmniBleHandle handle);
+
+/** Configure the recording directory or file name using UTF-8 text. */
+OMNIBLE_API OmniBleStatus omnible_set_recording_directory(OmniBleHandle handle, const char *directory);
+OMNIBLE_API OmniBleStatus omnible_set_recording_file_name(OmniBleHandle handle, const char *file_name);
 
 /**
  * @brief Frees buffers returned by omnible_read() and other data-returning APIs. Passing NULL is allowed.

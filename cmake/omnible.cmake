@@ -8,6 +8,9 @@ set(OMNIBLE_BUNDLED_IN_OBSDK ON)
 
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../3rdparty/omnible" "${CMAKE_BINARY_DIR}/omnible")
 
+set(OB_OMNIBLE_SRC_DIR "${CMAKE_CURRENT_LIST_DIR}/../src/omnible")
+include("${OB_OMNIBLE_SRC_DIR}/CMakeLists.txt")
+
 set(_ob_omnible_targets OmniBle omnible_protocol omnible_platform omnible_session)
 if(ANDROID)
     list(APPEND _ob_omnible_targets OmniBleAndroidBridge)
@@ -16,6 +19,11 @@ endif()
 foreach(_ob_omnible_target IN LISTS _ob_omnible_targets)
     if(NOT TARGET ${_ob_omnible_target})
         continue()
+    endif()
+
+    if(_ob_omnible_target STREQUAL "OmniBle")
+        target_include_directories(${_ob_omnible_target} PRIVATE "${OB_OMNIBLE_SRC_DIR}")
+        target_sources(${_ob_omnible_target} PRIVATE ${OB_OMNIBLE_PROPERTY_HEADERS} ${OB_OMNIBLE_PROPERTY_SOURCES})
     endif()
 
     # SDK-wide warnings are errors; bundled targets use their own warning policy.

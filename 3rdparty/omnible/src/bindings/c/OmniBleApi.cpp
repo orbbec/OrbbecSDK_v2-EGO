@@ -5,6 +5,10 @@
 #include "session/OperationBudget.h"
 #include "session/PlatformBridge.h"
 #include "session/SharedMutex.h"
+#include "../../../../src/omnible/OmniBlePropertyProtocol.hpp"
+#include "../../../../src/omnible/OmniBlePropertyExecutor.hpp"
+#include "../../../../src/omnible/OmniBlePropertyService.hpp"
+#include "../../../../src/omnible/OmniBleVendorDataPort.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -36,6 +40,12 @@
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32)
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#include <sys/types.h>
+#endif
 
 
 #if defined(__ANDROID__)
@@ -175,6 +185,13 @@ constexpr char kFixedProtocolServiceUuid[] = "0000ffe0-0000-1000-8000-00805f9b34
 constexpr char kFixedProtocolCharacteristicUuid[] = "0000ff03-0000-1000-8000-00805f9b34fb";
 constexpr char kA003NotifyCharacteristicUuid[] = "0000ff07-0000-1000-8000-00805f9b34fb";
 constexpr char kA004CharacteristicUuid[] = "0000ff06-0000-1000-8000-00805f9b34fb";
+// Dedicated BLE Property Channel UUIDs. These are intentionally separate
+// from every legacy protocol channel UUID below.
+constexpr char kPropertyServiceUuid[] = "4b839700-1ee2-4f5d-96f4-312b105b12f9";
+constexpr char kPropertyRequestCharacteristicUuid[] = "4b839701-1ee2-4f5d-96f4-312b105b12f9";
+constexpr char kPropertyResponseCharacteristicUuid[] = "4b839702-1ee2-4f5d-96f4-312b105b12f9";
+constexpr int kPropertyReadTimeoutMs = 15000;
+constexpr int kPropertyReadRetryIntervalMs = 100;
 constexpr uint8_t kA004WristBluetoothSyncType = 0x01;
 constexpr size_t kProtocolCommandIdLength = 4;
 constexpr size_t kWifiConfigRequestLength =
@@ -251,6 +268,7 @@ struct Session {
     OmniBleProtocolChannelConfig protocol_config{};
     bool protocol_configured = false;
     uint16_t next_request_id = 1;
+    uint16_t next_property_request_id = 1;
     std::vector<DiscoveredPeripheral> recent_scan_results;
     std::chrono::steady_clock::time_point recent_scan_timestamp{};
     std::shared_ptr<ScanSnapshot> active_snapshot;
@@ -493,17 +511,41 @@ struct DiagnosticState {
     std::string log_file_path;
 };
 
+std::string DefaultDiagnosticLogPath() {
+#if defined(__ANDROID__)
+    return "/sdcard/3DCamera/Log/OmniBle.log";
+#else
+    return "Log/OmniBle.log";
+#endif
+}
+
+void EnsureDefaultDiagnosticLogDirectory() {
+#if defined(__ANDROID__)
+    (void)::mkdir("/sdcard/3DCamera", 0777);
+    (void)::mkdir("/sdcard/3DCamera/Log", 0777);
+#elif defined(_WIN32)
+    (void)::_mkdir("Log");
+#else
+    (void)::mkdir("Log", 0777);
+#endif
+}
+
 DiagnosticState& LogState() {
     // Intentionally leaked: logging may still run during static destruction.
     static DiagnosticState* state = []() {
         auto* initial = new DiagnosticState();
-        initial->logging_enabled.store(IsTruthyEnvValue(std::getenv("OMNIBLE_DEBUG")),
-                                       std::memory_order_relaxed);
+        // Diagnostics are enabled by default so every BLE transaction has a
+        // file-backed record available for field debugging. Applications can
+        // disable them explicitly through omnible_enable_diagnostics().
+        initial->logging_enabled.store(true, std::memory_order_relaxed);
         initial->trace_enabled.store(IsTruthyEnvValue(std::getenv("OMNIBLE_TRACE")),
                                      std::memory_order_relaxed);
         const char* path = std::getenv("OMNIBLE_LOG_FILE");
         if (path != nullptr) {
             initial->log_file_path = path;
+        }
+        if (initial->log_file_path.empty()) {
+            initial->log_file_path = DefaultDiagnosticLogPath();
         }
         return initial;
     }();
@@ -567,6 +609,7 @@ void WriteDiagnosticLogLine(const char* phase, const std::string& message) {
     // thread may be mutating the process environment at the same time.
     const std::string log_file_path = DiagnosticLogFilePath();
     if (!log_file_path.empty()) {
+        EnsureDefaultDiagnosticLogDirectory();
         ::OmniBle::Diagnostics::AppendLogLine(log_file_path, text);
     }
 }
@@ -1521,6 +1564,14 @@ void ClearProtocolResponseInfo(OmniBleProtocolResponseInfo* response_info) {
     response_info->device_error_code = 0;
 }
 
+OmniBleStatus WriteRequestUnlocked(Session& session, const std::string& service,
+                                   const std::string& characteristic, const uint8_t* data, size_t data_size);
+OmniBleStatus ReadCharacteristicUnlocked(Session& session, const std::string& service,
+                                         const std::string& characteristic, uint8_t** data, size_t* data_size);
+std::string FormatRemoteError(uint16_t opcode, uint16_t request_id, uint16_t error_code);
+OmniBleStatus WritePropertyAndReadResponse(Session& session, const uint8_t* data, size_t data_size,
+                                           std::vector<uint8_t>* response);
+
 uint16_t AllocateProtocolRequestId(Session& session) {
     uint16_t request_id = session.next_request_id;
     if (request_id == 0) {
@@ -1533,6 +1584,52 @@ uint16_t AllocateProtocolRequestId(Session& session) {
     }
 
     return request_id;
+}
+
+OmniBleStatus ExecuteProperty(Session& session, uint16_t opcode, uint32_t property_id,
+                              const uint8_t* payload, size_t payload_size,
+                              uint8_t** response_payload, size_t* response_payload_size,
+                              OmniBleProtocolResponseInfo* response_info) {
+    if(response_payload == nullptr || response_payload_size == nullptr) return OMNIBLE_STATUS_INVALID_ARGUMENT;
+    *response_payload = nullptr;
+    *response_payload_size = 0;
+    ClearProtocolResponseInfo(response_info);
+
+    OmniBleStatus status = ValidateConnected(session);
+    if(status != OMNIBLE_STATUS_OK) return status;
+
+    std::vector<uint8_t> response;
+    OmniBleProtocolResponseInfo local_info{};
+    std::string error;
+    auto port = std::make_shared<libobsensor::omnible_property::OmniBleVendorDataPort>(
+        [&session](const uint8_t *data, size_t size, std::vector<uint8_t> *response_data) {
+            return WritePropertyAndReadResponse(session, data, size, response_data);
+        });
+    libobsensor::omnible_property::OmniBlePropertyExecutor executor(port, &session.next_property_request_id);
+    status = executor.execute(opcode, property_id, payload, payload_size, &response,
+                              &local_info, &error);
+    DiagnosticLogLazy("property", [&]() {
+        std::string message = "opcode=" + std::to_string(opcode) + ", property=" + std::to_string(property_id) +
+                              ", request_id=" + std::to_string(local_info.request_id) + ", status=" +
+                              std::to_string(static_cast<int>(status)) + ", device_error_code=" +
+                              std::to_string(local_info.device_error_code) + ", response_bytes=" +
+                              std::to_string(response.size());
+        if(!error.empty()) message += ", error=" + error;
+        return message;
+    });
+    if(response_info != nullptr) *response_info = local_info;
+    if(status == OMNIBLE_STATUS_REMOTE_ERROR && local_info.device_error_code != 0) {
+        SetError(session, FormatRemoteError(local_info.opcode, local_info.request_id, local_info.device_error_code));
+    } else if(status != OMNIBLE_STATUS_OK && !error.empty()) {
+        SetError(session, error);
+    }
+    if(status != OMNIBLE_STATUS_OK) return status;
+    if(!CopyBufferToOutput(session, response.data(), response.size(), response_payload, response_payload_size,
+                           "Memory allocation failed while returning property data.")) {
+        return OMNIBLE_STATUS_OPERATION_FAILED;
+    }
+    ClearError(session);
+    return OMNIBLE_STATUS_OK;
 }
 
 uint16_t QueryCurrentMtu(Session& session) {
@@ -1881,6 +1978,60 @@ OmniBleStatus WriteAndWaitForNotificationImpl(Session& session, const char* writ
         }
         *notify_data_size = 0;
         return MapExceptionWithContext(session, ex, "Failed while subscribing for notification/indication: ");
+    }
+}
+
+OmniBleStatus WritePropertyAndReadResponse(Session& session, const uint8_t* data, size_t data_size,
+                                           std::vector<uint8_t>* response) {
+    if(response == nullptr) return OMNIBLE_STATUS_INVALID_ARGUMENT;
+    response->clear();
+
+    // The Property response characteristic is read-only. The firmware applies
+    // the request before returning the completed response through GATT Read;
+    // no notification subscription or CCCD write is needed for this channel.
+    OmniBleStatus status = WriteRequestUnlocked(
+        session, kPropertyServiceUuid, kPropertyRequestCharacteristicUuid, data, data_size);
+    DiagnosticLogLazy("property-write", [&]() {
+        return "request_bytes=" + std::to_string(data_size) + ", status=" +
+               std::to_string(static_cast<int>(status));
+    });
+    if(status != OMNIBLE_STATUS_OK) return status;
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kPropertyReadTimeoutMs);
+    // Propagate the same absolute deadline to the platform BLE backend. This
+    // prevents one individual Read call from blocking beyond the 15-second
+    // Property Channel response budget.
+    ApiOperationBudget budget(deadline);
+    for(;;) {
+        uint8_t* raw = nullptr;
+        size_t raw_size = 0;
+        status = ReadCharacteristicUnlocked(session, kPropertyServiceUuid,
+                                             kPropertyResponseCharacteristicUuid, &raw, &raw_size);
+        if(status == OMNIBLE_STATUS_OK && raw != nullptr && raw_size != 0) {
+            response->assign(raw, raw + raw_size);
+            std::free(raw);
+            DiagnosticLogLazy("property-read", [&]() {
+                return "response_bytes=" + std::to_string(raw_size) + ", status=0";
+            });
+            return OMNIBLE_STATUS_OK;
+        }
+        std::free(raw);
+
+        if(status != OMNIBLE_STATUS_OK && status != OMNIBLE_STATUS_TIMEOUT) {
+            DiagnosticLogLazy("property-read", [&]() {
+                return "response_bytes=0, status=" + std::to_string(static_cast<int>(status)) +
+                       ", error=read failed";
+            });
+            return status;
+        }
+        if(std::chrono::steady_clock::now() >= deadline) {
+            DiagnosticLogLazy("property-read", [&]() {
+                return "response_bytes=0, status=" + std::to_string(static_cast<int>(OMNIBLE_STATUS_TIMEOUT)) +
+                       ", error=response timeout";
+            });
+            return OMNIBLE_STATUS_TIMEOUT;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(kPropertyReadRetryIntervalMs));
     }
 }
 
@@ -3823,6 +3974,120 @@ OmniBleStatus omnible_protocol_transceive(OmniBleHandle handle, uint16_t opcode,
     }
 }
 
+OmniBleStatus omnible_get_int_property(OmniBleHandle handle, uint32_t property_id, int32_t* value,
+                                       OmniBleProtocolResponseInfo* response_info) {
+    Session* session = AsSession(handle);
+    if(session == nullptr || value == nullptr) return OMNIBLE_STATUS_INVALID_ARGUMENT;
+    std::lock_guard<std::mutex> guard(session->mutex);
+    uint8_t* payload = nullptr;
+    size_t payload_size = 0;
+    const OmniBleStatus status = ExecuteProperty(*session, libobsensor::omnible_property::kGetProperty,
+                                                 property_id, nullptr, 0, &payload, &payload_size, response_info);
+    if(status == OMNIBLE_STATUS_OK) {
+        if(payload_size < sizeof(int32_t)) {
+            SetError(*session, "Property response does not contain an integer value.");
+            DiagnosticLogLazy("property-parse", [&]() {
+                return "property=" + std::to_string(property_id) + ", response_bytes=" +
+                       std::to_string(payload_size) + ", error=integer payload is too short";
+            });
+            std::free(payload);
+            return OMNIBLE_STATUS_PROTOCOL_ERROR;
+        }
+        *value = static_cast<int32_t>(libobsensor::omnible_property::readLe32(payload));
+    }
+    std::free(payload);
+    return status;
+}
+
+OmniBleStatus omnible_set_int_property(OmniBleHandle handle, uint32_t property_id, int32_t value,
+                                       OmniBleProtocolResponseInfo* response_info) {
+    Session* session = AsSession(handle);
+    if(session == nullptr) return OMNIBLE_STATUS_INVALID_ARGUMENT;
+    uint8_t payload[sizeof(value)] = {};
+    libobsensor::omnible_property::writeLe32(payload, static_cast<uint32_t>(value));
+    std::lock_guard<std::mutex> guard(session->mutex);
+    uint8_t* response = nullptr;
+    size_t response_size = 0;
+    const OmniBleStatus status = ExecuteProperty(*session, libobsensor::omnible_property::kSetProperty,
+                                                 property_id, payload, sizeof(payload), &response,
+                                                 &response_size, response_info);
+    std::free(response);
+    return status;
+}
+
+OmniBleStatus omnible_get_structured_data(OmniBleHandle handle, uint32_t property_id, uint8_t** data,
+                                          size_t* data_size, OmniBleProtocolResponseInfo* response_info) {
+    Session* session = AsSession(handle);
+    if(session == nullptr || data == nullptr || data_size == nullptr) return OMNIBLE_STATUS_INVALID_ARGUMENT;
+    std::lock_guard<std::mutex> guard(session->mutex);
+    return ExecuteProperty(*session, libobsensor::omnible_property::kGetStructureData, property_id,
+                            nullptr, 0, data, data_size, response_info);
+}
+
+OmniBleStatus omnible_set_structured_data(OmniBleHandle handle, uint32_t property_id, const uint8_t* data,
+                                          size_t data_size, OmniBleProtocolResponseInfo* response_info) {
+    Session* session = AsSession(handle);
+    if(session == nullptr || (data == nullptr && data_size != 0) ||
+       data_size > libobsensor::omnible_property::kMaxStructuredDataBytes) {
+        return OMNIBLE_STATUS_INVALID_ARGUMENT;
+    }
+    std::lock_guard<std::mutex> guard(session->mutex);
+    uint8_t* response = nullptr;
+    size_t response_size = 0;
+    const OmniBleStatus status = ExecuteProperty(*session, libobsensor::omnible_property::kSetStructureData,
+                                                 property_id, data, data_size, &response, &response_size,
+                                                 response_info);
+    std::free(response);
+    return status;
+}
+
+OmniBleStatus omnible_start_recording(OmniBleHandle handle) {
+    return omnible_set_int_property(handle, libobsensor::omnible_property::OmniBlePropertyService::kRecordingActionProperty, 1, nullptr);
+}
+
+OmniBleStatus omnible_stop_recording(OmniBleHandle handle) {
+    return omnible_set_int_property(handle, libobsensor::omnible_property::OmniBlePropertyService::kRecordingActionProperty, 0, nullptr);
+}
+
+OmniBleStatus SetRecordingText(OmniBleHandle handle, uint32_t property_id, const char* text, bool directory) {
+    Session* session = AsSession(handle);
+    if(session == nullptr) return OMNIBLE_STATUS_INVALID_ARGUMENT;
+    if(text == nullptr) {
+        std::lock_guard<std::mutex> guard(session->mutex);
+        const std::string error = directory ? "Recording directory must not be null."
+                                            : "Recording file name must not be null.";
+        SetError(*session, error);
+        DiagnosticLogLazy("property-validation", [&]() {
+            return "property=" + std::to_string(property_id) + ", error=" + error;
+        });
+        return OMNIBLE_STATUS_INVALID_ARGUMENT;
+    }
+    std::vector<uint8_t> payload;
+    std::string error;
+    const bool valid = directory
+                           ? libobsensor::omnible_property::OmniBlePropertyService::buildRecordingDirectoryPayload(
+                                 text, &payload, &error)
+                           : libobsensor::omnible_property::OmniBlePropertyService::buildRecordingFileNamePayload(
+                                 text, &payload, &error);
+    if(!valid) {
+        std::lock_guard<std::mutex> guard(session->mutex);
+        SetError(*session, error);
+        DiagnosticLogLazy("property-validation", [&]() {
+            return "property=" + std::to_string(property_id) + ", error=" + error;
+        });
+        return OMNIBLE_STATUS_INVALID_ARGUMENT;
+    }
+    return omnible_set_structured_data(handle, property_id, payload.data(), payload.size(), nullptr);
+}
+
+OmniBleStatus omnible_set_recording_directory(OmniBleHandle handle, const char* directory) {
+    return SetRecordingText(handle, libobsensor::omnible_property::OmniBlePropertyService::kRecordingDirectoryProperty, directory, true);
+}
+
+OmniBleStatus omnible_set_recording_file_name(OmniBleHandle handle, const char* file_name) {
+    return SetRecordingText(handle, libobsensor::omnible_property::OmniBlePropertyService::kRecordingFileNameProperty, file_name, false);
+}
+
 OmniBleStatus omnible_set_wifi_config(OmniBleHandle handle, const char* ssid, const char* password,
                                         OmniBleProtocolResponseInfo* response_info) {
     Session* session = AsSession(handle);
@@ -4350,7 +4615,7 @@ void omnible_enable_diagnostics(const char* log_file_path, int enable_trace) {
     // _putenv_s/setenv here raced with concurrent getenv() calls on logging
     // threads, and the environment is process-global, so toggling diagnostics
     // leaked into unrelated libraries and child processes.
-    SetDiagnosticLogFilePath(log_file_path != nullptr ? std::string(log_file_path) : std::string());
+    SetDiagnosticLogFilePath(log_file_path != nullptr ? std::string(log_file_path) : DefaultDiagnosticLogPath());
     const bool trace = enable_trace != 0;
     SetTraceLoggingEnabled(trace);
     SetDiagnosticLoggingEnabled(trace);
