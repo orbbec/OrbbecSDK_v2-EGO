@@ -237,7 +237,8 @@ void setAndVerifyFileName(const std::shared_ptr<ob::DataAcquisitionDevice> &devi
 
     try {
         device->setFwRecordingFileName(fileName);
-        std::cout << "Firmware recording file name set to: " << fileName << std::endl;
+        std::cout << "Firmware recording file name set to: "
+                  << (fileName.empty() ? std::string("<empty/default>") : fileName) << std::endl;
     }
     catch(const ob::Error &error) {
         std::cerr << "Failed to set firmware recording file name. ";
@@ -253,10 +254,13 @@ void setAndVerifyFileName(const std::shared_ptr<ob::DataAcquisitionDevice> &devi
     try {
         const auto actual = device->getFwRecordingFileName();
         if(actual == fileName) {
-            std::cout << "File name readback matches." << std::endl;
+            std::cout << "File name readback matches: "
+                      << (actual.empty() ? std::string("<empty/default>") : actual) << std::endl;
         }
         else {
-            std::cerr << "File name readback mismatch\n  expected: " << fileName << "\n  actual:   " << actual << std::endl;
+            std::cerr << "File name readback mismatch\n  expected: "
+                      << (fileName.empty() ? std::string("<empty/default>") : fileName)
+                      << "\n  actual:   " << (actual.empty() ? std::string("<empty/default>") : actual) << std::endl;
         }
     }
     catch(const ob::Error &error) {
@@ -427,6 +431,7 @@ Firmware SD-card recording directory test
   M  Expect rejection while firmware recording is active (start recording on the device first)
   R  Read current configured directory
   N  Set firmware recording file name: ego_recording_test
+  O  Set firmware recording file name to empty (restore default)
   K  Read current firmware recording file name
   T  Run all format tests (1-9, A-I, S; firmware recording must be stopped; changes configured directory)
   0  Set recording destination: SD card
@@ -599,6 +604,10 @@ int main() try {
         case 'n':
         case 'N':
             setAndVerifyFileName(device, "ego_recording_test");
+            break;
+        case 'o':
+        case 'O':
+            setAndVerifyFileName(device, "");
             break;
         case 'k':
         case 'K':

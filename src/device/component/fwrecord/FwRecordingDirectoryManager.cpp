@@ -205,7 +205,10 @@ void FwRecordingDirectoryManager::validateDirectory(const std::vector<uint8_t> &
 
 void FwRecordingDirectoryManager::validateFileName(const std::vector<uint8_t> &fileName) {
     if(fileName.empty()) {
-        THROW_INVALID_PARAM_EXCEPTION("Invalid firmware recording file name: name must not be empty");
+        // An empty file name asks firmware to restore its default recording
+        // file name. The empty value is encoded as a valid zero-length text
+        // payload; an empty directory remains invalid.
+        return;
     }
     if(fileName.size() > kDirectoryMaxLength) {
         THROW_INVALID_PARAM_EXCEPTION("Invalid firmware recording file name: name exceeds 480 bytes");
@@ -293,7 +296,7 @@ std::vector<uint8_t> FwRecordingDirectoryManager::parseWirePayload(const std::ve
     }
 
     const auto pathLength = readUint16LE(payload.data());
-    if(pathLength == 0 || pathLength > kDirectoryMaxLength) {
+    if(pathLength > kDirectoryMaxLength) {
         THROW_INVALID_DATA_EXCEPTION("Firmware recording directory response has an invalid path length");
     }
     if(payload.size() < kWireHeaderSize + pathLength) {
