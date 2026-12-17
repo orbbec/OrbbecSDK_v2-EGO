@@ -35,7 +35,7 @@ void EGOStreamStrategy::validateStream(const std::vector<std::shared_ptr<const S
         return;
     }
 
-    const bool hasVideoProfile = std::any_of(profilesToValidate.begin(), profilesToValidate.end(), [](const auto &profile) {
+    const bool hasVideoProfile = std::any_of(profilesToValidate.begin(), profilesToValidate.end(), [](const std::shared_ptr<const StreamProfile> &profile) {
         return profile && profile->is<VideoStreamProfile>();
     });
 
@@ -141,7 +141,8 @@ bool EGOStreamStrategy::isStereoEgoDevice() const {
 
     // EGODevPids is populated from the EGODeviceList configuration and contains
     // the dual-RGB EGO USB/network product IDs.
-    return std::any_of(EGODevPids.begin(), EGODevPids.end(), [pid = info->pid_](const DeviceIdentifier &device) {
+    const auto pid = info->pid_;
+    return std::any_of(EGODevPids.begin(), EGODevPids.end(), [pid](const DeviceIdentifier &device) {
         return device.pid_ == pid;
     });
 }
