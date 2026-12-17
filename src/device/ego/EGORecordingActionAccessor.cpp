@@ -39,7 +39,8 @@ bool EGORecordingActionAccessor::isStereoEgoDevice() const {
         return false;
     }
 
-    return std::any_of(EGODevPids.begin(), EGODevPids.end(), [pid = info->pid_](const DeviceIdentifier &device) {
+    const auto pid = info->pid_;
+    return std::any_of(EGODevPids.begin(), EGODevPids.end(), [pid](const DeviceIdentifier &device) {
         return device.pid_ == pid;
     });
 }
