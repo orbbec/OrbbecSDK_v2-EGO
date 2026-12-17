@@ -101,9 +101,12 @@ bool buildTextPayload(const std::string &text, bool directory, std::vector<uint8
             *error = "Recording payload output is null.";
         return false;
     }
-    if(text.empty() || text.size() > kMaxTextBytes || !isValidUtf8(text)) {
+    // An empty file name asks the firmware to restore its default name. An
+    // empty directory remains invalid because it has no meaningful target.
+    if((directory && text.empty()) || text.size() > kMaxTextBytes || !isValidUtf8(text)) {
         if(error)
-            *error = "Recording text must be non-empty, valid UTF-8, and no more than 480 bytes.";
+            *error = directory ? "Recording directory must be non-empty, valid UTF-8, and no more than 480 bytes."
+                               : "Recording file name must be valid UTF-8 and no more than 480 bytes.";
         return false;
     }
     for(size_t i = 0; i < text.size(); ++i) {

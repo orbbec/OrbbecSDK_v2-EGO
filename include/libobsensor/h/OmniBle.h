@@ -799,7 +799,9 @@ OMNIBLE_API OmniBleStatus omnible_set_structured_data(OmniBleHandle handle, uint
 OMNIBLE_API OmniBleStatus omnible_start_recording(OmniBleHandle handle);
 OMNIBLE_API OmniBleStatus omnible_stop_recording(OmniBleHandle handle);
 
-/** Configure the recording directory or file name using UTF-8 text. */
+/** Configure the recording directory or file name using UTF-8 text.
+ * An empty file name restores the firmware default; an empty directory is invalid.
+ */
 OMNIBLE_API OmniBleStatus omnible_set_recording_directory(OmniBleHandle handle, const char *directory);
 OMNIBLE_API OmniBleStatus omnible_set_recording_file_name(OmniBleHandle handle, const char *file_name);
 
