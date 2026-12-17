@@ -65,9 +65,9 @@ typedef enum OmniBleStatus {
 #define OMNIBLE_A003_DEFAULT_SCAN_TIME_SECONDS 2
 #define OMNIBLE_A003_FRAGMENT_SIZE 64
 #define OMNIBLE_A003_MAX_SSID_LENGTH 32
-#define OMNIBLE_A004_MAX_DEVICE_COUNT 8
+#define OMNIBLE_A004_MAX_DEVICE_COUNT 11
 #define OMNIBLE_A004_DEVICE_NAME_MAX_LENGTH 32
-/** @brief Largest A004 frame: 8 names x 32 bytes + 3 bytes ATT overhead.
+/** @brief Largest A004 frame: 11 names x 32 bytes + 3 bytes ATT overhead.
  * The actual requirement is computed from the request payload (payload + 3). */
 #define OMNIBLE_A004_REQUIRED_MTU 275
 
