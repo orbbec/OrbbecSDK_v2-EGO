@@ -19,6 +19,7 @@ constexpr uint16_t kSetProperty            = static_cast<uint16_t>(protocol::OPC
 constexpr uint16_t kGetStructureData       = static_cast<uint16_t>(protocol::OPCODE_GET_STRUCTURE_DATA);
 constexpr uint16_t kSetStructureData       = static_cast<uint16_t>(protocol::OPCODE_SET_STRUCTURE_DATA);
 constexpr size_t   kMaxTextBytes           = 480;
+constexpr size_t   kMaxRecordingFileNameBytes = 64;
 constexpr size_t   kTextLengthPrefixBytes  = sizeof(uint16_t);
 constexpr size_t   kMaxStructuredDataBytes = kTextLengthPrefixBytes + kMaxTextBytes;
 
