@@ -46,7 +46,10 @@ void QueryRecordingText(OmniBleHandle handle, const char *command, uint32_t prop
     const OmniBleStatus status    = omnible_get_structured_data(handle, property_id, &data, &data_size, nullptr);
     PrintStatus(handle, command, status);
     if(status == OMNIBLE_STATUS_OK) {
-        if(data_size < 2) {
+        if(data_size == 0) {
+            std::cout << "  value: <empty/default>\n";
+        }
+        else if(data_size < 2) {
             std::cout << "  Invalid response: missing text length.\n";
         }
         else {
@@ -70,6 +73,7 @@ void PrintHelp(bool connected) {
     if(connected) {
         std::cout << "  omnible_set_recording_directory [path]   Set recording directory\n"
                   << "  omnible_set_recording_file_name [name]   Set recording file name\n"
+                  << "  omnible_set_recording_file_name_empty    Restore default recording file name\n"
                   << "  omnible_get_recording_directory           Read recording directory\n"
                   << "  omnible_get_recording_file_name           Read recording file name\n"
                   << "  omnible_start_recording                  Start recording\n"
@@ -218,6 +222,16 @@ int main() {
             PrintStatus(handle, command.c_str(), status);
             if(status == OMNIBLE_STATUS_OK)
                 file_name = value;
+        }
+        else if(command == "omnible_set_recording_file_name_empty") {
+            if(!connected) {
+                std::cout << "Connect a device first.\n";
+                continue;
+            }
+            status = omnible_set_recording_file_name(handle, "");
+            PrintStatus(handle, command.c_str(), status);
+            if(status == OMNIBLE_STATUS_OK)
+                file_name.clear();
         }
         else if(command == "omnible_get_recording_directory") {
             if(!connected) {
