@@ -11,7 +11,10 @@ foreach(_ob_omnible_demo IN ITEMS omnible_demo omnible_scan_demo omnible_multi_d
     set_property(TARGET ob_${_ob_omnible_demo} PROPERTY CXX_STANDARD 11)
     set_property(TARGET ob_${_ob_omnible_demo} PROPERTY CXX_STANDARD_REQUIRED ON)
 
-    target_link_libraries(ob_${_ob_omnible_demo} PRIVATE OmniBle::OmniBle Threads::Threads)
+    # OmniBle is bundled into the SDK shared library.  Link the samples
+    # exactly as downstream applications do instead of linking the private
+    # static implementation target directly.
+    target_link_libraries(ob_${_ob_omnible_demo} PRIVATE ob::${OB_SDK_LIB_NAME} Threads::Threads)
 
     if(MSVC)
         target_compile_options(ob_${_ob_omnible_demo} PRIVATE /WX-)

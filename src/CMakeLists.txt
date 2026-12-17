@@ -52,10 +52,44 @@ file(GLOB_RECURSE HEADER_FILES ${CMAKE_CURRENT_LIST_DIR}/impl/*.hpp ${CMAKE_CURR
 
 target_sources(${OB_SDK_LIB_NAME} PRIVATE ${SOURCE_FILES} ${HEADER_FILES})
 target_link_libraries(${OB_SDK_LIB_NAME} PRIVATE ob::shared ob::core ob::filter ob::platform ob::device ob::pipeline ob::media)
+if(ANDROID AND OB_BUILD_OMNIBLE AND TARGET ob::omnible)
+    # OmniBle is static and is absorbed by OrbbecSDK, so Android's 16 KB page
+    # alignment must be applied to the final shipped shared library.
+    if(CMAKE_VERSION VERSION_LESS 3.13)
+        set_property(TARGET ${OB_SDK_LIB_NAME} APPEND_STRING PROPERTY LINK_FLAGS
+            " -Wl,-z,max-page-size=16384")
+    else()
+        target_link_options(${OB_SDK_LIB_NAME} PRIVATE "-Wl,-z,max-page-size=16384")
+    endif()
+endif()
 if(OB_BUILD_OMNIBLE AND TARGET ob::omnible)
-    target_link_libraries(${OB_SDK_LIB_NAME} PRIVATE ob::omnible)
-    if(APPLE AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
-        target_link_libraries(${OB_SDK_LIB_NAME} PRIVATE "-Wl,-force_load,$<TARGET_FILE:OmniBle>")
+    # OmniBle is an implementation detail of the SDK shared library.  Keep
+    # the dependency available in the build tree, but do not write OmniBle
+    # into the installed OrbbecSDK export because its objects are absorbed by
+    # OrbbecSDK and no standalone OmniBle library is shipped.
+    target_link_libraries(${OB_SDK_LIB_NAME} PRIVATE $<BUILD_INTERFACE:ob::omnible>)
+
+    # Pull every public OmniBle API object into the SDK so the bundled API is
+    # available to applications even when OrbbecSDK itself does not call it.
+    if(CMAKE_VERSION VERSION_LESS 3.13)
+        # target_link_options() was introduced in CMake 3.13.
+        if(MSVC)
+            set_property(TARGET ${OB_SDK_LIB_NAME} APPEND_STRING PROPERTY LINK_FLAGS
+                " /WHOLEARCHIVE:$<TARGET_FILE:OmniBle>")
+        elseif(APPLE)
+            set_property(TARGET ${OB_SDK_LIB_NAME} APPEND_STRING PROPERTY LINK_FLAGS
+                " -Wl,-force_load,$<TARGET_FILE:OmniBle>")
+        elseif(UNIX)
+            set_property(TARGET ${OB_SDK_LIB_NAME} APPEND_STRING PROPERTY LINK_FLAGS
+                " -Wl,--whole-archive,$<TARGET_FILE:OmniBle>,--no-whole-archive")
+        endif()
+    elseif(MSVC)
+        target_link_options(${OB_SDK_LIB_NAME} PRIVATE "/WHOLEARCHIVE:$<TARGET_FILE:OmniBle>")
+    elseif(APPLE)
+        target_link_options(${OB_SDK_LIB_NAME} PRIVATE "-Wl,-force_load,$<TARGET_FILE:OmniBle>")
+    elseif(UNIX)
+        target_link_options(${OB_SDK_LIB_NAME} PRIVATE
+            "-Wl,--whole-archive,$<TARGET_FILE:OmniBle>,--no-whole-archive")
     endif()
 endif()
 target_include_directories(${OB_SDK_LIB_NAME} PRIVATE ${CMAKE_CURRENT_LIST_DIR})

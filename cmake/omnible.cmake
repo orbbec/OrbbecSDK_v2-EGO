@@ -60,6 +60,6 @@ if(TARGET OmniBle AND NOT TARGET ob::omnible)
     add_library(ob::omnible ALIAS OmniBle)
 endif()
 
-if(MSVC AND OB_IS_MAIN_PROJECT AND TARGET OmniBle)
+if(MSVC AND OB_IS_MAIN_PROJECT AND TARGET OmniBle AND NOT OMNIBLE_BUNDLED_IN_OBSDK)
     install(FILES $<TARGET_PDB_FILE:OmniBle> DESTINATION bin OPTIONAL)
 endif()

@@ -7,8 +7,6 @@ add_subdirectory(c)
 
 if(ANDROID)
     target_compile_definitions(OmniBle PRIVATE OMNIBLE_ANDROID)
-    # 16 KB page size devices require every shipped .so to be aligned accordingly.
-    target_link_options(OmniBle PRIVATE "-Wl,-z,max-page-size=16384")
     add_subdirectory(android "${PROJECT_BINARY_DIR}/bindings/android")
 elseif(APPLE)
     # Transitional: the availability probe still lives in src/fallback and moves
