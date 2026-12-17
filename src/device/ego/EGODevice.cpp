@@ -6,6 +6,7 @@
 #include "EgoImuCalibYamlAccessor.hpp"
 #include "EGOVideoSensor.hpp"
 #include "EGOStreamStrategy.hpp"
+#include "EGORecordingActionAccessor.hpp"
 #include "common/DevicePids.hpp"
 #include "environment/EnvConfig.hpp"
 #include "stream/StreamProfileFactory.hpp"
@@ -642,7 +643,8 @@ void EGODevice::initProperties() {
         propertyServer->registerProperty(OB_STRUCT_GET_TF_CARD_CAPACITY, "r", "r", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_STRUCT_DEVICE_TEMPERATURE, "r", "r", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_PROP_REBOOT_DEVICE_BOOL, "w", "w", vendorPropertyAccessor);
-        propertyServer->registerProperty(OB_PROP_RECORDING_ACTION_INT, "rw", "w", vendorPropertyAccessor);
+        auto recordingActionAccessor = std::make_shared<EGORecordingActionAccessor>(this, std::dynamic_pointer_cast<IBasicPropertyAccessor>(vendorPropertyAccessor));
+        propertyServer->registerProperty(OB_PROP_RECORDING_ACTION_INT, "rw", "w", recordingActionAccessor);
         propertyServer->registerProperty(OB_PROP_GYRO_ODR_INT, "rw", "rw", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_PROP_ACCEL_ODR_INT, "rw", "rw", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_PROP_GYRO_FULL_SCALE_INT, "rw", "rw", vendorPropertyAccessor);

@@ -21,6 +21,8 @@ target_sources(
              ${CMAKE_CURRENT_LIST_DIR}/EGOSeiMetadataParser.cpp
              ${CMAKE_CURRENT_LIST_DIR}/EGOStreamStrategy.hpp
              ${CMAKE_CURRENT_LIST_DIR}/EGOStreamStrategy.cpp
+             ${CMAKE_CURRENT_LIST_DIR}/EGORecordingActionAccessor.hpp
+             ${CMAKE_CURRENT_LIST_DIR}/EGORecordingActionAccessor.cpp
              ${CMAKE_CURRENT_LIST_DIR}/EGOProColorDemuxer.hpp
              ${CMAKE_CURRENT_LIST_DIR}/EGOProColorDemuxer.cpp
              ${CMAKE_CURRENT_LIST_DIR}/EGOProColorDemuxerInterface.hpp

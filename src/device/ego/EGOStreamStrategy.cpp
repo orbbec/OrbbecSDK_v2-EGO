@@ -3,8 +3,10 @@
 
 #include "EGOStreamStrategy.hpp"
 
+#include "common/DeviceSeriesInfo.hpp"
 #include "component/property/InternalProperty.hpp"
 #include "exception/ObException.hpp"
+#include "libobsensor/hpp/TypeHelper.hpp"
 #include "logger/Logger.hpp"
 #include "stream/StreamProfile.hpp"
 #include "utils/PublicTypeHelper.hpp"
@@ -33,15 +35,23 @@ void EGOStreamStrategy::validateStream(const std::vector<std::shared_ptr<const S
         return;
     }
 
+    const bool hasVideoProfile = std::any_of(profilesToValidate.begin(), profilesToValidate.end(), [](const auto &profile) {
+        return profile && profile->is<VideoStreamProfile>();
+    });
+
     bool recording = false;
     try {
         recording = isRecording();
     }
     catch(const std::exception &e) {
-        // Firmware command ids are still being aligned. Keep current streaming behavior when the
-        // recording-state query is not available yet.
-        LOG_WARN("failed to query SD recording state before stream start, allow streaming. reason: {}", e.what());
-        return;
+        // Do not allow a video preview when the recording state cannot be verified. Non-video
+        // streams retain the existing fallback behavior.
+        if(!hasVideoProfile || !isStereoEgoDevice()) {
+            LOG_WARN("failed to query SD recording state before stream start, allow streaming outside the stereo EGO video-preview restriction. reason: {}", e.what());
+            return;
+        }
+        THROW_UNSUPPORTED_OPERATION_EXCEPTION(utils::string::to_string()
+                                              << "Failed to query SD recording state before stream start; preview is not allowed. reason: " << e.what());
     }
 
     if(!recording) {
@@ -59,6 +69,13 @@ void EGOStreamStrategy::validateStream(const std::vector<std::shared_ptr<const S
 
     if(recordingProfiles.empty()) {
         THROW_UNSUPPORTED_OPERATION_EXCEPTION("Device is recording to SD card, but the recording profile list is empty.");
+    }
+
+    // A stereo EGO device cannot provide a host preview while its SD recording
+    // contains a 60 fps video stream. Reject video streams before applying the
+    // normal profile-matching rules so this also covers a request for 30 fps.
+    if(isStereo60FpsRecording(recordingProfiles) && hasVideoProfile) {
+        THROW_UNSUPPORTED_OPERATION_EXCEPTION("The stereo EGO device cannot start a host video preview while recording to SD card at 60 fps.");
     }
 
     for(const auto &profile: profilesToValidate) {
@@ -103,6 +120,30 @@ std::vector<OBInternalStreamProfile> EGOStreamStrategy::fetchRecordingProfiles()
     std::vector<OBInternalStreamProfile> profiles(data.size() / sizeof(OBInternalStreamProfile));
     std::memcpy(profiles.data(), data.data(), data.size());
     return profiles;
+}
+
+bool EGOStreamStrategy::isStereo60FpsRecording(const std::vector<OBInternalStreamProfile> &recordingProfiles) const {
+    if(!isStereoEgoDevice()) {
+        return false;
+    }
+
+    return std::any_of(recordingProfiles.begin(), recordingProfiles.end(), [](const OBInternalStreamProfile &item) {
+        const auto sensorType = static_cast<OBSensorType>(item.sensorType);
+        return ob::TypeHelper::isVideoSensorType(sensorType) && item.profile.video.fps == 60;
+    });
+}
+
+bool EGOStreamStrategy::isStereoEgoDevice() const {
+    const auto info = getOwner()->getInfo();
+    if(!info) {
+        return false;
+    }
+
+    // EGODevPids is populated from the EGODeviceList configuration and contains
+    // the dual-RGB EGO USB/network product IDs.
+    return std::any_of(EGODevPids.begin(), EGODevPids.end(), [pid = info->pid_](const DeviceIdentifier &device) {
+        return device.pid_ == pid;
+    });
 }
 
 void EGOStreamStrategy::validateRecordingProfile(const std::shared_ptr<const StreamProfile> &profile,

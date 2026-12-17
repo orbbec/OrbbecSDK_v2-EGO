@@ -24,6 +24,8 @@ public:
 private:
     bool                                         isRecording() const;
     std::vector<OBInternalStreamProfile>         fetchRecordingProfiles() const;
+    bool                                         isStereoEgoDevice() const;
+    bool                                         isStereo60FpsRecording(const std::vector<OBInternalStreamProfile> &recordingProfiles) const;
     void validateRecordingProfile(const std::shared_ptr<const StreamProfile> &profile,
                                   const std::vector<OBInternalStreamProfile> &recordingProfiles) const;
 };
