@@ -52,6 +52,12 @@ file(GLOB_RECURSE HEADER_FILES ${CMAKE_CURRENT_LIST_DIR}/impl/*.hpp ${CMAKE_CURR
 
 target_sources(${OB_SDK_LIB_NAME} PRIVATE ${SOURCE_FILES} ${HEADER_FILES})
 target_link_libraries(${OB_SDK_LIB_NAME} PRIVATE ob::shared ob::core ob::filter ob::platform ob::device ob::pipeline ob::media)
+if(OB_BUILD_OMNIBLE AND TARGET ob::omnible)
+    target_link_libraries(${OB_SDK_LIB_NAME} PRIVATE ob::omnible)
+    if(APPLE AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        target_link_libraries(${OB_SDK_LIB_NAME} PRIVATE "-Wl,-force_load,$<TARGET_FILE:OmniBle>")
+    endif()
+endif()
 target_include_directories(${OB_SDK_LIB_NAME} PRIVATE ${CMAKE_CURRENT_LIST_DIR})
 
 if(APPLE)
