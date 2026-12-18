@@ -95,7 +95,27 @@ struct DecodedImuSample {
     uint32_t timestamp[2] = { 0, 0 };
     bool     hasMag       = false;
     float    mag[3]       = { 0, 0, 0 };
+    uint64_t deviceTimestampUs = 0;
+    uint16_t frameCounter = 0;
+    uint8_t  sourceId     = 0;
 };
+
+#pragma pack(push, 1)
+struct OBHidImuSample {
+    uint16_t frame_counter;
+    uint8_t  source_id;
+    uint8_t  flags;
+    int16_t  accel_x, accel_y, accel_z;
+    int16_t  gyro_x, gyro_y, gyro_z;
+    int16_t  temperature;
+    uint64_t timestamp_us;
+    uint16_t fsync_delay_us;
+};
+#pragma pack(pop)
+
+static_assert(sizeof(OBHidImuSample) == 28 && offsetof(OBHidImuSample, temperature) == 16
+              && offsetof(OBHidImuSample, timestamp_us) == 18 && offsetof(OBHidImuSample, fsync_delay_us) == 26,
+              "Invalid HID IMU sample layout");
 
 // Abstraction that turns one raw IMU group (as laid out on the wire) into a DecodedImuSample.
 // Injected into ImuStreamer per device class / PID.
@@ -109,6 +129,16 @@ public:
     // Decode one group. accelFsr/gyroFsr are the full-scale-range codes required by register-raw decoders;
     // float-passthrough decoders ignore them.
     virtual DecodedImuSample decode(const uint8_t *group, uint8_t accelFsr, uint8_t gyroFsr) const = 0;
+};
+
+class HidImuSampleDecoder : public IImuPayloadDecoder {
+public:
+    explicit HidImuSampleDecoder(std::shared_ptr<IImuCalculator> calculator) : calculator_(std::move(calculator)) {}
+    size_t groupSize() const override { return sizeof(OBHidImuSample); }
+    DecodedImuSample decode(const uint8_t *group, uint8_t accelFsr, uint8_t gyroFsr) const override;
+
+private:
+    std::shared_ptr<IImuCalculator> calculator_;
 };
 
 // Backward-compatible decoder for the legacy 24-byte int16 register format. Wraps an IImuCalculator so

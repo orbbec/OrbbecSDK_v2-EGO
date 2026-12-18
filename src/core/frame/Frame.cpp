@@ -476,8 +476,8 @@ uint32_t PointsFrame::getHeight() const {
     return height_;
 }
 
-AccelFrame::AccelFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc)
-    : Frame(data, dataBufSize, OB_FRAME_ACCEL, bufferReclaimFunc) {}
+AccelFrame::AccelFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc, OBFrameType type)
+    : Frame(data, dataBufSize, type, bufferReclaimFunc) {}
 
 OBAccelValue AccelFrame::value() const {
     return *(OBAccelValue *)getData();
@@ -487,8 +487,8 @@ float AccelFrame::temperature() const {
     return ((AccelFrame::Data *)getData())->temp;
 }
 
-GyroFrame::GyroFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc)
-    : Frame(data, dataBufSize, OB_FRAME_GYRO, bufferReclaimFunc) {}
+GyroFrame::GyroFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc, OBFrameType type)
+    : Frame(data, dataBufSize, type, bufferReclaimFunc) {}
 
 OBGyroValue GyroFrame ::value() const {
     return *(OBGyroValue *)getData();

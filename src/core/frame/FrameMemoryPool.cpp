@@ -117,6 +117,18 @@ std::shared_ptr<IFrameBufferManager> FrameMemoryPool::createFrameBufferManager(O
         frameBufMgr = std::shared_ptr<FrameBufferManager<AccelFrame>>(new FrameBufferManager<AccelFrame>(frameBufferSize));
         LOG_DEBUG("AccelFrame bufferManager created!");
         break;
+    case OB_FRAME_ACCEL_LEFT:
+        frameBufMgr.reset(new FrameBufferManager<AccelLeftFrame>(frameBufferSize));
+        break;
+    case OB_FRAME_ACCEL_RIGHT:
+        frameBufMgr.reset(new FrameBufferManager<AccelRightFrame>(frameBufferSize));
+        break;
+    case OB_FRAME_GYRO_LEFT:
+        frameBufMgr.reset(new FrameBufferManager<GyroLeftFrame>(frameBufferSize));
+        break;
+    case OB_FRAME_GYRO_RIGHT:
+        frameBufMgr.reset(new FrameBufferManager<GyroRightFrame>(frameBufferSize));
+        break;
     case OB_FRAME_MAG:
         frameBufMgr = std::shared_ptr<FrameBufferManager<MagFrame>>(new FrameBufferManager<MagFrame>(frameBufferSize));
         LOG_DEBUG("MagFrame bufferManager created!");

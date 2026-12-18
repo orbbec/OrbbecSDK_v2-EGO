@@ -5,12 +5,13 @@
 
 #include "sensor/SensorBase.hpp"
 #include "IStreamer.hpp"
+#include <mutex>
 
 namespace libobsensor {
 class GyroSensor : public SensorBase {
 public:
     GyroSensor(IDevice *owner, const std::shared_ptr<ISourcePort> &backend, const std::shared_ptr<IStreamer> &streamer,
-               bool enableStreamStrategyValidation = false);
+                bool enableStreamStrategyValidation = false, OBSensorType type = OB_SENSOR_GYRO, const StreamProfileList &profiles = {});
     ~GyroSensor() noexcept override;
 
     void start(std::shared_ptr<const StreamProfile> sp, FrameCallback callback) override;
@@ -19,5 +20,6 @@ public:
 private:
     std::shared_ptr<IStreamer> streamer_;
     bool                       enableStreamStrategyValidation_;
+    std::mutex                 directionalLifecycleMutex_;
 };
 }  // namespace libobsensor

@@ -150,8 +150,16 @@ OBFrameType mapStreamTypeToFrameType(OBStreamType type) {
         return OB_FRAME_DEPTH;
     case OB_STREAM_ACCEL:
         return OB_FRAME_ACCEL;
+    case OB_STREAM_ACCEL_LEFT:
+        return OB_FRAME_ACCEL_LEFT;
+    case OB_STREAM_ACCEL_RIGHT:
+        return OB_FRAME_ACCEL_RIGHT;
     case OB_STREAM_GYRO:
         return OB_FRAME_GYRO;
+    case OB_STREAM_GYRO_LEFT:
+        return OB_FRAME_GYRO_LEFT;
+    case OB_STREAM_GYRO_RIGHT:
+        return OB_FRAME_GYRO_RIGHT;
     case OB_STREAM_MAG:
         return OB_FRAME_MAG;
     case OB_STREAM_MAG_ENCODER:
@@ -204,8 +212,16 @@ OBStreamType mapFrameTypeToStreamType(OBFrameType type) {
         return OB_STREAM_DEPTH;
     case OB_FRAME_ACCEL:
         return OB_STREAM_ACCEL;
+    case OB_FRAME_ACCEL_LEFT:
+        return OB_STREAM_ACCEL_LEFT;
+    case OB_FRAME_ACCEL_RIGHT:
+        return OB_STREAM_ACCEL_RIGHT;
     case OB_FRAME_GYRO:
         return OB_STREAM_GYRO;
+    case OB_FRAME_GYRO_LEFT:
+        return OB_STREAM_GYRO_LEFT;
+    case OB_FRAME_GYRO_RIGHT:
+        return OB_STREAM_GYRO_RIGHT;
     case OB_FRAME_MAG:
         return OB_STREAM_MAG;
     case OB_FRAME_MAG_ENCODER:
@@ -256,8 +272,16 @@ OBStreamType mapSensorTypeToStreamType(OBSensorType type) {
         return OB_STREAM_DEPTH;
     case OB_SENSOR_ACCEL:
         return OB_STREAM_ACCEL;
+    case OB_SENSOR_ACCEL_LEFT:
+        return OB_STREAM_ACCEL_LEFT;
+    case OB_SENSOR_ACCEL_RIGHT:
+        return OB_STREAM_ACCEL_RIGHT;
     case OB_SENSOR_GYRO:
         return OB_STREAM_GYRO;
+    case OB_SENSOR_GYRO_LEFT:
+        return OB_STREAM_GYRO_LEFT;
+    case OB_SENSOR_GYRO_RIGHT:
+        return OB_STREAM_GYRO_RIGHT;
     case OB_SENSOR_MAG:
         return OB_STREAM_MAG;
     case OB_SENSOR_MAG_ENCODER:
@@ -308,8 +332,16 @@ OBSensorType mapStreamTypeToSensorType(OBStreamType type) {
         return OB_SENSOR_DEPTH;
     case OB_STREAM_ACCEL:
         return OB_SENSOR_ACCEL;
+    case OB_STREAM_ACCEL_LEFT:
+        return OB_SENSOR_ACCEL_LEFT;
+    case OB_STREAM_ACCEL_RIGHT:
+        return OB_SENSOR_ACCEL_RIGHT;
     case OB_STREAM_GYRO:
         return OB_SENSOR_GYRO;
+    case OB_STREAM_GYRO_LEFT:
+        return OB_SENSOR_GYRO_LEFT;
+    case OB_STREAM_GYRO_RIGHT:
+        return OB_SENSOR_GYRO_RIGHT;
     case OB_STREAM_MAG:
         return OB_SENSOR_MAG;
     case OB_STREAM_MAG_ENCODER:
@@ -360,8 +392,16 @@ OBSensorType mapFrameTypeToSensorType(OBFrameType type) {
         return OB_SENSOR_IR;
     case OB_FRAME_ACCEL:
         return OB_SENSOR_ACCEL;
+    case OB_FRAME_ACCEL_LEFT:
+        return OB_SENSOR_ACCEL_LEFT;
+    case OB_FRAME_ACCEL_RIGHT:
+        return OB_SENSOR_ACCEL_RIGHT;
     case OB_FRAME_GYRO:
         return OB_SENSOR_GYRO;
+    case OB_FRAME_GYRO_LEFT:
+        return OB_SENSOR_GYRO_LEFT;
+    case OB_FRAME_GYRO_RIGHT:
+        return OB_SENSOR_GYRO_RIGHT;
     case OB_FRAME_MAG:
         return OB_SENSOR_MAG;
     case OB_FRAME_MAG_ENCODER:
@@ -476,7 +516,11 @@ const std::map<OBSensorType, std::string> Sensor_Str_Map = {
     { OB_SENSOR_COLOR_RIGHT_FRONT, "RightFrontColor" },
     { OB_SENSOR_DEPTH, "Depth" },
     { OB_SENSOR_ACCEL, "Accel" },
+    { OB_SENSOR_ACCEL_LEFT, "Accel Left" },
+    { OB_SENSOR_ACCEL_RIGHT, "Accel Right" },
     { OB_SENSOR_GYRO, "Gyro" },
+    { OB_SENSOR_GYRO_LEFT, "Gyro Left" },
+    { OB_SENSOR_GYRO_RIGHT, "Gyro Right" },
     { OB_SENSOR_MAG, "Mag" },
     { OB_SENSOR_MAG_ENCODER, "MagEncoder" },
     { OB_SENSOR_IR_LEFT, "LeftIR" },
@@ -503,9 +547,13 @@ const std::map<OBFrameType, std::string> Frame_Str_Map = { { OB_FRAME_UNKNOWN, "
                                                            { OB_FRAME_COLOR_RIGHT_FRONT, "Right Front Color" },
                                                            { OB_FRAME_DEPTH, "Depth" },
                                                            { OB_FRAME_ACCEL, "Accel" },
+                                                           { OB_FRAME_ACCEL_LEFT, "Accel Left" },
+                                                           { OB_FRAME_ACCEL_RIGHT, "Accel Right" },
                                                            { OB_FRAME_SET, "SET" },
                                                            { OB_FRAME_POINTS, "Points" },
                                                            { OB_FRAME_GYRO, "Gyro" },
+                                                           { OB_FRAME_GYRO_LEFT, "Gyro Left" },
+                                                           { OB_FRAME_GYRO_RIGHT, "Gyro Right" },
                                                            { OB_FRAME_MAG, "Mag" },
                                                            { OB_FRAME_MAG_ENCODER, "MagEncoder" },
                                                            { OB_FRAME_IR_LEFT, "Left IR" },
@@ -521,7 +569,11 @@ const std::map<OBStreamType, std::string> Stream_Str_Map = { { OB_STREAM_UNKNOWN
                                                              { OB_STREAM_COLOR, "Color" },
                                                              { OB_STREAM_DEPTH, "Depth" },
                                                              { OB_STREAM_ACCEL, "Accel" },
+                                                             { OB_STREAM_ACCEL_LEFT, "Accel Left" },
+                                                             { OB_STREAM_ACCEL_RIGHT, "Accel Right" },
                                                              { OB_STREAM_GYRO, "Gyro" },
+                                                             { OB_STREAM_GYRO_LEFT, "Gyro Left" },
+                                                             { OB_STREAM_GYRO_RIGHT, "Gyro Right" },
                                                              { OB_STREAM_MAG, "Mag" },
                                                              { OB_STREAM_MAG_ENCODER, "MagEncoder" },
                                                              { OB_STREAM_IR_LEFT, "Left IR" },
@@ -569,7 +621,8 @@ const std::map<OBAccelFullScaleRange, std::string> AccelFullScaleRange_Str_Map =
 };
 
 const std::map<OBMagFullScaleRange, std::string> MagFullScaleRange_Str_Map = {
-    { OB_MAG_FS_UNKNOWN, "Unknown" }, { OB_MAG_FS_4G, "4Gs" }, { OB_MAG_FS_8G, "8Gs" }, { OB_MAG_FS_12G, "12Gs" }, { OB_MAG_FS_16G, "16Gs" }
+    { OB_MAG_FS_UNKNOWN, "Unknown" }, { OB_MAG_FS_4G, "4Gs" }, { OB_MAG_FS_8G, "8Gs" }, { OB_MAG_FS_12G, "12Gs" }, { OB_MAG_FS_16G, "16Gs" },
+    { OB_MAG_FS_20G, "20Gs" }
 };
 
 const std::map<OBLiDARScanRate, std::string> LiDARScanRate_Str_Map = {

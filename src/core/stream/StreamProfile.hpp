@@ -135,7 +135,8 @@ public:
 
 class AccelStreamProfile : public StreamProfile {
 public:
-    AccelStreamProfile(std::shared_ptr<LazySensor> owner, OBAccelFullScaleRange fullScaleRange, OBAccelSampleRate sampleRate);
+    AccelStreamProfile(std::shared_ptr<LazySensor> owner, OBAccelFullScaleRange fullScaleRange, OBAccelSampleRate sampleRate,
+                      OBStreamType type = OB_STREAM_ACCEL);
     ~AccelStreamProfile() noexcept override = default;
 
     OBAccelFullScaleRange          getFullScaleRange() const;
@@ -152,7 +153,8 @@ protected:
 
 class GyroStreamProfile : public StreamProfile {
 public:
-    GyroStreamProfile(std::shared_ptr<LazySensor> owner, OBGyroFullScaleRange fullScaleRange, OBGyroSampleRate sampleRate);
+    GyroStreamProfile(std::shared_ptr<LazySensor> owner, OBGyroFullScaleRange fullScaleRange, OBGyroSampleRate sampleRate,
+                      OBStreamType type = OB_STREAM_GYRO);
     ~GyroStreamProfile() noexcept override = default;
 
     OBGyroFullScaleRange           getFullScaleRange() const;

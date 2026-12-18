@@ -2,6 +2,9 @@
 // Licensed under the MIT License.
 
 #include "ImuStreamer.hpp"
+#include "IDevice.hpp"
+#include "hid/SharedDataStreamPort.hpp"
+#include "property/InternalProperty.hpp"
 
 #include "frame/Frame.hpp"
 #include "frame/FrameFactory.hpp"
@@ -9,10 +12,31 @@
 #include "logger/LoggerInterval.hpp"
 #include "utils/Utils.hpp"
 #include "publicfilters/IMUCorrector.hpp"
+#include <cstring>
+#include <exception>
 
 namespace libobsensor {
 
 const size_t IMU_FILTER_FRAME_QUEUE_SIZE = 100;
+
+namespace {
+thread_local bool inDirectionalImuCallback = false;
+
+size_t directionalSlot(OBStreamType type) {
+    switch(type) {
+    case OB_STREAM_ACCEL_LEFT:  return 0;
+    case OB_STREAM_GYRO_LEFT:   return 1;
+    case OB_STREAM_ACCEL_RIGHT: return 2;
+    case OB_STREAM_GYRO_RIGHT:  return 3;
+    default: THROW_INVALID_PARAM_EXCEPTION("Expected a directional IMU stream profile");
+    }
+}
+
+struct ImuCallbackScope {
+    ImuCallbackScope() { inDirectionalImuCallback = true; }
+    ~ImuCallbackScope() { inDirectionalImuCallback = false; }
+};
+}  // namespace
 
 ImuStreamer::ImuStreamer(IDevice *owner, const std::shared_ptr<IDataStreamPort> &backend, const std::shared_ptr<IFilter> &filter,
                          std::shared_ptr<IImuCalculator> imuCalculator)
@@ -39,8 +63,9 @@ ImuStreamer::ImuStreamer(IDevice *owner, const std::shared_ptr<IDataStreamPort> 
     : ImuStreamer(owner, backend, std::vector<std::shared_ptr<IFilter>>({ filter }), decoder) {}
 
 ImuStreamer::ImuStreamer(IDevice *owner, const std::shared_ptr<IDataStreamPort> &backend, std::vector<std::shared_ptr<IFilter>> filters,
-                         std::shared_ptr<IImuPayloadDecoder> decoder)
-    : owner_(owner), backend_(backend), filters_(std::move(filters)), decoder_(std::move(decoder)), running_(false), frameIndex_(0) {
+                         std::shared_ptr<IImuPayloadDecoder> decoder, bool directional)
+    : owner_(owner), backend_(backend), filters_(std::move(filters)), decoder_(std::move(decoder)), directional_(directional),
+      running_(false), frameIndex_(0) {
 
     if(!decoder_) {
         // default to legacy int16 register format with ICM42668P calculator
@@ -49,7 +74,7 @@ ImuStreamer::ImuStreamer(IDevice *owner, const std::shared_ptr<IDataStreamPort> 
 
     initFilters();
 
-    LOG_DEBUG("ImuStreamer created");
+    LOG_DEBUG("ImuStreamer created: directional={}, groupSize={}", directional_, decoder_ ? decoder_->groupSize() : 0);
 }
 
 void ImuStreamer::initFilters() {
@@ -84,6 +109,10 @@ ImuStreamer::~ImuStreamer() noexcept {
 }
 
 void ImuStreamer::startStream(std::shared_ptr<const StreamProfile> sp, MutableFrameCallback callback) {
+    if(directional_) {
+        startDirectional(sp, std::move(callback));
+        return;
+    }
     {
         std::lock_guard<std::mutex> lock(cbMtx_);
         callbacks_[sp] = callback;
@@ -121,6 +150,10 @@ void ImuStreamer::startStream(std::shared_ptr<const StreamProfile> sp, MutableFr
 }
 
 void ImuStreamer::stopStream(std::shared_ptr<const StreamProfile> sp) {
+    if(directional_) {
+        stopDirectional(sp);
+        return;
+    }
     LOG_DEBUG("ImuStreamer stop....");
     {
         std::lock_guard<std::mutex> lock(cbMtx_);
@@ -153,9 +186,15 @@ void ImuStreamer::parseIMUData(std::shared_ptr<Frame> frame) {
         return;
     }
 
-    OBHidHeader *header = (OBHidHeader *)data;
+    OBHidHeader rawHeader{};
+    std::memcpy(&rawHeader, data, sizeof(rawHeader));
+    const auto *header = &rawHeader;
 
     if(header->reportId != OB_HID_REPORT_ID_IMU) {
+        return;
+    }
+    if(directional_) {
+        parseDirectional(frame, *header);
         return;
     }
 
@@ -272,6 +311,257 @@ void ImuStreamer::parseIMUData(std::shared_ptr<Frame> frame) {
         }
         else {
             outputFrame(frameSet);
+        }
+    }
+}
+
+void ImuStreamer::validateDirectionalControlThread() {
+    if(inDirectionalImuCallback || SharedDataStreamPort::isDispatchThread()) {
+        THROW_WRONG_API_CALL_SEQUENCE_EXCEPTION("Start or stop directional IMU streams outside the frame callback");
+    }
+}
+
+void ImuStreamer::startDirectional(const std::shared_ptr<const StreamProfile> &profile, MutableFrameCallback callback) {
+    validateDirectionalControlThread();
+    const size_t slot = directionalSlot(profile->getType());
+    const size_t kind = slot % 2;
+    std::lock_guard<std::mutex> control(directionalControlMutex_);
+    bool sameKindActive;
+    {
+        std::lock_guard<std::mutex> lock(cbMtx_);
+        if(subscriptions_[slot]) {
+            THROW_WRONG_API_CALL_SEQUENCE_EXCEPTION("Directional IMU stream is already started");
+        }
+        sameKindActive = subscriptions_[kind] || subscriptions_[kind + 2];
+        if(!running_) {
+            sources_ = {};
+        }
+    }
+
+    auto props = owner_->getPropertyServer();
+    const auto odrProperty = kind == 0 ? OB_PROP_ACCEL_ODR_INT : OB_PROP_GYRO_ODR_INT;
+    const auto rangeProperty = kind == 0 ? OB_PROP_ACCEL_FULL_SCALE_INT : OB_PROP_GYRO_FULL_SCALE_INT;
+    ImuSettings requested;
+    if(kind == 0) {
+        auto typed = profile->as<AccelStreamProfile>();
+        requested.odr = typed->getSampleRate();
+        requested.range = typed->getFullScaleRange();
+    }
+    else {
+        auto typed = profile->as<GyroStreamProfile>();
+        requested.odr = typed->getSampleRate();
+        requested.range = typed->getFullScaleRange();
+    }
+    if(sameKindActive && (settings_[kind].odr != requested.odr || settings_[kind].range != requested.range)) {
+        THROW_INVALID_PARAM_EXCEPTION("Left and right IMU streams of the same kind require matching sample rates and ranges");
+    }
+    const auto subscription = std::make_shared<Subscription>(profile, std::move(callback));
+    const bool first = !running_;
+    LOG_DEBUG("Starting directional IMU stream: streamType={}, slot={}, kind={}, odr={}, range={}, first={}, sameKindActive={}",
+              static_cast<int>(profile->getType()), slot, kind, requested.odr, requested.range, first, sameKindActive);
+    bool backendStarted = false;
+    bool accelSwitchAttempted = false;
+    bool gyroSwitchAttempted = false;
+    bool odrAttempted = false;
+    bool rangeAttempted = false;
+    int previousOdr = 0;
+    int previousRange = 0;
+    try {
+        if(!sameKindActive) {
+            previousOdr = props->getPropertyValueT<int>(odrProperty);
+            previousRange = props->getPropertyValueT<int>(rangeProperty);
+            if(previousOdr != requested.odr) {
+                odrAttempted = true;
+                props->setPropertyValueT(odrProperty, requested.odr);
+            }
+            if(previousRange != requested.range) {
+                rangeAttempted = true;
+                props->setPropertyValueT(rangeProperty, requested.range);
+            }
+        }
+        if(first) {
+            backend_->startStream([this](std::shared_ptr<Frame> frame) { parseIMUData(frame); });
+            backendStarted = true;
+            accelSwitchAttempted = true;
+            props->setPropertyValueT(OB_PROP_ACCEL_SWITCH_BOOL, true);
+            gyroSwitchAttempted = true;
+            props->setPropertyValueT(OB_PROP_GYRO_SWITCH_BOOL, true);
+        }
+    }
+    catch(...) {
+        if(gyroSwitchAttempted) {
+            TRY_EXECUTE(props->setPropertyValueT(OB_PROP_GYRO_SWITCH_BOOL, false));
+        }
+        if(accelSwitchAttempted) {
+            TRY_EXECUTE(props->setPropertyValueT(OB_PROP_ACCEL_SWITCH_BOOL, false));
+        }
+        if(backendStarted) {
+            TRY_EXECUTE(backend_->stopStream());
+        }
+        if(rangeAttempted) {
+            TRY_EXECUTE(props->setPropertyValueT(rangeProperty, previousRange));
+        }
+        if(odrAttempted) {
+            TRY_EXECUTE(props->setPropertyValueT(odrProperty, previousOdr));
+        }
+        throw;
+    }
+
+    std::lock_guard<std::mutex> lock(cbMtx_);
+    settings_[kind] = requested;
+    subscription->sinceUs = utils::getHostTimestampUs().steadyTimeUs;
+    if(first) {
+        sessionSinceUs_ = subscription->sinceUs;
+    }
+    subscriptions_[slot] = subscription;
+    running_ = true;
+    const size_t activeSources = (subscriptions_[0] || subscriptions_[1] ? 1 : 0) + (subscriptions_[2] || subscriptions_[3] ? 1 : 0);
+    LOG_DEBUG("Directional IMU stream started: streamType={}, activeSources={}, backendStarted={}", static_cast<int>(profile->getType()), activeSources, first);
+}
+
+void ImuStreamer::stopDirectional(const std::shared_ptr<const StreamProfile> &profile) {
+    validateDirectionalControlThread();
+    const size_t slot = directionalSlot(profile->getType());
+    std::lock_guard<std::mutex> control(directionalControlMutex_);
+    std::shared_ptr<Subscription> removed;
+    bool last = true;
+    {
+        std::lock_guard<std::mutex> lock(cbMtx_);
+        if(!subscriptions_[slot]) {
+            return;
+        }
+        removed = std::move(subscriptions_[slot]);
+        for(const auto &subscription: subscriptions_) {
+            if(subscription) {
+                last = false;
+                break;
+            }
+        }
+        if(last) {
+            running_ = false;
+        }
+    }
+    {
+        // Wait for delivery already in progress. Callback-initiated control is rejected before taking lifecycle locks.
+        std::lock_guard<std::mutex> delivery(removed->deliveryMutex);
+    }
+    if(!last) {
+        LOG_DEBUG("Directional IMU stream stopped: streamType={}, backend remains active", static_cast<int>(profile->getType()));
+        return;
+    }
+
+    std::exception_ptr failure;
+    try {
+        auto props = owner_->getPropertyServer();
+        try {
+            props->setPropertyValueT(OB_PROP_GYRO_SWITCH_BOOL, false);
+        }
+        catch(...) {
+            failure = std::current_exception();
+        }
+        props->setPropertyValueT(OB_PROP_ACCEL_SWITCH_BOOL, false);
+    }
+    catch(...) {
+        if(!failure) {
+            failure = std::current_exception();
+        }
+    }
+    try {
+        backend_->stopStream();
+    }
+    catch(...) {
+        if(!failure) {
+            failure = std::current_exception();
+        }
+    }
+    if(failure) {
+        std::rethrow_exception(failure);
+    }
+    LOG_DEBUG("Last directional IMU stream stopped: streamType={}, backend stopped", static_cast<int>(profile->getType()));
+}
+
+void ImuStreamer::parseDirectional(const std::shared_ptr<Frame> &frame, const OBHidHeader &header) {
+    const size_t groupSize = decoder_->groupSize();
+    const size_t payloadSize = frame->getDataSize() - sizeof(OBHidHeader);
+    if(groupSize != sizeof(OBHidImuSample) || header.groupLen != groupSize || header.groupCount == 0 || header.groupCount > payloadSize / groupSize) {
+        LOG_WARN_INTVL("Invalid directional IMU report: groupLen={}, count={}, payloadSize={}", header.groupLen, header.groupCount, payloadSize);
+        return;
+    }
+    const auto *payload = frame->getData() + sizeof(OBHidHeader);
+    const size_t sourceOffset = offsetof(OBHidImuSample, source_id);
+    const uint8_t packetSource = payload[sourceOffset];
+    if(packetSource > 1) {
+        LOG_WARN_INTVL("Unexpected directional IMU source {}", packetSource);
+        return;
+    }
+    for(size_t i = 1; i < header.groupCount; ++i) {
+        if(payload[i * groupSize + sourceOffset] != packetSource) {
+            LOG_WARN_INTVL("Directional IMU report contains more than one source");
+            return;
+        }
+    }
+
+    for(size_t i = 0; i < header.groupCount; ++i) {
+        const auto *group = payload + i * groupSize;
+        const uint8_t source = packetSource;
+        std::array<std::shared_ptr<Subscription>, 2> targets;
+        DecodedImuSample sample;
+        uint64_t frameNumber;
+        {
+            std::lock_guard<std::mutex> lock(cbMtx_);
+            if(!running_ || frame->getSteadyTimeStampUsec() < sessionSinceUs_) {
+                return;
+            }
+            targets = { { subscriptions_[source * 2], subscriptions_[source * 2 + 1] } };
+            sample = decoder_->decode(group, static_cast<uint8_t>(settings_[0].range), static_cast<uint8_t>(settings_[1].range));
+            LOG_DEBUG_INTVL_MS(1000,
+                               "Directional IMU packet: source={}, groupCount={}, groupLen={}, frameCounter={}, timestampUs={}, accel=({:.4f},{:.4f},{:.4f})g, gyro=({:.4f},{:.4f},{:.4f})dps, temperatureC={:.2f}, flags=0x{:02X}",
+                               source, header.groupCount, header.groupLen, sample.frameCounter, sample.deviceTimestampUs,
+                               sample.accel[0], sample.accel[1], sample.accel[2], sample.gyro[0], sample.gyro[1], sample.gyro[2], sample.temperature,
+                               static_cast<unsigned int>(group[offsetof(OBHidImuSample, flags)]));
+            auto &state = sources_[source];
+            const auto delta = static_cast<uint16_t>(sample.frameCounter - state.previousCounter);
+            if(state.seen && (delta != 1 || sample.deviceTimestampUs < state.previousTimestamp)) {
+                LOG_WARN_INTVL("Directional IMU discontinuity: source={}, counter={}, previous={}", source, sample.frameCounter, state.previousCounter);
+            }
+            state.previousCounter = sample.frameCounter;
+            state.previousTimestamp = sample.deviceTimestampUs;
+            state.seen = true;
+            if(state.warmup > 0) {
+                --state.warmup;
+                continue;
+            }
+            frameNumber = ++state.frameNumber;
+        }
+        for(size_t kind = 0; kind < targets.size(); ++kind) {
+            const auto &target = targets[kind];
+            if(!target || frame->getSteadyTimeStampUsec() < target->sinceUs) {
+                continue;
+            }
+            auto output = FrameFactory::createFrameFromStreamProfile(target->profile);
+            if(kind == 0) {
+                auto *data = reinterpret_cast<AccelFrame::Data *>(output->getDataMutable());
+                data->value = { sample.accel[0], sample.accel[1], sample.accel[2] };
+                data->temp = sample.temperature;
+            }
+            else {
+                auto *data = reinterpret_cast<GyroFrame::Data *>(output->getDataMutable());
+                data->value = { sample.gyro[0], sample.gyro[1], sample.gyro[2] };
+                data->temp = sample.temperature;
+            }
+            output->setNumber(frameNumber);
+            output->setTimeStampUsec(sample.deviceTimestampUs);
+            output->setSystemTimeStampUsec(frame->getSystemTimeStampUsec());
+            output->setSteadyTimeStampUsec(frame->getSteadyTimeStampUsec());
+            std::lock_guard<std::mutex> delivery(target->deliveryMutex);
+            {
+                std::lock_guard<std::mutex> lock(cbMtx_);
+                if(subscriptions_[source * 2 + kind] != target) {
+                    continue;
+                }
+            }
+            ImuCallbackScope scope;
+            TRY_EXECUTE(target->callback(output));
         }
     }
 }

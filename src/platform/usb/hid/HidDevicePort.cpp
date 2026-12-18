@@ -70,13 +70,22 @@ void HidDevicePort::startStream(MutableFrameCallback callback) {
         auto libusbDevHandle = libusbDevice->getLibusbDeviceHandle();
         while(isStreaming_) {
             auto frame = FrameFactory::createFrame(OB_FRAME_UNKNOWN, OB_FORMAT_UNKNOWN, maxPacketSize_);
-            int  transferred;
+            int  transferred = 0;
             auto res = libusb_interrupt_transfer(libusbDevHandle, endpointAddress_, frame->getDataMutable(), static_cast<int>(frame->getDataSize()),
                                                  &transferred, 1000);
-            if(res != LIBUSB_SUCCESS && isStreaming_) {
+            if(!isStreaming_) {
+                break;
+            }
+            if(res != LIBUSB_SUCCESS) {
                 LOG_WARN_INTVL(utils::string::to_string() << "interrupt transfer failed, error: " << libusb_strerror(res));
                 continue;
             }
+            if(transferred <= 0 || static_cast<size_t>(transferred) > maxPacketSize_) {
+                continue;
+            }
+            frame->setDataSize(static_cast<size_t>(transferred));
+            LOG_DEBUG_INTVL_MS(1000, "HID packet received: endpoint=0x{:02X}, transferred={}, capacity={}", static_cast<unsigned int>(endpointAddress_), transferred,
+                               maxPacketSize_);
             const auto timestamp = utils::getHostTimestampUs();
             frame->setSystemTimeStampUsec(timestamp.systemTimeUs);
             frame->setSteadyTimeStampUsec(timestamp.steadyTimeUs);

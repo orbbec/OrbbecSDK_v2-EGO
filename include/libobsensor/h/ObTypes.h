@@ -207,6 +207,10 @@ typedef enum {
     OB_SENSOR_COLOR_RIGHT_EYE   = 20, /**< Right eye Color */
     OB_SENSOR_COLOR_LEFT_FRONT  = 21, /**< Left front Color */
     OB_SENSOR_COLOR_RIGHT_FRONT = 22, /**< Right front Color */
+    OB_SENSOR_ACCEL_LEFT,
+    OB_SENSOR_ACCEL_RIGHT,
+    OB_SENSOR_GYRO_LEFT,
+    OB_SENSOR_GYRO_RIGHT,
     OB_SENSOR_TYPE_COUNT,            /**The total number of sensor types, is not a valid sensor type */
 } OBSensorType,
     ob_sensor_type;
@@ -239,6 +243,10 @@ typedef enum {
     OB_STREAM_COLOR_RIGHT_EYE   = 20, /**< Right eye Color stream */
     OB_STREAM_COLOR_LEFT_FRONT  = 21, /**< Left front Color stream */
     OB_STREAM_COLOR_RIGHT_FRONT = 22, /**< Right front Color stream */
+    OB_STREAM_ACCEL_LEFT,
+    OB_STREAM_ACCEL_RIGHT,
+    OB_STREAM_GYRO_LEFT,
+    OB_STREAM_GYRO_RIGHT,
     OB_STREAM_TYPE_COUNT,            /**< The total number of stream type,is not a valid stream type */
 } OBStreamType,
     ob_stream_type;
@@ -273,6 +281,10 @@ typedef enum {
     OB_FRAME_COLOR_RIGHT_EYE   = 22, /**< Right eye Color frame */
     OB_FRAME_COLOR_LEFT_FRONT  = 23, /**< Left front Color frame */
     OB_FRAME_COLOR_RIGHT_FRONT = 24, /**< Right front Color frame */
+    OB_FRAME_ACCEL_LEFT,
+    OB_FRAME_ACCEL_RIGHT,
+    OB_FRAME_GYRO_LEFT,
+    OB_FRAME_GYRO_RIGHT,
     OB_FRAME_TYPE_COUNT,            /**< The total number of frame types, is not a valid frame type */
 } OBFrameType,
     ob_frame_type;
@@ -680,15 +692,16 @@ typedef struct {
     int     depthDecimationFactor;  ///< depth decimation factor
 } OBPresetResolutionConfig, ob_preset_resolution_ratio_config;
 
+/** Number of slots in the fixed-layout camera calibration structure. */
+enum { OB_CALIBRATION_PARAM_SENSOR_COUNT = 23 };
+
 /**
  * @brief calibration parameters
  */
 typedef struct {
-    OBCameraIntrinsic  intrinsics[OB_SENSOR_TYPE_COUNT];  ///< Sensor internal parameters
-    OBCameraDistortion distortion[OB_SENSOR_TYPE_COUNT];  ///< Sensor distortion
-    OBExtrinsic        extrinsics[OB_SENSOR_TYPE_COUNT]
-                          [OB_SENSOR_TYPE_COUNT];  ///< The extrinsic parameters allow 3D coordinate conversions between sensor.To transform from a
-                                                   ///< source to a target 3D coordinate system,under extrinsics[source][target].
+    OBCameraIntrinsic  intrinsics[OB_CALIBRATION_PARAM_SENSOR_COUNT];  ///< Sensor internal parameters
+    OBCameraDistortion distortion[OB_CALIBRATION_PARAM_SENSOR_COUNT];  ///< Sensor distortion
+    OBExtrinsic        extrinsics[OB_CALIBRATION_PARAM_SENSOR_COUNT][OB_CALIBRATION_PARAM_SENSOR_COUNT];  ///< 3D transform from source to target.
 } OBCalibrationParam, ob_calibration_param;
 
 /**
@@ -862,6 +875,7 @@ typedef enum
     OB_MAG_FS_8G      = 2,   /**< 8 Gauss */
     OB_MAG_FS_12G     = 3,   /**< 12 Gauss */
     OB_MAG_FS_16G     = 4,   /**< 16 Gauss */
+    OB_MAG_FS_20G     = 5,   /**< 20 Gauss */
 }OBMagFullScaleRange,
     ob_mag_full_scale_range, OB_MAG_FULL_SCALE_RANGE;
 

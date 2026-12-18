@@ -94,11 +94,12 @@ void RosReader::querySreamProfileList() {
     rosbag::View::iterator iter;
     for(iter = view.begin(); iter != view.end(); ++iter) {
         rosbag::MessageInstance msg = *iter;
-        if(RosTopic::getStreamProfilePrefix(msg.getTopic()) == OB_STREAM_ACCEL) {
+        const auto streamType = RosTopic::getStreamProfilePrefix(msg.getTopic());
+        if(streamType == OB_STREAM_ACCEL || streamType == OB_STREAM_ACCEL_LEFT || streamType == OB_STREAM_ACCEL_RIGHT) {
             custom_msg::ImuStreamProfileInfoPtr accelStreamProfileInfoPtr = msg.instantiate<custom_msg::ImuStreamProfileInfo>();
             std::shared_ptr<AccelStreamProfile> accelStreamProfile =
                 std::make_shared<AccelStreamProfile>(nullptr, static_cast<OBAccelFullScaleRange>(accelStreamProfileInfoPtr->accelFullScaleRange),
-                                                     static_cast<OBAccelSampleRate>(accelStreamProfileInfoPtr->accelSampleRate));
+                                                     static_cast<OBAccelSampleRate>(accelStreamProfileInfoPtr->accelSampleRate), streamType);
             double bias[3];
             memcpy(&bias, &accelStreamProfileInfoPtr->bias, sizeof(bias));
             double gravity[3];
@@ -114,14 +115,16 @@ void RosReader::querySreamProfileList() {
                                                 *gravity,
                                                 *scaleMisalignment,
                                                 *tempSlope };
-            accelStreamProfile->bindIntrinsic(accelIntrinsic);
-            streamProfileList_.insert({ static_cast<OBStreamType>(accelStreamProfileInfoPtr->streamType), accelStreamProfile });
+            if(streamType == OB_STREAM_ACCEL || accelIntrinsic.noiseDensity != 0 || accelIntrinsic.randomWalk != 0) {
+                accelStreamProfile->bindIntrinsic(accelIntrinsic);
+            }
+            streamProfileList_.insert({ streamType, accelStreamProfile });
         }
-        else if(RosTopic::getStreamProfilePrefix(msg.getTopic()) == OB_STREAM_GYRO) {
+        else if(streamType == OB_STREAM_GYRO || streamType == OB_STREAM_GYRO_LEFT || streamType == OB_STREAM_GYRO_RIGHT) {
             custom_msg::ImuStreamProfileInfoPtr gyroStreamProfileInfoPtr = msg.instantiate<custom_msg::ImuStreamProfileInfo>();
             std::shared_ptr<GyroStreamProfile>  gyroStreamProfile =
                 std::make_shared<GyroStreamProfile>(nullptr, static_cast<OBGyroFullScaleRange>(gyroStreamProfileInfoPtr->gyroFullScaleRange),
-                                                    static_cast<OBGyroSampleRate>(gyroStreamProfileInfoPtr->gyroSampleRate));
+                                                    static_cast<OBGyroSampleRate>(gyroStreamProfileInfoPtr->gyroSampleRate), streamType);
             double bias[3];
             memcpy(&bias, &gyroStreamProfileInfoPtr->bias, sizeof(bias));
             double scaleMisalignment[9];
@@ -134,8 +137,10 @@ void RosReader::querySreamProfileList() {
                                                        *bias,
                                                        *scaleMisalignment,
                                                        *tempSlope };
-            gyroStreamProfile->bindIntrinsic(gyroIntrinsicIntrinsic);
-            streamProfileList_.insert({ static_cast<OBStreamType>(gyroStreamProfileInfoPtr->streamType), gyroStreamProfile });
+            if(streamType == OB_STREAM_GYRO || gyroIntrinsicIntrinsic.noiseDensity != 0 || gyroIntrinsicIntrinsic.randomWalk != 0) {
+                gyroStreamProfile->bindIntrinsic(gyroIntrinsicIntrinsic);
+            }
+            streamProfileList_.insert({ streamType, gyroStreamProfile });
         }
         else if(RosTopic::getStreamProfilePrefix(msg.getTopic()) == OB_STREAM_LIDAR) {
             custom_msg::LiDARStreamProfileInfoPtr streamProfileInfoPtr = msg.instantiate<custom_msg::LiDARStreamProfileInfo>();
@@ -377,21 +382,22 @@ std::vector<std::shared_ptr<Frame>> RosReader::readLastDatas(const std::chrono::
 std::shared_ptr<Frame> RosReader::createImuFrame(const rosbag::MessageInstance &msg) {
     auto                       imuMsgTopic = msg.getTopic();
     sensor_msgs::Imu::ConstPtr imuPtr      = msg.instantiate<sensor_msgs::Imu>();
-    std::shared_ptr<Frame>     frame;
-    if(imuPtr->linear_acceleration.x != 0 && imuPtr->linear_acceleration.y != 0 && imuPtr->linear_acceleration.z != 0) {
-        frame = FrameFactory::createFrameFromUserBuffer(OB_FRAME_ACCEL, OB_FORMAT_ACCEL, const_cast<uint8_t *>(imuPtr->data.data()),
-                                                        static_cast<size_t>(imuPtr->datasize));
+    const auto frameType = RosTopic::getFrameTypeIdentifier(imuMsgTopic);
+    const bool accel = frameType == OB_FRAME_ACCEL || frameType == OB_FRAME_ACCEL_LEFT || frameType == OB_FRAME_ACCEL_RIGHT;
+    const bool gyro = frameType == OB_FRAME_GYRO || frameType == OB_FRAME_GYRO_LEFT || frameType == OB_FRAME_GYRO_RIGHT;
+    const size_t size = accel ? sizeof(AccelFrame::Data) : sizeof(GyroFrame::Data);
+    if(!imuPtr || (!accel && !gyro) || imuPtr->datasize != size || imuPtr->data.size() < size) {
+        return nullptr;
     }
-    else {
-        frame = FrameFactory::createFrameFromUserBuffer(OB_FRAME_GYRO, OB_FORMAT_GYRO, const_cast<uint8_t *>(imuPtr->data.data()),
-                                                        static_cast<size_t>(imuPtr->datasize));
-    }
+    auto frame = FrameFactory::createFrame(frameType, accel ? OB_FORMAT_ACCEL : OB_FORMAT_GYRO, size);
+    frame->updateData(imuPtr->data.data(), size);
     frame->setNumber(imuPtr->number);
     frame->setTimeStampUsec(imuPtr->timestamp_usec);
     frame->setSystemTimeStampUsec(imuPtr->timestamp_systemusec);
     frame->setGlobalTimeStampUsec(imuPtr->timestamp_globalusec);
-    if(streamProfileList_.count(utils::mapFrameTypeToStreamType(RosTopic::getFrameTypeIdentifier(imuMsgTopic)))) {
-        frame->setStreamProfile(streamProfileList_[utils::mapFrameTypeToStreamType(RosTopic::getFrameTypeIdentifier(imuMsgTopic))]);
+    const auto profile = streamProfileList_.find(utils::mapFrameTypeToStreamType(frameType));
+    if(profile != streamProfileList_.end()) {
+        frame->setStreamProfile(profile->second);
     }
     return frame;
 }

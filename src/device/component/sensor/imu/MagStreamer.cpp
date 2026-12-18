@@ -24,6 +24,8 @@ static float magFullScaleToGauss(OBMagFullScaleRange fs) {
         return 12.0f;
     case OB_MAG_FS_16G:
         return 16.0f;
+    case OB_MAG_FS_20G:
+        return 20.0f;
     default:
         return 4.0f;
     }

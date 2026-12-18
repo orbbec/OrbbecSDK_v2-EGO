@@ -7,6 +7,35 @@
 
 namespace libobsensor {
 
+namespace {
+uint64_t readLittleEndian(const uint8_t *bytes, size_t count) {
+    uint64_t value = 0;
+    for(size_t i = 0; i < count; ++i) {
+        value |= static_cast<uint64_t>(bytes[i]) << (8 * i);
+    }
+    return value;
+}
+
+int16_t readRawAxis(const uint8_t *bytes) {
+    const auto value = static_cast<int32_t>(readLittleEndian(bytes, 2));
+    return static_cast<int16_t>(value >= 0x8000 ? value - 0x10000 : value);
+}
+}  // namespace
+
+DecodedImuSample HidImuSampleDecoder::decode(const uint8_t *group, uint8_t accelFsr, uint8_t gyroFsr) const {
+    DecodedImuSample sample;
+    sample.frameCounter = static_cast<uint16_t>(readLittleEndian(group, 2));
+    sample.sourceId = group[offsetof(OBHidImuSample, source_id)];
+    sample.deviceTimestampUs = readLittleEndian(group + offsetof(OBHidImuSample, timestamp_us), 8);
+    for(size_t axis = 0; axis < 3; ++axis) {
+        sample.accel[axis] = calculator_->calculateAccelGravity(readRawAxis(group + offsetof(OBHidImuSample, accel_x) + axis * 2), accelFsr);
+        sample.gyro[axis] = calculator_->calculateGyroDPS(readRawAxis(group + offsetof(OBHidImuSample, gyro_x) + axis * 2), gyroFsr);
+    }
+    sample.temperature = calculator_->calculateRegisterTemperature(
+        readRawAxis(group + offsetof(OBHidImuSample, temperature)));
+    return sample;
+}
+
 DecodedImuSample LegacyImuCalculatorDecoder::decode(const uint8_t *group, uint8_t accelFsr, uint8_t gyroFsr) const {
     const OBImuOriginData *raw = reinterpret_cast<const OBImuOriginData *>(group);
 

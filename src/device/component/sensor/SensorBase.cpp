@@ -698,6 +698,10 @@ void SensorBase::validateDeviceState(const std::shared_ptr<const StreamProfile> 
             break;
         case OB_STREAM_ACCEL:
         case OB_STREAM_GYRO:
+        case OB_STREAM_ACCEL_LEFT:
+        case OB_STREAM_ACCEL_RIGHT:
+        case OB_STREAM_GYRO_LEFT:
+        case OB_STREAM_GYRO_RIGHT:
         case OB_STREAM_MAG:
             flag |= DEVICE_ERROR_IMU_SENSOR;
             break;

@@ -10,6 +10,15 @@
 
 namespace libobsensor {
 
+namespace {
+thread_local unsigned hidDispatchDepth = 0;
+
+struct HidDispatchScope {
+    HidDispatchScope() { ++hidDispatchDepth; }
+    ~HidDispatchScope() { --hidDispatchDepth; }
+};
+}  // namespace
+
 class SharedDataStreamPort::ClientPort : public IDataStreamPort {
 public:
     ClientPort(std::weak_ptr<SharedDataStreamPort> owner, uint64_t clientId) : owner_(std::move(owner)), clientId_(clientId) {}
@@ -182,7 +191,15 @@ void SharedDataStreamPort::stopClient(uint64_t clientId, bool throwIfInactive) {
         return;
     }
 
-    backend_->stopStream();
+    try {
+        backend_->stopStream();
+    }
+    catch(...) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        backendState_ = BackendState::Stopped;
+        stateCv_.notify_all();
+        throw;
+    }
 
     std::lock_guard<std::mutex> lock(mutex_);
     backendState_ = BackendState::Stopped;
@@ -236,6 +253,10 @@ void SharedDataStreamPort::releaseClient(uint64_t clientId) noexcept {
     }
 }
 
+bool SharedDataStreamPort::isDispatchThread() {
+    return hidDispatchDepth != 0;
+}
+
 void SharedDataStreamPort::dispatchFrame(std::shared_ptr<Frame> frame) {
     std::vector<MutableFrameCallback> callbacks;
     {
@@ -248,6 +269,7 @@ void SharedDataStreamPort::dispatchFrame(std::shared_ptr<Frame> frame) {
         }
     }
 
+    HidDispatchScope dispatchScope;
     for(auto &callback: callbacks) {
         callback(frame);
     }

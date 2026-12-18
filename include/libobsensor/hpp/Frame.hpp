@@ -1369,8 +1369,12 @@ template <typename T> bool Frame::is() const {
     case OB_FRAME_CONFIDENCE:
         return (typeid(T) == typeid(ConfidenceFrame) || typeid(T) == typeid(VideoFrame));
     case OB_FRAME_GYRO:
+    case OB_FRAME_GYRO_LEFT:
+    case OB_FRAME_GYRO_RIGHT:
         return (typeid(T) == typeid(GyroFrame));
     case OB_FRAME_ACCEL:
+    case OB_FRAME_ACCEL_LEFT:
+    case OB_FRAME_ACCEL_RIGHT:
         return (typeid(T) == typeid(AccelFrame));
     case OB_FRAME_MAG:
         return (typeid(T) == typeid(MagFrame));

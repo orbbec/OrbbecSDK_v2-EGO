@@ -210,8 +210,9 @@ std::shared_ptr<StreamProfile> DisparityBasedStreamProfile::clone() const {
     return sp;
 }
 
-AccelStreamProfile::AccelStreamProfile(std::shared_ptr<LazySensor> owner, OBAccelFullScaleRange fullScaleRange, OBAccelSampleRate sampleRate)
-    : StreamProfile{ owner, OB_STREAM_ACCEL, OB_FORMAT_ACCEL }, fullScaleRange_(fullScaleRange), sampleRate_(sampleRate) {}
+AccelStreamProfile::AccelStreamProfile(std::shared_ptr<LazySensor> owner, OBAccelFullScaleRange fullScaleRange, OBAccelSampleRate sampleRate,
+                                  OBStreamType type)
+    : StreamProfile{ owner, type, OB_FORMAT_ACCEL }, fullScaleRange_(fullScaleRange), sampleRate_(sampleRate) {}
 
 bool VideoStreamProfile::operator==(const VideoStreamProfile &other) const {
     return (type_ == other.type_) && (format_ == other.format_) && (width_ == other.width_) && (height_ == other.height_) && (fps_ == other.fps_)
@@ -242,7 +243,7 @@ OBAccelIntrinsic AccelStreamProfile::getIntrinsic() const {
 }
 
 std::shared_ptr<StreamProfile> AccelStreamProfile::clone() const {
-    auto sp            = std::make_shared<AccelStreamProfile>(owner_.lock(), fullScaleRange_, sampleRate_);
+    auto sp            = std::make_shared<AccelStreamProfile>(owner_.lock(), fullScaleRange_, sampleRate_, getType());
     auto intrinsicsMgr = StreamIntrinsicsManager::getInstance();
     if(intrinsicsMgr->containsAccelStreamIntrinsics(shared_from_this())) {
         auto intrinsic = intrinsicsMgr->getAccelStreamIntrinsics(shared_from_this());
@@ -258,8 +259,9 @@ std::ostream &AccelStreamProfile::operator<<(std::ostream &os) const {
     return os;
 }
 
-GyroStreamProfile::GyroStreamProfile(std::shared_ptr<LazySensor> owner, OBGyroFullScaleRange fullScaleRange, OBGyroSampleRate sampleRate)
-    : StreamProfile{ owner, OB_STREAM_GYRO, OB_FORMAT_GYRO }, fullScaleRange_(fullScaleRange), sampleRate_(sampleRate) {}
+GyroStreamProfile::GyroStreamProfile(std::shared_ptr<LazySensor> owner, OBGyroFullScaleRange fullScaleRange, OBGyroSampleRate sampleRate,
+                                  OBStreamType type)
+    : StreamProfile{ owner, type, OB_FORMAT_GYRO }, fullScaleRange_(fullScaleRange), sampleRate_(sampleRate) {}
 
 OBGyroFullScaleRange GyroStreamProfile::getFullScaleRange() const {
     return fullScaleRange_;
@@ -280,7 +282,7 @@ OBGyroIntrinsic GyroStreamProfile::getIntrinsic() const {
 }
 
 std::shared_ptr<StreamProfile> GyroStreamProfile::clone() const {
-    auto sp            = std::make_shared<GyroStreamProfile>(owner_.lock(), fullScaleRange_, sampleRate_);
+    auto sp            = std::make_shared<GyroStreamProfile>(owner_.lock(), fullScaleRange_, sampleRate_, getType());
     auto intrinsicsMgr = StreamIntrinsicsManager::getInstance();
     if(intrinsicsMgr->containsGyroStreamIntrinsics(shared_from_this())) {
         auto intrinsic = intrinsicsMgr->getGyroStreamIntrinsics(shared_from_this());

@@ -18,6 +18,7 @@ public:
     ~SharedDataStreamPort() noexcept override;
 
     std::shared_ptr<IDataStreamPort> createClientPort();
+    static bool                     isDispatchThread();
     IDevice                         *getOwner() const override;
 
 private:

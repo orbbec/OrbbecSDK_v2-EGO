@@ -306,7 +306,8 @@ public:
 #pragma pack(pop)
 
 public:
-    AccelFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc = nullptr);
+    AccelFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc = nullptr,
+              OBFrameType type = OB_FRAME_ACCEL);
 
     OBAccelValue value() const;
     float        temperature() const;
@@ -322,11 +323,22 @@ public:
 #pragma pack(pop)
 
 public:
-    GyroFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc = nullptr);
+    GyroFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc = nullptr,
+              OBFrameType type = OB_FRAME_GYRO);
 
     OBGyroValue value() const;
     float       temperature() const;
 };
+
+template <typename Base, OBFrameType Type> class DirectionalImuFrame final : public Base {
+public:
+    DirectionalImuFrame(uint8_t *data, size_t size, FrameBufferReclaimFunc reclaim) : Base(data, size, std::move(reclaim), Type) {}
+};
+
+using AccelLeftFrame  = DirectionalImuFrame<AccelFrame, OB_FRAME_ACCEL_LEFT>;
+using AccelRightFrame = DirectionalImuFrame<AccelFrame, OB_FRAME_ACCEL_RIGHT>;
+using GyroLeftFrame   = DirectionalImuFrame<GyroFrame, OB_FRAME_GYRO_LEFT>;
+using GyroRightFrame  = DirectionalImuFrame<GyroFrame, OB_FRAME_GYRO_RIGHT>;
 
 class MagFrame : public Frame {
 public:

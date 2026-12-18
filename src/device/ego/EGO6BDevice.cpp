@@ -320,7 +320,7 @@ void EGO6BDevice::initSensorList() {
         registerComponent(OB_DEV_COMPONENT_IMU_STREAMER, [this]() {
             auto sharedPort = getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM);
             return std::make_shared<ImuStreamer>(this, sharedPort->createClientPort(), std::vector<std::shared_ptr<IFilter>>{},
-                                                 std::make_shared<ImuCalculatorBMI088>());
+                                                 std::make_shared<HidImuSampleDecoder>(std::make_shared<ImuCalculatorBMI088>()), true);
         });
         registerComponent(OB_DEV_COMPONENT_MAG_STREAMER, [this]() {
             auto sharedPort = getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM);
@@ -336,25 +336,32 @@ void EGO6BDevice::initSensorList() {
             return std::make_shared<EgoStateService>(this, getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM)->createClientPort());
         });
 
-        registerComponent(OB_DEV_COMPONENT_ACCEL_SENSOR, [this, imuPort]() {
-            auto streamer = getComponentT<ImuStreamer>(OB_DEV_COMPONENT_IMU_STREAMER);
-            auto sensor   = std::make_shared<AccelSensor>(this, getSourcePort(imuPort), streamer.get(), true);
-            sensor->enableTimestampAnomalyDetection(false);
-            sensor->setFrameTimestampCalculator(std::make_shared<FrameTimestampCalculatorDirectly>(this, frameTimeFreq_));
-            initSensorStreamProfile(sensor);
-            return sensor;
-        }, true);
-        registerSensorPortInfo(OB_SENSOR_ACCEL, imuPort);
-
-        registerComponent(OB_DEV_COMPONENT_GYRO_SENSOR, [this, imuPort]() {
-            auto streamer = getComponentT<ImuStreamer>(OB_DEV_COMPONENT_IMU_STREAMER);
-            auto sensor   = std::make_shared<GyroSensor>(this, getSourcePort(imuPort), streamer.get(), true);
-            sensor->enableTimestampAnomalyDetection(false);
-            sensor->setFrameTimestampCalculator(std::make_shared<FrameTimestampCalculatorDirectly>(this, frameTimeFreq_));
-            initSensorStreamProfile(sensor);
-            return sensor;
-        }, true);
-        registerSensorPortInfo(OB_SENSOR_GYRO, imuPort);
+        const std::pair<OBSensorType, DeviceComponentId> imuSensors[] = {
+            { OB_SENSOR_ACCEL_LEFT, OB_DEV_COMPONENT_ACCEL_LEFT_SENSOR },
+            { OB_SENSOR_ACCEL_RIGHT, OB_DEV_COMPONENT_ACCEL_RIGHT_SENSOR },
+            { OB_SENSOR_GYRO_LEFT, OB_DEV_COMPONENT_GYRO_LEFT_SENSOR },
+            { OB_SENSOR_GYRO_RIGHT, OB_DEV_COMPONENT_GYRO_RIGHT_SENSOR },
+        };
+        for(const auto &entry: imuSensors) {
+            const auto type = entry.first;
+            registerComponent(entry.second, [this, imuPort, type]() {
+                auto streamer = getComponentT<ImuStreamer>(OB_DEV_COMPONENT_IMU_STREAMER);
+                auto port = getSourcePort(imuPort);
+                std::shared_ptr<SensorBase> sensor;
+                if(type == OB_SENSOR_ACCEL_LEFT || type == OB_SENSOR_ACCEL_RIGHT) {
+                    sensor = std::make_shared<AccelSensor>(this, port, streamer.get(), true, type);
+                }
+                else {
+                    sensor = std::make_shared<GyroSensor>(this, port, streamer.get(), true, type);
+                }
+                sensor->enableTimestampAnomalyDetection(false);
+                initSensorStreamProfile(sensor);
+                return sensor;
+            }, true);
+            registerSensorPortInfo(type, imuPort);
+        }
+        LOG_DEBUG("EGO6B IMU sensors registered: AccelLeft, AccelRight, GyroLeft, GyroRight; shared HID IMU payload size={}",
+                  sizeof(OBHidImuSample));
 
         registerComponent(OB_DEV_COMPONENT_MAG_SENSOR, [this, imuPort]() {
             auto streamer = getComponentT<MagStreamer>(OB_DEV_COMPONENT_MAG_STREAMER);
@@ -431,6 +438,7 @@ void EGO6BDevice::initProperties() {
         propertyServer->registerProperty(OB_STRUCT_DEVICE_TEMPERATURE, "r", "r", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_REBOOT_DEVICE_BOOL, "w", "w", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_RECORDING_PROMPT_INT, "rw", "w", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_DEVICE_AUDIO_OUTPUT_VOLUME_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_DEVICE_IN_RECOVERY_MODE_BOOL, "r", "r", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_BOOT_INTO_RECOVERY_MODE_BOOL, "w", "w", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_GYRO_ODR_INT, "rw", "rw", vendorAccessor);
@@ -522,7 +530,17 @@ void EGO6BDevice::fetchDeviceInfo() {
         const auto version             = propertyServer->getStructureDataT<OBVersionInfo>(OB_STRUCT_VERSION);
         deviceInfo_->name_             = version.deviceName;
         deviceInfo_->fwVersion_        = version.firmwareVersion;
-        deviceInfo_->deviceSn_         = version.serialNumber;
+
+        // serialNumber is a fixed-width 16-byte protocol field. Do not read it
+        // as an unbounded C string: a 16-character serial has no room for a
+        // trailing '\0'. Preserve all bytes up to the first embedded terminator.
+        const auto *serialBegin = version.serialNumber;
+        const auto *serialEnd   = version.serialNumber + sizeof(version.serialNumber);
+        const auto *nullPos     = std::find(serialBegin, serialEnd, '\0');
+        deviceInfo_->deviceSn_.assign(serialBegin, nullPos);
+
+        LOG_DEBUG("EGO6B serial parsed='{}', length={}, rawByte15=0x{:02X}", deviceInfo_->deviceSn_, deviceInfo_->deviceSn_.size(),
+                  static_cast<unsigned int>(static_cast<uint8_t>(version.serialNumber[15])));
         deviceInfo_->asicName_         = version.depthChip;
         deviceInfo_->hwVersion_        = version.hardwareVersion;
         deviceInfo_->type_             = static_cast<uint16_t>(version.deviceType);

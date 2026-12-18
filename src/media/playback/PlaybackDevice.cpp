@@ -759,6 +759,31 @@ void PlaybackDevice::initSensorList() {
         return sensor;
     });
 
+    const std::pair<OBSensorType, DeviceComponentId> directionalSensors[] = {
+        { OB_SENSOR_ACCEL_LEFT, OB_DEV_COMPONENT_ACCEL_LEFT_SENSOR },
+        { OB_SENSOR_ACCEL_RIGHT, OB_DEV_COMPONENT_ACCEL_RIGHT_SENSOR },
+        { OB_SENSOR_GYRO_LEFT, OB_DEV_COMPONENT_GYRO_LEFT_SENSOR },
+        { OB_SENSOR_GYRO_RIGHT, OB_DEV_COMPONENT_GYRO_RIGHT_SENSOR },
+    };
+    for(const auto &entry: directionalSensors) {
+        const auto type = entry.first;
+        if(!isSensorExists(type)) {
+            continue;
+        }
+        registerComponent(entry.second, [this, type]() {
+            const auto profiles = port_->getStreamProfileList(type);
+            std::shared_ptr<SensorBase> sensor;
+            if(type == OB_SENSOR_ACCEL_LEFT || type == OB_SENSOR_ACCEL_RIGHT) {
+                sensor = std::make_shared<AccelSensor>(this, port_, port_, false, type, profiles);
+            }
+            else {
+                sensor = std::make_shared<GyroSensor>(this, port_, port_, false, type, profiles);
+            }
+            sensor->enableTimestampAnomalyDetection(false);
+            return sensor;
+        });
+    }
+
     if(isDeviceInContainer(G435LeDevPids, vid, pid)) {
         registerComponent(OB_DEV_COMPONENT_CONFIDENCE_SENSOR, [this]() {
             auto sensor = std::make_shared<VideoSensor>(this, OB_SENSOR_CONFIDENCE, port_);

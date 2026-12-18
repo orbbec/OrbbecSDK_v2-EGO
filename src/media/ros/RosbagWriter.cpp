@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 #include "RosbagWriter.hpp"
+#include "stream/StreamIntrinsicsManager.hpp"
 
 #include <cstdio>
 
@@ -65,7 +66,7 @@ void RosWriter::writeFrame(const OBSensorType &sensorType, std::shared_ptr<const
         maxFrameTime_ = std::max(maxFrameTime_, curTime);
     }
 
-    if(sensorType == OB_SENSOR_GYRO || sensorType == OB_SENSOR_ACCEL) {
+    if(curFrame->is<GyroFrame>() || curFrame->is<AccelFrame>()) {
         writeImuFrame(sensorType, curFrame);
     }
     else if(sensorType == OB_SENSOR_MAG) {
@@ -94,7 +95,7 @@ void RosWriter::writeImuFrame(const OBSensorType &sensorType, std::shared_ptr<co
     sensor_msgs::ImuPtr                       imuMsg(new sensor_msgs::Imu());
     imuMsg->header.stamp = orbbecRosbag::Time(std::chrono::duration<double>(timestampUs).count());
     streamProfileMap_.insert({ sensorType, curFrame->getStreamProfile() });
-    if(sensorType == OB_SENSOR_ACCEL) {
+    if(curFrame->is<AccelFrame>()) {
         auto accelFrame               = curFrame->as<AccelFrame>();
         imuMsg->linear_acceleration.x = static_cast<double>(accelFrame->value().x);
         imuMsg->linear_acceleration.y = static_cast<double>(accelFrame->value().y);
@@ -299,10 +300,10 @@ void RosWriter::writeDeviceInfo(const std::shared_ptr<const DeviceInfo> &deviceI
 void RosWriter::writeStreamProfiles() {
     std::lock_guard<std::mutex> lock(writeMutex_);
     for(auto &it: streamProfileMap_) {
-        if(it.first == OB_SENSOR_GYRO) {
+        if(it.second->is<GyroStreamProfile>()) {
             writeGyroStreamProfile(it.second);
         }
-        else if(it.first == OB_SENSOR_ACCEL) {
+        else if(it.second->is<AccelStreamProfile>()) {
             writeAccelStreamProfile(it.second);
         }
         else if(it.first == OB_SENSOR_LIDAR) {
@@ -389,24 +390,22 @@ void RosWriter::writeAccelStreamProfile(const std::shared_ptr<const StreamProfil
     accelStreamInfoMsg->streamType          = static_cast<OBStreamType>(accelStreamProfile->getType());
     accelStreamInfoMsg->accelFullScaleRange = static_cast<OBAccelFullScaleRange>(accelStreamProfile->getFullScaleRange());
     accelStreamInfoMsg->accelSampleRate     = static_cast<OBAccelSampleRate>(accelStreamProfile->getSampleRate());
-    accelStreamInfoMsg->noiseDensity        = accelStreamProfile->getIntrinsic().noiseDensity;
-    accelStreamInfoMsg->referenceTemp       = accelStreamProfile->getIntrinsic().randomWalk;
-    accelStreamInfoMsg->referenceTemp       = accelStreamProfile->getIntrinsic().referenceTemp;
-    for(int i = 0; i < 3; i++) {
-        accelStreamInfoMsg->bias[i] = accelStreamProfile->getIntrinsic().bias[i];
+    if(StreamIntrinsicsManager::getInstance()->containsAccelStreamIntrinsics(accelStreamProfile)) {
+        const auto intrinsic = accelStreamProfile->getIntrinsic();
+        accelStreamInfoMsg->noiseDensity = intrinsic.noiseDensity;
+        accelStreamInfoMsg->randomWalk = intrinsic.randomWalk;
+        accelStreamInfoMsg->referenceTemp = intrinsic.referenceTemp;
+        for(int i = 0; i < 3; ++i) {
+            accelStreamInfoMsg->bias[i] = intrinsic.bias[i];
+            accelStreamInfoMsg->gravity[i] = intrinsic.gravity[i];
+        }
+        for(int i = 0; i < 9; ++i) {
+            accelStreamInfoMsg->scaleMisalignment[i] = intrinsic.scaleMisalignment[i];
+            accelStreamInfoMsg->tempSlope[i] = intrinsic.tempSlope[i];
+        }
     }
-    for(int i = 0; i < 3; i++) {
-        accelStreamInfoMsg->gravity[i] = accelStreamProfile->getIntrinsic().gravity[i];
-    }
-    for(int i = 0; i < 9; i++) {
-        accelStreamInfoMsg->scaleMisalignment[i] = accelStreamProfile->getIntrinsic().scaleMisalignment[i];
-    }
-    for(int i = 0; i < 9; i++) {
-        accelStreamInfoMsg->tempSlope[i] = accelStreamProfile->getIntrinsic().tempSlope[i];
-    }
-    OBExtrinsic extrinsic;
-    if(streamProfileMap_.count(OB_SENSOR_DEPTH)) {
-        extrinsic = streamProfile->getExtrinsicTo(streamProfileMap_.at(OB_SENSOR_DEPTH));
+    if(streamProfile->getType() == OB_STREAM_ACCEL && streamProfileMap_.count(OB_SENSOR_DEPTH)) {
+        const auto extrinsic = streamProfile->getExtrinsicTo(streamProfileMap_.at(OB_SENSOR_DEPTH));
         for(int i = 0; i < 9; i++) {
             accelStreamInfoMsg->rotationMatrix[i] = extrinsic.rot[i];
         }
@@ -429,17 +428,18 @@ void RosWriter::writeGyroStreamProfile(const std::shared_ptr<const StreamProfile
     gyroStreamInfoMsg->streamType         = static_cast<OBStreamType>(gyroStreamProfile->getType());
     gyroStreamInfoMsg->gyroFullScaleRange = static_cast<OBGyroFullScaleRange>(gyroStreamProfile->getFullScaleRange());
     gyroStreamInfoMsg->gyroSampleRate     = static_cast<OBGyroSampleRate>(gyroStreamProfile->getSampleRate());
-    gyroStreamInfoMsg->noiseDensity       = gyroStreamProfile->getIntrinsic().noiseDensity;
-    gyroStreamInfoMsg->referenceTemp      = gyroStreamProfile->getIntrinsic().randomWalk;
-    gyroStreamInfoMsg->referenceTemp      = gyroStreamProfile->getIntrinsic().referenceTemp;
-    for(int i = 0; i < 3; i++) {
-        gyroStreamInfoMsg->bias[i] = gyroStreamProfile->getIntrinsic().bias[i];
-    }
-    for(int i = 0; i < 9; i++) {
-        gyroStreamInfoMsg->scaleMisalignment[i] = gyroStreamProfile->getIntrinsic().scaleMisalignment[i];
-    }
-    for(int i = 0; i < 9; i++) {
-        gyroStreamInfoMsg->tempSlope[i] = gyroStreamProfile->getIntrinsic().tempSlope[i];
+    if(StreamIntrinsicsManager::getInstance()->containsGyroStreamIntrinsics(gyroStreamProfile)) {
+        const auto intrinsic = gyroStreamProfile->getIntrinsic();
+        gyroStreamInfoMsg->noiseDensity = intrinsic.noiseDensity;
+        gyroStreamInfoMsg->randomWalk = intrinsic.randomWalk;
+        gyroStreamInfoMsg->referenceTemp = intrinsic.referenceTemp;
+        for(int i = 0; i < 3; ++i) {
+            gyroStreamInfoMsg->bias[i] = intrinsic.bias[i];
+        }
+        for(int i = 0; i < 9; ++i) {
+            gyroStreamInfoMsg->scaleMisalignment[i] = intrinsic.scaleMisalignment[i];
+            gyroStreamInfoMsg->tempSlope[i] = intrinsic.tempSlope[i];
+        }
     }
     file_->write(strStreamProfile, gyroStreamInfoMsg->header.stamp, gyroStreamInfoMsg);
 }

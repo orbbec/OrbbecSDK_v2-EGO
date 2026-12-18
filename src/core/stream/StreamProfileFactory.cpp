@@ -18,9 +18,13 @@ std::shared_ptr<StreamProfile> createStreamProfile(OBStreamType streamType) {
 std::shared_ptr<StreamProfile> createStreamProfile(OBStreamType streamType, OBFormat frameFormat) {
     switch(streamType) {
     case OB_STREAM_ACCEL:
-        return createAccelStreamProfile(OB_ACCEL_FULL_SCALE_RANGE_ANY, OB_ACCEL_SAMPLE_RATE_ANY);
+    case OB_STREAM_ACCEL_LEFT:
+    case OB_STREAM_ACCEL_RIGHT:
+        return std::make_shared<AccelStreamProfile>(nullptr, OB_ACCEL_FULL_SCALE_RANGE_ANY, OB_ACCEL_SAMPLE_RATE_ANY, streamType);
     case OB_STREAM_GYRO:
-        return createGyroStreamProfile(OB_GYRO_FULL_SCALE_RANGE_ANY, OB_GYRO_SAMPLE_RATE_ANY);
+    case OB_STREAM_GYRO_LEFT:
+    case OB_STREAM_GYRO_RIGHT:
+        return std::make_shared<GyroStreamProfile>(nullptr, OB_GYRO_FULL_SCALE_RANGE_ANY, OB_GYRO_SAMPLE_RATE_ANY, streamType);
     case OB_STREAM_MAG:
         return createMagStreamProfile(OB_MAG_FULL_SCALE_RANGE_ANY, OB_MAG_SAMPLE_RATE_ANY);
     case OB_STREAM_MAG_ENCODER:
@@ -146,7 +150,8 @@ std::shared_ptr<const StreamProfile> getStreamProfileFromEnvConfig(const std::st
     auto nodePath = nodePathName + utils::obSensorToStr(sensorType);
     nodePath      = utils::string::removeSpace(nodePath);
 
-    if(sensorType == OB_SENSOR_ACCEL || sensorType == OB_SENSOR_GYRO || sensorType == OB_SENSOR_MAG || sensorType == OB_SENSOR_LIDAR) {
+    if(sensorType == OB_SENSOR_ACCEL || sensorType == OB_SENSOR_GYRO || sensorType == OB_SENSOR_ACCEL_LEFT || sensorType == OB_SENSOR_ACCEL_RIGHT
+       || sensorType == OB_SENSOR_GYRO_LEFT || sensorType == OB_SENSOR_GYRO_RIGHT || sensorType == OB_SENSOR_MAG || sensorType == OB_SENSOR_LIDAR) {
         return nullptr;  // todo: implement it
     }
 

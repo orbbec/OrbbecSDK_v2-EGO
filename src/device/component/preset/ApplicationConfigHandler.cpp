@@ -227,7 +227,7 @@ std::shared_ptr<const StreamProfile> findProfile(IDevice *owner, OBSensorType se
     auto sensor = owner->getSensor(sensorType);
     auto list   = sensor->getStreamProfileList();
 
-    if(sensorType == OB_SENSOR_ACCEL) {
+    if(sensorType == OB_SENSOR_ACCEL || sensorType == OB_SENSOR_ACCEL_LEFT || sensorType == OB_SENSOR_ACCEL_RIGHT) {
         if(!profileJson.isMember(kSampleRate) || !profileJson.isMember(kFullScaleRange)) {
             return nullptr;
         }
@@ -237,7 +237,7 @@ std::shared_ptr<const StreamProfile> findProfile(IDevice *owner, OBSensorType se
         auto matchedProfileList = matchAccelStreamProfile(list, range, sampleRate);
         return matchedProfileList.empty() ? nullptr : matchedProfileList[0];
     }
-    else if(sensorType == OB_SENSOR_GYRO) {
+    else if(sensorType == OB_SENSOR_GYRO || sensorType == OB_SENSOR_GYRO_LEFT || sensorType == OB_SENSOR_GYRO_RIGHT) {
         if(!profileJson.isMember(kSampleRate) || !profileJson.isMember(kFullScaleRange)) {
             return nullptr;
         }
@@ -384,7 +384,9 @@ void applyApplicationConfigJsonV1(ApplicationConfig &config, IDevice *owner, con
             if(!profileJson.isObject()) {
                 THROW_INVALID_PARAM_EXCEPTION("Node type mismatch in " + context + ": " + std::string(kProfile));
             }
-            if(sensorType == OB_SENSOR_ACCEL || sensorType == OB_SENSOR_GYRO || sensorType == OB_SENSOR_MAG) {
+            if(sensorType == OB_SENSOR_ACCEL || sensorType == OB_SENSOR_GYRO || sensorType == OB_SENSOR_MAG
+               || sensorType == OB_SENSOR_ACCEL_LEFT || sensorType == OB_SENSOR_ACCEL_RIGHT
+               || sensorType == OB_SENSOR_GYRO_LEFT || sensorType == OB_SENSOR_GYRO_RIGHT) {
                 requireRequiredFields(profileJson, kImuProfileFields, context + " profile");
             }
             else if(ob_is_video_sensor_type(sensorType)) {

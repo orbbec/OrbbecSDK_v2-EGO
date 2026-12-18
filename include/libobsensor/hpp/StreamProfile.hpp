@@ -538,8 +538,12 @@ template <typename T> bool StreamProfile::is() const {
     case OB_STREAM_CONFIDENCE:
         return typeid(T) == typeid(VideoStreamProfile);
     case OB_STREAM_ACCEL:
+    case OB_STREAM_ACCEL_LEFT:
+    case OB_STREAM_ACCEL_RIGHT:
         return typeid(T) == typeid(AccelStreamProfile);
     case OB_STREAM_GYRO:
+    case OB_STREAM_GYRO_LEFT:
+    case OB_STREAM_GYRO_RIGHT:
         return typeid(T) == typeid(GyroStreamProfile);
     case OB_STREAM_MAG:
         return typeid(T) == typeid(MagStreamProfile);
@@ -580,8 +584,12 @@ public:
         case OB_STREAM_CONFIDENCE:
             return std::make_shared<VideoStreamProfile>(impl);
         case OB_STREAM_ACCEL:
+        case OB_STREAM_ACCEL_LEFT:
+        case OB_STREAM_ACCEL_RIGHT:
             return std::make_shared<AccelStreamProfile>(impl);
         case OB_STREAM_GYRO:
+        case OB_STREAM_GYRO_LEFT:
+        case OB_STREAM_GYRO_RIGHT:
             return std::make_shared<GyroStreamProfile>(impl);
         case OB_STREAM_MAG:
             return std::make_shared<MagStreamProfile>(impl);

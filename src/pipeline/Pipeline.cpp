@@ -180,7 +180,7 @@ std::shared_ptr<Config> Pipeline::checkAndSetConfig(std::shared_ptr<const Config
             THROW_INVALID_PARAM_EXCEPTION(utils::string::to_string() << "No matched sensor found for:" << sensorType);
         }
         auto sensorSpList = sensor->getStreamProfileList();
-        if(sensorType == OB_SENSOR_ACCEL) {
+        if(sp->is<AccelStreamProfile>()) {
             auto profile            = sp->as<AccelStreamProfile>();
             auto matchedProfileList = matchAccelStreamProfile(sensorSpList, profile->getFullScaleRange(), profile->getSampleRate());
             if(matchedProfileList.empty()) {
@@ -188,7 +188,7 @@ std::shared_ptr<Config> Pipeline::checkAndSetConfig(std::shared_ptr<const Config
             }
             config->enableStream(matchedProfileList.front());
         }
-        else if(sensorType == OB_SENSOR_GYRO) {
+        else if(sp->is<GyroStreamProfile>()) {
             auto profile            = sp->as<GyroStreamProfile>();
             auto matchedProfileList = matchGyroStreamProfile(sensorSpList, profile->getFullScaleRange(), profile->getSampleRate());
             if(matchedProfileList.empty()) {
@@ -546,10 +546,8 @@ OBCalibrationParam Pipeline::getCalibrationParam(std::shared_ptr<Config> cfg) {
     // convert stream profile on config to real stream profile on sensors
     auto config = checkAndSetConfig(cfg);
 
-    memset(calibrationParam.intrinsics, 0, sizeof(OBCameraIntrinsic) * OB_SENSOR_TYPE_COUNT);
-    memset(calibrationParam.distortion, 0, sizeof(OBCameraDistortion) * OB_SENSOR_TYPE_COUNT);
-    for(int i = 0; i < OB_SENSOR_TYPE_COUNT; i++) {
-        for(int j = 0; j < OB_SENSOR_TYPE_COUNT; j++) {
+    for(int i = 0; i < OB_CALIBRATION_PARAM_SENSOR_COUNT; i++) {
+        for(int j = 0; j < OB_CALIBRATION_PARAM_SENSOR_COUNT; j++) {
             float rot[9] = { 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f };
             memset(calibrationParam.extrinsics[i][j].trans, 0, sizeof(float) * 3);
             memcpy(calibrationParam.extrinsics[i][j].rot, rot, sizeof(float) * 9);
@@ -557,16 +555,12 @@ OBCalibrationParam Pipeline::getCalibrationParam(std::shared_ptr<Config> cfg) {
     }
 
     // Intrinsic (cameras only)
-    for(int i = 0; i < OB_SENSOR_TYPE_COUNT; i++) {
+    for(int i = 0; i < OB_CALIBRATION_PARAM_SENSOR_COUNT; i++) {
         auto sensorType = static_cast<OBSensorType>(i);
         if(!device_->isSensorExists(sensorType)) {
             continue;
         }
         auto streamType = utils::mapSensorTypeToStreamType(sensorType);
-        if(streamType == OB_STREAM_ACCEL || streamType == OB_STREAM_GYRO || streamType == OB_STREAM_LIDAR) {
-            continue;
-        }
-
         auto streamProfile = config->getEnabledStreamProfile(streamType);
         if(!streamProfile) {
             auto sensor = device_->getSensor(sensorType);
@@ -576,6 +570,9 @@ OBCalibrationParam Pipeline::getCalibrationParam(std::shared_ptr<Config> cfg) {
             }
             streamProfile = spList.front();
         }
+        if(!streamProfile->is<VideoStreamProfile>()) {
+            continue;
+        }
         auto intrinsic  = streamProfile->as<VideoStreamProfile>()->getIntrinsic();
         auto distortion = streamProfile->as<VideoStreamProfile>()->getDistortion();
         memcpy(&calibrationParam.intrinsics[sensorType], &intrinsic, sizeof(OBCameraIntrinsic));
@@ -583,8 +580,8 @@ OBCalibrationParam Pipeline::getCalibrationParam(std::shared_ptr<Config> cfg) {
     }
 
     // Extrinsic
-    for(int source = 0; source < OB_SENSOR_TYPE_COUNT; source++) {
-        for(int target = 0; target < OB_SENSOR_TYPE_COUNT; target++) {
+    for(int source = 0; source < OB_CALIBRATION_PARAM_SENSOR_COUNT; source++) {
+        for(int target = 0; target < OB_CALIBRATION_PARAM_SENSOR_COUNT; target++) {
             if(source == target) {
                 continue;
             }

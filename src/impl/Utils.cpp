@@ -11,6 +11,12 @@
 #include "ImplTypes.hpp"
 #include "utils/PointCloudSaveUtil.hpp"
 
+namespace {
+bool isCalibrationSlot(OBSensorType type) {
+    return static_cast<unsigned>(type) < static_cast<unsigned>(OB_CALIBRATION_PARAM_SENSOR_COUNT);
+}
+}
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -18,6 +24,9 @@ extern "C" {
 bool ob_calibration_3d_to_3d(const ob_calibration_param calibration_param, const ob_point3f source_point3f, const ob_sensor_type source_sensor_type,
                              const ob_sensor_type target_sensor_type, ob_point3f *target_point3f, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(target_point3f);
+    if(!isCalibrationSlot(source_sensor_type) || !isCalibrationSlot(target_sensor_type)) {
+        return false;
+    }
     // If the source and target are the same, no transformation is needed
     if(target_sensor_type == source_sensor_type) {
         *target_point3f = source_point3f;
@@ -40,6 +49,9 @@ bool ob_calibration_2d_to_3d(const ob_calibration_param calibration_param, const
                              const ob_sensor_type source_sensor_type, const ob_sensor_type target_sensor_type, ob_point3f *target_point3f,
                              ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(target_point3f);
+    if(!isCalibrationSlot(source_sensor_type) || !isCalibrationSlot(target_sensor_type)) {
+        return false;
+    }
     OBExtrinsic       extrinsic;
     OBCameraIntrinsic sourceIntrinsic;
     memcpy(&extrinsic, &calibration_param.extrinsics[source_sensor_type][target_sensor_type], sizeof(OBExtrinsic));
@@ -68,6 +80,9 @@ HANDLE_EXCEPTIONS_AND_RETURN(false, source_point2f, source_depth_pixel_value, so
 bool ob_calibration_3d_to_2d(const ob_calibration_param calibration_param, const ob_point3f source_point3f, const ob_sensor_type source_sensor_type,
                              const ob_sensor_type target_sensor_type, ob_point2f *target_point2f, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(target_point2f);
+    if(!isCalibrationSlot(source_sensor_type) || !isCalibrationSlot(target_sensor_type)) {
+        return false;
+    }
     OBExtrinsic        extrinsic;
     OBCameraIntrinsic  sourceIntrinsic;
     OBCameraDistortion depthDistortion;
@@ -101,6 +116,9 @@ bool ob_calibration_2d_to_2d(const ob_calibration_param calibration_param, const
                              const ob_sensor_type source_sensor_type, const ob_sensor_type target_sensor_type, ob_point2f *target_point2f,
                              ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(target_point2f);
+    if(!isCalibrationSlot(source_sensor_type) || !isCalibrationSlot(target_sensor_type)) {
+        return false;
+    }
     OBExtrinsic        extrinsic;
     OBCameraIntrinsic  sourceIntrinsic;
     OBCameraIntrinsic  targetIntrinsic;

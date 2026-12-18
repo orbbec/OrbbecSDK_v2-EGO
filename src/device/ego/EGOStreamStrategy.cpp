@@ -158,7 +158,16 @@ void EGOStreamStrategy::validateRecordingProfile(const std::shared_ptr<const Str
         return;
     }
 
-    auto sameSensor = [sensorType](const OBInternalStreamProfile &item) { return item.sensorType == static_cast<uint16_t>(sensorType); };
+    auto legacyImuType = sensorType;
+    if(sensorType == OB_SENSOR_ACCEL_LEFT || sensorType == OB_SENSOR_ACCEL_RIGHT) {
+        legacyImuType = OB_SENSOR_ACCEL;
+    }
+    else if(sensorType == OB_SENSOR_GYRO_LEFT || sensorType == OB_SENSOR_GYRO_RIGHT) {
+        legacyImuType = OB_SENSOR_GYRO;
+    }
+    auto sameSensor = [sensorType, legacyImuType](const OBInternalStreamProfile &item) {
+        return item.sensorType == static_cast<uint16_t>(sensorType) || item.sensorType == static_cast<uint16_t>(legacyImuType);
+    };
     if(std::none_of(recordingProfiles.begin(), recordingProfiles.end(), sameSensor)) {
         // This sensor is not participating in the current SD recording and can be opened normally.
         return;

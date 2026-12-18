@@ -56,7 +56,8 @@ std::shared_ptr<Frame> FrameFactory::createFrameFromOtherFrame(std::shared_ptr<c
 }
 
 std::shared_ptr<Frame> FrameFactory::createVideoFrame(OBFrameType frameType, OBFormat frameFormat, uint32_t width, uint32_t height, uint32_t strideBytes) {
-    if(frameType == OB_FRAME_UNKNOWN || frameType == OB_FRAME_ACCEL || frameType == OB_FRAME_GYRO || frameType == OB_FRAME_MAG
+    if(frameType == OB_FRAME_UNKNOWN || frameType == OB_FRAME_ACCEL || frameType == OB_FRAME_ACCEL_LEFT || frameType == OB_FRAME_ACCEL_RIGHT
+       || frameType == OB_FRAME_GYRO || frameType == OB_FRAME_GYRO_LEFT || frameType == OB_FRAME_GYRO_RIGHT || frameType == OB_FRAME_MAG
        || frameType == OB_FRAME_MAG_ENCODER || frameType == OB_FRAME_SET || frameType == OB_FRAME_LIDAR_POINTS) {
         THROW_INVALID_PARAM_EXCEPTION("Invalid frame type for video frame.");
     }
@@ -101,12 +102,16 @@ std::shared_ptr<Frame> FrameFactory::createFrameFromUserBuffer(OBFrameType frame
     case OB_FRAME_CONFIDENCE:
         return createVideoFrameFromUserBuffer(frameType, format, 0, 0, 0, buffer, bufferSize, bufferReclaimFunc);
     case OB_FRAME_ACCEL:
-        frame = std::make_shared<AccelFrame>(buffer, bufferSize, bufferReclaimFunc);
-        sp    = StreamProfileFactory::createAccelStreamProfile(OB_ACCEL_FS_2g, OB_SAMPLE_RATE_1_5625_HZ);
+    case OB_FRAME_ACCEL_LEFT:
+    case OB_FRAME_ACCEL_RIGHT:
+        frame = std::make_shared<AccelFrame>(buffer, bufferSize, bufferReclaimFunc, frameType);
+        sp = std::make_shared<AccelStreamProfile>(nullptr, OB_ACCEL_FS_2g, OB_SAMPLE_RATE_1_5625_HZ, utils::mapFrameTypeToStreamType(frameType));
         break;
     case OB_FRAME_GYRO:
-        frame = std::make_shared<GyroFrame>(buffer, bufferSize, bufferReclaimFunc);
-        sp    = StreamProfileFactory::createGyroStreamProfile(OB_GYRO_FS_16dps, OB_SAMPLE_RATE_1_5625_HZ);
+    case OB_FRAME_GYRO_LEFT:
+    case OB_FRAME_GYRO_RIGHT:
+        frame = std::make_shared<GyroFrame>(buffer, bufferSize, bufferReclaimFunc, frameType);
+        sp = std::make_shared<GyroStreamProfile>(nullptr, OB_GYRO_FS_16dps, OB_SAMPLE_RATE_1_5625_HZ, utils::mapFrameTypeToStreamType(frameType));
         break;
     case OB_FRAME_MAG:
         frame = std::make_shared<MagFrame>(buffer, bufferSize, bufferReclaimFunc);
@@ -149,10 +154,14 @@ std::shared_ptr<Frame> FrameFactory::createFrameFromUserBuffer(OBFrameType frame
         sp = StreamProfileFactory::createVideoStreamProfile(utils::mapFrameTypeToStreamType(frameType), format, 0, 0, 0);
         break;
     case OB_FRAME_ACCEL:
-        sp = StreamProfileFactory::createAccelStreamProfile(OB_ACCEL_FS_2g, OB_SAMPLE_RATE_1_5625_HZ);
+    case OB_FRAME_ACCEL_LEFT:
+    case OB_FRAME_ACCEL_RIGHT:
+        sp = std::make_shared<AccelStreamProfile>(nullptr, OB_ACCEL_FS_2g, OB_SAMPLE_RATE_1_5625_HZ, utils::mapFrameTypeToStreamType(frameType));
         break;
     case OB_FRAME_GYRO:
-        sp = StreamProfileFactory::createGyroStreamProfile(OB_GYRO_FS_16dps, OB_SAMPLE_RATE_1_5625_HZ);
+    case OB_FRAME_GYRO_LEFT:
+    case OB_FRAME_GYRO_RIGHT:
+        sp = std::make_shared<GyroStreamProfile>(nullptr, OB_GYRO_FS_16dps, OB_SAMPLE_RATE_1_5625_HZ, utils::mapFrameTypeToStreamType(frameType));
         break;
     case OB_FRAME_MAG:
         sp = StreamProfileFactory::createMagStreamProfile(OB_MAG_FS_4G, OB_SAMPLE_RATE_1_5625_HZ);
