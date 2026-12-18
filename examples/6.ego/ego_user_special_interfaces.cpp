@@ -89,6 +89,8 @@ void printCommands(bool interactive = false) {
                  "  get-quality-inspection          Read the current quality inspection state.\n"
                  "  set-wifi-enabled <on|off>       Enable or disable device-side Wi-Fi and verify it by reading it back.\n"
                  "  get-wifi-enabled               Read the device-side Wi-Fi enable state.\n"
+                 "  get-audio-volume              Read the EGO speaker volume property (305) and its range.\n"
+                 "  set-audio-volume <db>          Set speaker volume in dB and verify it by reading it back.\n"
                  "  set-unified-storage <on|off>   Enable or disable unified storage of SD-card recording files and verify it.\n"
                  "  get-unified-storage             Read the unified SD-card recording storage state.\n"
                  "  schedule-after-ms <delay-ms>    Schedule exposure after a positive delay using the host clock.\n"
@@ -148,6 +150,19 @@ uint64_t parseUnsigned(const std::string &value) {
         throw std::invalid_argument("Expected a non-negative integer");
     }
     return std::stoull(value);
+}
+
+int32_t parseInt32(const std::string &value) {
+    if(value.empty()) {
+        throw std::invalid_argument("Expected a signed 32-bit integer");
+    }
+    size_t parsed = 0;
+    const auto signedValue = std::stoll(value, &parsed);
+    if(parsed != value.size() || signedValue < (std::numeric_limits<int32_t>::min)()
+       || signedValue > (std::numeric_limits<int32_t>::max)()) {
+        throw std::invalid_argument("Expected a signed 32-bit integer");
+    }
+    return static_cast<int32_t>(signedValue);
 }
 
 std::shared_ptr<ob::Device> openDevice(const ob::Context &context, const std::string &transport, const char *address) {
@@ -352,9 +367,38 @@ void runUnifiedStorageCommand(const ob::DataAcquisitionDevice &device, const cha
     std::cout << "Unified SD-card recording storage: " << (current ? "on" : "off") << '\n';
 }
 
+void runAudioVolumeCommand(const ob::DataAcquisitionDevice &device, const char *input) {
+    constexpr auto property = OB_PROP_DEVICE_AUDIO_OUTPUT_VOLUME_INT;
+    if(!device.isPropertySupported(property, OB_PERMISSION_READ)
+       || (input && !device.isPropertySupported(property, OB_PERMISSION_WRITE))) {
+        throw std::runtime_error("Audio output volume property 305 is unavailable on this device or firmware");
+    }
+
+    const auto range = device.getIntPropertyRange(property);
+    int32_t requested = 0;
+    if(input) {
+        requested = parseInt32(input);
+        if(requested < range.min || requested > range.max
+           || (range.step > 0 && (requested - range.min) % range.step != 0)) {
+            throw std::out_of_range("Audio volume must be within " + std::to_string(range.min) + " ~ "
+                                    + std::to_string(range.max) + " dB, step " + std::to_string(range.step));
+        }
+        device.setIntProperty(property, requested);
+    }
+
+    const auto current = device.getIntProperty(property);
+    if(input && current != requested) {
+        throw std::runtime_error("Audio output volume read-back mismatch: requested " + std::to_string(requested)
+                                 + ", got " + std::to_string(current));
+    }
+    std::cout << (input ? "Verified" : "Current") << " audio output volume: " << current
+              << " dB (range: " << range.min << " ~ " << range.max << ", step " << range.step << ")\n";
+}
+
 void validateCommand(const std::string &command, const char *input) {
     const bool readsOnly = command == "get-ip" || command == "get-interval" || command == "get-sync-mode"
                            || command == "get-voice-prompt-language" || command == "get-quality-inspection" || command == "get-wifi-enabled"
+                           || command == "get-audio-volume"
                            || command == "get-unified-storage"
                            || command == "get-utc-tsf-anchor"
                            || command == "get-device-model-type"
@@ -362,6 +406,7 @@ void validateCommand(const std::string &command, const char *input) {
     const bool needsValue = command == "set-ip" || command == "set-interval" || command == "set-sync-mode" || command == "set-voice-prompt-language"
                             || command == "schedule-after-ms" || command == "schedule-at-us" || command == "set-quality-inspection"
                             || command == "set-wifi-enabled"
+                            || command == "set-audio-volume"
                             || command == "set-unified-storage"
                             || command == "set-time-sync-mode";
     if(!readsOnly && !needsValue) {
@@ -436,6 +481,9 @@ void runCommand(const ob::DataAcquisitionDevice &device, const std::string &comm
     }
     else if(command == "get-wifi-enabled" || command == "set-wifi-enabled") {
         runWifiEnabledCommand(device, input);
+    }
+    else if(command == "get-audio-volume" || command == "set-audio-volume") {
+        runAudioVolumeCommand(device, input);
     }
     else if(command == "get-unified-storage" || command == "set-unified-storage") {
         runUnifiedStorageCommand(device, input);
