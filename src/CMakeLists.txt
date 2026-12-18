@@ -79,7 +79,7 @@ if(OB_BUILD_OMNIBLE AND TARGET ob::omnible)
         elseif(APPLE)
             set_property(TARGET ${OB_SDK_LIB_NAME} APPEND_STRING PROPERTY LINK_FLAGS
                 " -Wl,-force_load,$<TARGET_FILE:OmniBle>")
-        elseif(UNIX)
+        elseif(ANDROID OR UNIX)
             set_property(TARGET ${OB_SDK_LIB_NAME} APPEND_STRING PROPERTY LINK_FLAGS
                 " -Wl,--whole-archive,$<TARGET_FILE:OmniBle>,--no-whole-archive")
         endif()
@@ -87,7 +87,7 @@ if(OB_BUILD_OMNIBLE AND TARGET ob::omnible)
         target_link_options(${OB_SDK_LIB_NAME} PRIVATE "/WHOLEARCHIVE:$<TARGET_FILE:OmniBle>")
     elseif(APPLE)
         target_link_options(${OB_SDK_LIB_NAME} PRIVATE "-Wl,-force_load,$<TARGET_FILE:OmniBle>")
-    elseif(UNIX)
+    elseif(ANDROID OR UNIX)
         target_link_options(${OB_SDK_LIB_NAME} PRIVATE
             "-Wl,--whole-archive,$<TARGET_FILE:OmniBle>,--no-whole-archive")
     endif()
