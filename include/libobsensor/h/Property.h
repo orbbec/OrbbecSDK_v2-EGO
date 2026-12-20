@@ -916,6 +916,9 @@ typedef enum {
     /** @brief Device time synchronization mode, an @ref ob_time_sync_mode value. Read and write. */
     OB_PROP_TIME_SYNC_MODE_INT = 320,
 
+    /** @brief IMU-camera time shift alignment mode. Read and write. */
+    OB_PROP_IMU_CAMERA_TIME_SHIFT_ALIGN_MODE_INT = 327,
+
     /**
      * @brief Enable or disable the device-side Wi-Fi function.
      *

@@ -247,7 +247,7 @@ void UMIFingerNetDevice::initSensorList() {
 
                 auto videoFrameTimestampCalculator = std::make_shared<FrameTimestampCalculatorBaseDeviceTime>(this, deviceTimeFreq_, colorFrameTimeFreq_);
                 sensor->setFrameTimestampCalculator(videoFrameTimestampCalculator);
-                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, colorFrameTimeFreq_));
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, this->colorFrameTimeFreq_));
 
                 auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_COLOR_FRAME_PROCESSOR, false);
                 if(frameProcessor) {
@@ -290,7 +290,7 @@ void UMIFingerNetDevice::initSensorList() {
 
                 auto videoFrameTimestampCalculator = std::make_shared<FrameTimestampCalculatorBaseDeviceTime>(this, deviceTimeFreq_, colorFrameTimeFreq_);
                 sensor->setFrameTimestampCalculator(videoFrameTimestampCalculator);
-                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, colorFrameTimeFreq_));
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, this->colorFrameTimeFreq_));
 
                 auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_LEFT_IR_FRAME_PROCESSOR, false);
                 if(frameProcessor) {
@@ -333,7 +333,7 @@ void UMIFingerNetDevice::initSensorList() {
 
                 auto videoFrameTimestampCalculator = std::make_shared<FrameTimestampCalculatorBaseDeviceTime>(this, deviceTimeFreq_, colorFrameTimeFreq_);
                 sensor->setFrameTimestampCalculator(videoFrameTimestampCalculator);
-                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, colorFrameTimeFreq_));
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, this->colorFrameTimeFreq_));
 
                 auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_RIGHT_IR_FRAME_PROCESSOR, false);
                 if(frameProcessor) {
@@ -428,7 +428,7 @@ void UMIFingerNetDevice::initSensorList() {
 
                 sensor->enableTimestampAnomalyDetection(false);
 
-                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, frameTimeFreq_));
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, colorFrameTimeFreq_));
 
                 initSensorStreamProfile(sensor);
                 return sensor;
@@ -446,7 +446,7 @@ void UMIFingerNetDevice::initSensorList() {
 
                 sensor->enableTimestampAnomalyDetection(false);
 
-                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, frameTimeFreq_));
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, colorFrameTimeFreq_));
 
                 initSensorStreamProfile(sensor);
                 return sensor;
@@ -472,7 +472,7 @@ void UMIFingerNetDevice::initSensorList() {
 
                 sensor->enableTimestampAnomalyDetection(false);
 
-                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, frameTimeFreq_));
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, colorFrameTimeFreq_));
 
                 initSensorStreamProfile(sensor);
                 return sensor;
@@ -591,6 +591,7 @@ void UMIFingerNetDevice::initProperties() {
     propertyServer->registerProperty(OB_PROP_NTP_SERVER_IP, "rw", "rw", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_PROP_NTP_SYNC_INTERVAL_SEC_INT, "rw", "rw", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_PROP_TIME_SYNC_MODE_INT, "rw", "rw", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_PROP_IMU_CAMERA_TIME_SHIFT_ALIGN_MODE_INT, "rw", "rw", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, "w", "w", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_STRUCT_SCHEDULED_I_FRAME_REQUEST_TIME, "w", "w", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_STRUCT_UTC_TSF_ANCHOR, "r", "r", vendorPropertyAccessor);
