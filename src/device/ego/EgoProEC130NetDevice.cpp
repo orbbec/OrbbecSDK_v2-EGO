@@ -31,6 +31,7 @@
 #include "component/custommetadata/CustomMetadataManager.hpp"
 #include "component/timezone/HostTimeInfoManager.hpp"
 #include "common/DeviceSeriesInfo.hpp"
+#include "timestamp/GlobalTimestampFitter.hpp"
 
 #include "FilterFactory.hpp"
 #include "publicfilters/IMUCorrector.hpp"
@@ -119,6 +120,9 @@ void EgoProEC130NetDevice::init() {
     registerComponent(OB_DEV_COMPONENT_HOST_TIME_INFO_MANAGER, hostTimeInfoManager);
     BEGIN_TRY_EXECUTE({ hostTimeInfoManager->setHostTimeInfoToDevice(); })
     CATCH_EXCEPTION_AND_EXECUTE({ LOG_WARN("Failed to initialize host time information for EGO Pro network device"); })
+
+    auto globalTimestampFilter = std::make_shared<GlobalTimestampFitter>(this, deviceTimeFreq_);
+    registerComponent(OB_DEV_COMPONENT_GLOBAL_TIMESTAMP_FILTER, globalTimestampFilter);
 
     auto propertyServer         = getPropertyServer();
     auto vendorPropertyAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
@@ -222,6 +226,7 @@ void EgoProEC130NetDevice::initSensorList() {
 
                 auto videoFrameTimestampCalculator = std::make_shared<FrameTimestampCalculatorBaseDeviceTime>(this, deviceTimeFreq_, colorFrameTimeFreq_);
                 sensor->setFrameTimestampCalculator(videoFrameTimestampCalculator);
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, colorFrameTimeFreq_));
 
                 auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_LEFT_COLOR_FRAME_PROCESSOR, false);
                 if(frameProcessor) {
@@ -264,6 +269,7 @@ void EgoProEC130NetDevice::initSensorList() {
 
                 auto videoFrameTimestampCalculator = std::make_shared<FrameTimestampCalculatorBaseDeviceTime>(this, deviceTimeFreq_, colorFrameTimeFreq_);
                 sensor->setFrameTimestampCalculator(videoFrameTimestampCalculator);
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, colorFrameTimeFreq_));
 
                 auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_RIGHT_COLOR_FRAME_PROCESSOR, false);
                 if(frameProcessor) {
@@ -308,6 +314,7 @@ void EgoProEC130NetDevice::initSensorList() {
 
                 auto videoFrameTimestampCalculator = std::make_shared<FrameTimestampCalculatorBaseDeviceTime>(this, deviceTimeFreq_, colorFrameTimeFreq_);
                 sensor->setFrameTimestampCalculator(videoFrameTimestampCalculator);
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, colorFrameTimeFreq_));
 
                 auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_SIDE_LEFT_COLOR_FRAME_PROCESSOR, false);
                 if(frameProcessor) {
@@ -352,6 +359,7 @@ void EgoProEC130NetDevice::initSensorList() {
 
                 auto videoFrameTimestampCalculator = std::make_shared<FrameTimestampCalculatorBaseDeviceTime>(this, deviceTimeFreq_, colorFrameTimeFreq_);
                 sensor->setFrameTimestampCalculator(videoFrameTimestampCalculator);
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, colorFrameTimeFreq_));
 
                 auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_SIDE_RIGHT_COLOR_FRAME_PROCESSOR, false);
                 if(frameProcessor) {
@@ -393,6 +401,7 @@ void EgoProEC130NetDevice::initSensorList() {
                 // Use the device time and color frame time frequency to calculate frame timestamps.
                 auto frameTimestampCalculator = std::make_shared<FrameTimestampCalculatorBaseDeviceTime>(this, deviceTimeFreq_, colorFrameTimeFreq_);
                 sensor->setFrameTimestampCalculator(frameTimestampCalculator);
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, colorFrameTimeFreq_));
 
                 return sensor;
             },

@@ -31,6 +31,7 @@
 #include "component/timezone/HostTimeInfoManager.hpp"
 #include "component/httpfileservice/HttpFileServiceManager.hpp"
 #include "component/httpfileservice/SdcardMultipartUploadPort.hpp"
+#include "timestamp/GlobalTimestampFitter.hpp"
 
 #include "FilterFactory.hpp"
 #include "publicfilters/IMUCorrector.hpp"
@@ -173,6 +174,9 @@ void WristNetDevice::init() {
     })
     CATCH_EXCEPTION_AND_EXECUTE({ LOG_WARN("Failed to initialize host time information for Wrist network device"); })
 
+    auto globalTimestampFilter = std::make_shared<GlobalTimestampFitter>(this, deviceTimeFreq_);
+    registerComponent(OB_DEV_COMPONENT_GLOBAL_TIMESTAMP_FILTER, globalTimestampFilter);
+
     {
         auto propertyServer         = getPropertyServer();
         auto vendorPropertyAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
@@ -293,6 +297,7 @@ void WristNetDevice::initSensorList() {
 
                 auto videoFrameTimestampCalculator = std::make_shared<FrameTimestampCalculatorBaseDeviceTime>(this, deviceTimeFreq_, colorFrameTimeFreq_);
                 sensor->setFrameTimestampCalculator(videoFrameTimestampCalculator);
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, colorFrameTimeFreq_));
 
                 auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_COLOR_FRAME_PROCESSOR, false);
                 if(frameProcessor) {

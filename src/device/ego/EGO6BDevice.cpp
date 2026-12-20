@@ -42,6 +42,7 @@
 #include "timestamp/DeviceClockSynchronizer.hpp"
 #include "syncconfig/DeviceSyncConfigurator.hpp"
 #include "timestamp/FrameTimestampCalculator.hpp"
+#include "timestamp/GlobalTimestampFitter.hpp"
 #include "usb/uvc/UvcDevicePort.hpp"
 #include "utils/PublicTypeHelper.hpp"
 #include "utils/Utils.hpp"
@@ -142,6 +143,9 @@ void EGO6BDevice::init() {
     BEGIN_TRY_EXECUTE({ hostTimeInfoManager->setHostTimeInfoToDevice(); })
     CATCH_EXCEPTION_AND_EXECUTE({ LOG_WARN("Failed to initialize host time information for EGO6B device"); })
 
+    auto globalTimestampFilter = std::make_shared<GlobalTimestampFitter>(this, deviceTimeFreq_);
+    registerComponent(OB_DEV_COMPONENT_GLOBAL_TIMESTAMP_FILTER, globalTimestampFilter);
+
     auto propertyServer = getPropertyServer();
     auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR);
     propertyServer->registerProperty(OB_STRUCT_DEVICE_MODEL_TYPE, "r", "r", vendorAccessor.get());
@@ -217,6 +221,7 @@ void EGO6BDevice::initSensorList() {
                                                        { FormatFilterPolicy::REMOVE, OB_FORMAT_BGR, OB_FORMAT_ANY, nullptr },
                                                        { FormatFilterPolicy::REMOVE, OB_FORMAT_BGRA, OB_FORMAT_ANY, nullptr } });
                     sensor->setFrameTimestampCalculator(std::make_shared<FrameTimestampCalculatorOverUvcSCR>(this, frameTimeFreq_));
+                    sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, frameTimeFreq_));
                     if(auto processor = getComponentT<FrameProcessor>(processorComponent, false)) {
                         sensor->setFrameProcessor(processor.get());
                     }
@@ -267,6 +272,7 @@ void EGO6BDevice::initSensorList() {
                 auto sensor = std::make_shared<EGO6BDepthSensor>(this, getSourcePort(depthPort));
                 sensor->enableTimestampAnomalyDetection(false);
                 sensor->setFrameTimestampCalculator(std::make_shared<FrameTimestampCalculatorOverUvcSCR>(this, frameTimeFreq_));
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, frameTimeFreq_));
 
                 bool hardwareD2D = true;
                 BEGIN_TRY_EXECUTE({ hardwareD2D = getPropertyServer()->getPropertyValueT<bool>(OB_PROP_DISPARITY_TO_DEPTH_BOOL); })
@@ -354,6 +360,7 @@ void EGO6BDevice::initSensorList() {
                 else {
                     sensor = std::make_shared<GyroSensor>(this, port, streamer.get(), true, type);
                 }
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, frameTimeFreq_));
                 sensor->enableTimestampAnomalyDetection(false);
                 initSensorStreamProfile(sensor);
                 return sensor;
@@ -368,6 +375,7 @@ void EGO6BDevice::initSensorList() {
             auto sensor   = std::make_shared<MagSensor>(this, getSourcePort(imuPort), streamer.get(), true);
             sensor->enableTimestampAnomalyDetection(false);
             sensor->setFrameTimestampCalculator(std::make_shared<FrameTimestampCalculatorDirectly>(this, frameTimeFreq_));
+            sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, frameTimeFreq_));
             initSensorStreamProfile(sensor);
             return sensor;
         }, true);

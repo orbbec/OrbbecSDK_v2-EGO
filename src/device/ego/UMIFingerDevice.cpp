@@ -40,6 +40,7 @@
 #include "component/usbfileservice/UsbFileServiceManager.hpp"
 #include "component/httpfileservice/SdcardMultipartUploadPort.hpp"
 #include "common/DeviceSeriesInfo.hpp"
+#include "timestamp/GlobalTimestampFitter.hpp"
 
 #include "FilterFactory.hpp"
 #include "publicfilters/FormatConverterProcess.hpp"
@@ -108,6 +109,9 @@ void UMIFingerDevice::init() {
     registerComponent(OB_DEV_COMPONENT_HOST_TIME_INFO_MANAGER, hostTimeInfoManager);
     BEGIN_TRY_EXECUTE({ hostTimeInfoManager->setHostTimeInfoToDevice(); })
     CATCH_EXCEPTION_AND_EXECUTE({ LOG_WARN("Failed to initialize host time information for UMI Finger device"); })
+
+    auto globalTimestampFilter = std::make_shared<GlobalTimestampFitter>(this, deviceTimeFreq_);
+    registerComponent(OB_DEV_COMPONENT_GLOBAL_TIMESTAMP_FILTER, globalTimestampFilter);
 
     registerComponent(OB_DEV_COMPONENT_FW_RECORD_PROFILE_MANAGER, [this]() { return std::make_shared<FwRecordProfileManager>(this); });
 
@@ -280,6 +284,7 @@ void UMIFingerDevice::initSensorList() {
 
                 auto videoFrameTimestampCalculator = std::make_shared<FrameTimestampCalculatorOverUvcSCR>(this, frameTimeFreq_);
                 sensor->setFrameTimestampCalculator(videoFrameTimestampCalculator);
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, frameTimeFreq_));
 
                 auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_COLOR_FRAME_PROCESSOR, false);
                 if(frameProcessor) {
@@ -346,6 +351,7 @@ void UMIFingerDevice::initSensorList() {
 
                 auto videoFrameTimestampCalculator = std::make_shared<FrameTimestampCalculatorOverUvcSCR>(this, frameTimeFreq_);
                 sensor->setFrameTimestampCalculator(videoFrameTimestampCalculator);
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, frameTimeFreq_));
 
                 auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_LEFT_IR_FRAME_PROCESSOR, false);
                 if(frameProcessor) {
@@ -392,6 +398,7 @@ void UMIFingerDevice::initSensorList() {
 
                 auto videoFrameTimestampCalculator = std::make_shared<FrameTimestampCalculatorOverUvcSCR>(this, frameTimeFreq_);
                 sensor->setFrameTimestampCalculator(videoFrameTimestampCalculator);
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, frameTimeFreq_));
 
                 auto frameProcessor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_RIGHT_IR_FRAME_PROCESSOR, false);
                 if(frameProcessor) {
@@ -487,6 +494,7 @@ void UMIFingerDevice::initSensorList() {
                 // Firmware IMU timestamp unit is microseconds (1MHz); pass through directly.
                 auto imuFrameTimestampCalculator = std::make_shared<FrameTimestampCalculatorDirectly>(this, frameTimeFreq_);
                 sensor->setFrameTimestampCalculator(imuFrameTimestampCalculator);
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, frameTimeFreq_));
 
                 initSensorStreamProfile(sensor);
                 return sensor;
@@ -507,6 +515,7 @@ void UMIFingerDevice::initSensorList() {
                 // Firmware IMU timestamp unit is microseconds (1MHz); pass through directly.
                 auto imuFrameTimestampCalculator = std::make_shared<FrameTimestampCalculatorDirectly>(this, frameTimeFreq_);
                 sensor->setFrameTimestampCalculator(imuFrameTimestampCalculator);
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, frameTimeFreq_));
 
                 initSensorStreamProfile(sensor);
                 return sensor;
@@ -534,6 +543,7 @@ void UMIFingerDevice::initSensorList() {
                 sensor->enableTimestampAnomalyDetection(false);
                 auto frameTimestampCalculator = std::make_shared<FrameTimestampCalculatorDirectly>(this, frameTimeFreq_);
                 sensor->setFrameTimestampCalculator(frameTimestampCalculator);
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, frameTimeFreq_));
 
                 initSensorStreamProfile(sensor);
                 return sensor;
