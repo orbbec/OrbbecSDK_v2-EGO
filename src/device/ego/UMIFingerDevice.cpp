@@ -115,7 +115,7 @@ void UMIFingerDevice::init() {
 
     registerComponent(OB_DEV_COMPONENT_FW_RECORD_PROFILE_MANAGER, [this]() { return std::make_shared<FwRecordProfileManager>(this); });
 
-    if(getFirmwareVersionInt() >= 10100) {
+    if(getFirmwareVersionInt() > 10016) {
         auto vendorAccessor = getComponentT<VendorPropertyAccessor>(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR, false);
         if(vendorAccessor) {
             auto accessor = vendorAccessor.get();
