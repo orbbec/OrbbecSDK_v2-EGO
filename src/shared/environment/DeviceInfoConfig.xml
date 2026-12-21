@@ -73,6 +73,13 @@
             <Name>Gemini 335Lg</Name>
             <Manufacturer>Orbbec</Manufacturer>
         </Gemini335Lg>
+        <Ego6B-Depth>
+            <!-- Gemini335Lg derivative device. -->
+            <VID>0x2BC5</VID>
+            <PID>0x1219</PID>
+            <Name>Ego6B-Depth</Name>
+            <Manufacturer>Orbbec</Manufacturer>
+        </Ego6B-Depth>
         <Gemini330Lg>
             <VID>0x2BC5</VID>
             <PID>0x080C</PID>
@@ -314,6 +321,7 @@
         <Device>Geminidm330L</Device>
         <Device>Gemini336L</Device>
         <Device>Gemini335Lg</Device>
+        <Device>Ego6B-Depth</Device>
         <Device>Gemini330Lg</Device>
         <Device>Gemini336Lg</Device>
         <Device>Gemini335Le</Device>
@@ -342,6 +350,7 @@
         <Device>Geminidm330L</Device>
         <Device>Gemini336L</Device>
         <Device>Gemini335Lg</Device>
+        <Device>Ego6B-Depth</Device>
         <Device>Gemini330Lg</Device>
         <Device>Gemini336Lg</Device>
         <Device>Gemini335Le</Device>
