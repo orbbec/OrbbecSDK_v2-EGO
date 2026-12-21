@@ -108,9 +108,8 @@ void EGO6BDevice::init() {
     initSensorList();
     initProperties();
 
-    // EGO6B exposes the same firmware depth-algorithm-mode interface as EGODepth.
-    // Do not register EGODepthPresetManager: EGO6B only supports switching work modes.
-    registerComponent(OB_DEV_COMPONENT_DEPTH_WORK_MODE_MANAGER, std::make_shared<EGODepthDepthWorkModeManager>(this));
+    // Temporarily disable EGO6B depth work mode support.
+    // registerComponent(OB_DEV_COMPONENT_DEPTH_WORK_MODE_MANAGER, std::make_shared<EGODepthDepthWorkModeManager>(this));
     fetchDeviceInfo();
     fetchExtensionInfo();
 
@@ -519,8 +518,9 @@ void EGO6BDevice::initProperties() {
         propertyServer->registerProperty(OB_PROP_COLOR_AE_MAX_EXPOSURE_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_IR_AE_MAX_EXPOSURE_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_IR_BRIGHTNESS_INT, "rw", "rw", vendorAccessor);
-        propertyServer->registerProperty(OB_RAW_DATA_DEPTH_ALG_MODE_LIST, "r", "r", vendorAccessor);
-        propertyServer->registerProperty(OB_STRUCT_CURRENT_DEPTH_ALG_MODE, "rw", "rw", vendorAccessor);
+        // Temporarily disable EGO6B depth work mode properties.
+        // propertyServer->registerProperty(OB_RAW_DATA_DEPTH_ALG_MODE_LIST, "r", "r", vendorAccessor);
+        // propertyServer->registerProperty(OB_STRUCT_CURRENT_DEPTH_ALG_MODE, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_LASER_CONTROL_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_LASER_POWER_LEVEL_CONTROL_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_LASER_POWER_ACTUAL_LEVEL_INT, "r", "r", vendorAccessor);
