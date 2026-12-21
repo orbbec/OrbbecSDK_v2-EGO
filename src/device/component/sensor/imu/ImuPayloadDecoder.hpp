@@ -97,6 +97,8 @@ struct DecodedImuSample {
     float    mag[3]       = { 0, 0, 0 };
     uint64_t deviceTimestampUs = 0;
     uint16_t frameCounter = 0;
+    uint16_t fsyncDelayUs = 0;
+    bool     fsyncValid = false;
     uint8_t  sourceId     = 0;
 };
 

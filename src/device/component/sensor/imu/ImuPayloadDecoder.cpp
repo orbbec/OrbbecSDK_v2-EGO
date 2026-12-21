@@ -26,6 +26,9 @@ DecodedImuSample HidImuSampleDecoder::decode(const uint8_t *group, uint8_t accel
     DecodedImuSample sample;
     sample.frameCounter = static_cast<uint16_t>(readLittleEndian(group, 2));
     sample.sourceId = group[offsetof(OBHidImuSample, source_id)];
+    const uint8_t flags = group[offsetof(OBHidImuSample, flags)];
+    sample.fsyncValid = (flags & 0x02) != 0;
+    sample.fsyncDelayUs = static_cast<uint16_t>(readLittleEndian(group + offsetof(OBHidImuSample, fsync_delay_us), 2));
     sample.deviceTimestampUs = readLittleEndian(group + offsetof(OBHidImuSample, timestamp_us), 8);
     for(size_t axis = 0; axis < 3; ++axis) {
         sample.accel[axis] = calculator_->calculateAccelGravity(readRawAxis(group + offsetof(OBHidImuSample, accel_x) + axis * 2), accelFsr);
