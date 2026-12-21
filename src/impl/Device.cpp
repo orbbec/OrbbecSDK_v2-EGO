@@ -1460,6 +1460,28 @@ bool ob_device_get_fw_recording_audio_enabled(ob_device *device, ob_error **erro
 }
 HANDLE_EXCEPTIONS_AND_RETURN(false, device)
 
+void ob_device_set_fw_recording_depth_enabled(ob_device *device, bool enabled, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    auto propertyServer = device->device->getPropertyServer();
+    if(!propertyServer->isPropertySupported(OB_PROP_FW_RECORDING_DEPTH_ENABLE_BOOL, libobsensor::PROP_OP_WRITE,
+                                            libobsensor::PROP_ACCESS_USER)) {
+        THROW_UNSUPPORTED_OPERATION_EXCEPTION("Firmware recording depth is not supported");
+    }
+    propertyServer->setPropertyValueT<bool>(OB_PROP_FW_RECORDING_DEPTH_ENABLE_BOOL, enabled, libobsensor::PROP_ACCESS_USER);
+}
+HANDLE_EXCEPTIONS_NO_RETURN(device, enabled)
+
+bool ob_device_get_fw_recording_depth_enabled(ob_device *device, ob_error **error) BEGIN_API_CALL {
+    VALIDATE_NOT_NULL(device);
+    auto propertyServer = device->device->getPropertyServer();
+    if(!propertyServer->isPropertySupported(OB_PROP_FW_RECORDING_DEPTH_ENABLE_BOOL, libobsensor::PROP_OP_READ,
+                                            libobsensor::PROP_ACCESS_USER)) {
+        THROW_UNSUPPORTED_OPERATION_EXCEPTION("Firmware recording depth is not supported");
+    }
+    return propertyServer->getPropertyValueT<bool>(OB_PROP_FW_RECORDING_DEPTH_ENABLE_BOOL, libobsensor::PROP_ACCESS_USER);
+}
+HANDLE_EXCEPTIONS_AND_RETURN(false, device)
+
 void ob_device_set_button_recording_use_config_dir(ob_device *device, bool enabled, ob_error **error) BEGIN_API_CALL {
     VALIDATE_NOT_NULL(device);
     auto propertyServer = device->device->getPropertyServer();

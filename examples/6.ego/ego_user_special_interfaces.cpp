@@ -93,6 +93,8 @@ void printCommands(bool interactive = false) {
                  "  set-audio-volume <db>          Set speaker volume in dB and verify it by reading it back.\n"
                  "  set-unified-storage <on|off>   Enable or disable unified storage of SD-card recording files and verify it.\n"
                  "  get-unified-storage             Read the unified SD-card recording storage state.\n"
+                 "  set-recording-depth <on|off>   Enable or disable firmware depth recording and verify it.\n"
+                 "  get-recording-depth             Read the firmware depth recording state.\n"
                  "  schedule-after-ms <delay-ms>    Schedule exposure after a positive delay using the host clock.\n"
                  "                                  Example: schedule-after-ms 5000 (5 seconds from now)\n"
                  "  schedule-at-us <utc-epoch-us>   Schedule exposure at a future UTC time in Unix epoch microseconds.\n"
@@ -367,6 +369,26 @@ void runUnifiedStorageCommand(const ob::DataAcquisitionDevice &device, const cha
     std::cout << "Unified SD-card recording storage: " << (current ? "on" : "off") << '\n';
 }
 
+void runRecordingDepthCommand(const ob::DataAcquisitionDevice &device, const char *input) {
+    constexpr auto property = OB_PROP_FW_RECORDING_DEPTH_ENABLE_BOOL;
+    if(!device.isPropertySupported(property, OB_PERMISSION_READ)
+       || (input && !device.isPropertySupported(property, OB_PERMISSION_WRITE))) {
+        throw std::runtime_error("Firmware depth recording enable is unavailable on this device or firmware");
+    }
+
+    const bool requested = input && std::string(input) == "on";
+    if(input) {
+        device.setFwRecordingDepthEnabled(requested);
+    }
+
+    const bool current = device.isFwRecordingDepthEnabled();
+    if(input && current != requested) {
+        throw std::runtime_error(std::string("Firmware depth recording read-back mismatch: requested ") + input
+                                 + ", got " + (current ? "on" : "off"));
+    }
+    std::cout << "Firmware depth recording: " << (current ? "on" : "off") << '\n';
+}
+
 void runAudioVolumeCommand(const ob::DataAcquisitionDevice &device, const char *input) {
     constexpr auto property = OB_PROP_DEVICE_AUDIO_OUTPUT_VOLUME_INT;
     if(!device.isPropertySupported(property, OB_PERMISSION_READ)
@@ -400,6 +422,7 @@ void validateCommand(const std::string &command, const char *input) {
                            || command == "get-voice-prompt-language" || command == "get-quality-inspection" || command == "get-wifi-enabled"
                            || command == "get-audio-volume"
                            || command == "get-unified-storage"
+                           || command == "get-recording-depth"
                            || command == "get-utc-tsf-anchor"
                            || command == "get-device-model-type"
                            || command == "get-time-sync-mode";
@@ -408,6 +431,7 @@ void validateCommand(const std::string &command, const char *input) {
                             || command == "set-wifi-enabled"
                             || command == "set-audio-volume"
                             || command == "set-unified-storage"
+                            || command == "set-recording-depth"
                             || command == "set-time-sync-mode";
     if(!readsOnly && !needsValue) {
         throw std::invalid_argument("Unknown command: " + command);
@@ -432,6 +456,9 @@ void validateCommand(const std::string &command, const char *input) {
     }
     if(command == "set-unified-storage" && std::string(input) != "on" && std::string(input) != "off") {
         throw std::invalid_argument("Usage: set-unified-storage <on|off>");
+    }
+    if(command == "set-recording-depth" && std::string(input) != "on" && std::string(input) != "off") {
+        throw std::invalid_argument("Usage: set-recording-depth <on|off>");
     }
 }
 
@@ -487,6 +514,9 @@ void runCommand(const ob::DataAcquisitionDevice &device, const std::string &comm
     }
     else if(command == "get-unified-storage" || command == "set-unified-storage") {
         runUnifiedStorageCommand(device, input);
+    }
+    else if(command == "get-recording-depth" || command == "set-recording-depth") {
+        runRecordingDepthCommand(device, input);
     }
     else if(command == "get-utc-tsf-anchor") {
         const auto property = OB_STRUCT_UTC_TSF_ANCHOR;

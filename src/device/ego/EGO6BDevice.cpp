@@ -468,6 +468,7 @@ void EGO6BDevice::initProperties() {
         propertyServer->registerProperty(OB_PROP_RECORDING_DESTINATION_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_FW_RECORDING_FORMAT_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_FW_RECORDING_AUDIO_ENABLE_BOOL, "rw", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_FW_RECORDING_DEPTH_ENABLE_BOOL, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_SD_CARD_IMAGE_CAPTURE_BOOL, "w", "w", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_VIDEO_GOP_INT, "rw", "rw", vendorAccessor);
         auto recordingDirectoryAccessor = std::make_shared<FwRecordingDirectoryManager>(this, vendorAccessor);

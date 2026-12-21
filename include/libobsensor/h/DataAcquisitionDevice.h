@@ -185,6 +185,28 @@ OB_EXPORT void ob_device_set_fw_recording_audio_enabled(ob_device *device, bool 
 OB_EXPORT bool ob_device_get_fw_recording_audio_enabled(ob_device *device, ob_error **error);
 
 /**
+ * @brief Set the depth recording switch for device firmware and host-side recording.
+ *
+ * @details Controls depth data in device-side recordings. For host-side recording,
+ *          the host application must omit depth frames from its local recording
+ *          when the value is false. Configure before starting recording.
+ *
+ * @param[in] device The device object.
+ * @param[in] enabled True to enable depth recording; false to disable it.
+ * @param[out] error Set if the property is unsupported or the write fails.
+ */
+OB_EXPORT void ob_device_set_fw_recording_depth_enabled(ob_device *device, bool enabled, ob_error **error);
+
+/**
+ * @brief Get the depth recording switch for device firmware and host-side recording.
+ *
+ * @param[in] device The device object.
+ * @param[out] error Set if the property is unsupported or the read fails.
+ * @return True if depth recording is enabled; false if disabled or an error occurs.
+ */
+OB_EXPORT bool ob_device_get_fw_recording_depth_enabled(ob_device *device, ob_error **error);
+
+/**
  * @brief Set whether button-triggered recordings use the configured recording directory.
  *
  * @param[in] device The device object.

@@ -414,6 +414,31 @@ public:
     }
 
     /**
+     * @brief Set the depth recording switch for device firmware and host-side recording.
+     *
+     * @details Controls depth data in device-side recordings. Configure before starting recording.
+     *
+     * @param[in] enabled True to enable depth recording; false to disable it.
+     */
+    void setFwRecordingDepthEnabled(bool enabled) const {
+        ob_error *error = nullptr;
+        ob_device_set_fw_recording_depth_enabled(impl_, enabled, &error);
+        Error::handle(&error);
+    }
+
+    /**
+     * @brief Get the depth recording switch for device firmware and host-side recording.
+     *
+     * @return True if depth recording is enabled; false if disabled.
+     */
+    bool isFwRecordingDepthEnabled() const {
+        ob_error *error = nullptr;
+        const auto enabled = ob_device_get_fw_recording_depth_enabled(impl_, &error);
+        Error::handle(&error);
+        return enabled;
+    }
+
+    /**
      * @brief Set the directory used for firmware SD-card recordings.
      *
      * @param[in] directory UTF-8 Linux-style directory path.

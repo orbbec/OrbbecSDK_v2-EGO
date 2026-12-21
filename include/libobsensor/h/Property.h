@@ -907,6 +907,17 @@ typedef enum {
      */
     OB_PROP_FW_RECORDING_AUDIO_ENABLE_BOOL = 317,
 
+    /**
+     * @brief Depth recording switch for device firmware and host-side recording.
+     *
+     * @details Controls depth data in device-side recordings. For host-side recording,
+     *          the host application must omit depth frames from its local recording
+     *          when the value is false.
+     *
+     * @attention Read and write. Configure before starting recording.
+     */
+    OB_PROP_FW_RECORDING_DEPTH_ENABLE_BOOL = 328,
+
     /** @brief NTP synchronization interval in seconds. Read and write. */
     OB_PROP_NTP_SYNC_INTERVAL_SEC_INT = 318,
 
