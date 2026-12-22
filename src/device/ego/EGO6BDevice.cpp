@@ -3,6 +3,8 @@
 
 #include "EGO6BDevice.hpp"
 
+#include "EGO6BImuCapability.hpp"
+
 #include "EGODepthDepthWorkModeManager.hpp"
 #include "EGOStreamDemuxer.hpp"
 #include "EGOStreamStrategy.hpp"
@@ -341,15 +343,12 @@ void EGO6BDevice::initSensorList() {
             return std::make_shared<EgoStateService>(this, getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM)->createClientPort());
         });
 
-        const std::pair<OBSensorType, DeviceComponentId> imuSensors[] = {
-            { OB_SENSOR_ACCEL_LEFT, OB_DEV_COMPONENT_ACCEL_LEFT_SENSOR },
-            { OB_SENSOR_ACCEL_RIGHT, OB_DEV_COMPONENT_ACCEL_RIGHT_SENSOR },
-            { OB_SENSOR_GYRO_LEFT, OB_DEV_COMPONENT_GYRO_LEFT_SENSOR },
-            { OB_SENSOR_GYRO_RIGHT, OB_DEV_COMPONENT_GYRO_RIGHT_SENSOR },
-        };
+        const auto pid        = enumInfo_->getPid();
+        const auto imuSensors = getEGO6BImuSensorList(pid);
         for(const auto &entry: imuSensors) {
-            const auto type = entry.first;
-            registerComponent(entry.second, [this, imuPort, type]() {
+            const auto type      = entry.sensorType;
+            const auto component = entry.componentId;
+            registerComponent(component, [this, imuPort, type]() {
                 auto streamer = getComponentT<ImuStreamer>(OB_DEV_COMPONENT_IMU_STREAMER);
                 auto port = getSourcePort(imuPort);
                 std::shared_ptr<SensorBase> sensor;
@@ -366,8 +365,7 @@ void EGO6BDevice::initSensorList() {
             }, true);
             registerSensorPortInfo(type, imuPort);
         }
-        LOG_DEBUG("EGO6B IMU sensors registered: AccelLeft, AccelRight, GyroLeft, GyroRight; shared HID IMU payload size={}",
-                  sizeof(OBHidImuSample));
+        LOG_DEBUG("EGO6B IMU sensors registered for pid=0x{:04X}; shared HID IMU payload size={}", pid, sizeof(OBHidImuSample));
 
         registerComponent(OB_DEV_COMPONENT_MAG_SENSOR, [this, imuPort]() {
             auto streamer = getComponentT<MagStreamer>(OB_DEV_COMPONENT_MAG_STREAMER);

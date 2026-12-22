@@ -9,6 +9,8 @@ target_sources(
              ${CMAKE_CURRENT_LIST_DIR}/EGODevice.cpp
              ${CMAKE_CURRENT_LIST_DIR}/EGO6BDevice.hpp
              ${CMAKE_CURRENT_LIST_DIR}/EGO6BDevice.cpp
+             ${CMAKE_CURRENT_LIST_DIR}/EGO6BImuCapability.hpp
+             ${CMAKE_CURRENT_LIST_DIR}/EGO6BImuCapability.cpp
              ${CMAKE_CURRENT_LIST_DIR}/EgoProDevice.hpp
              ${CMAKE_CURRENT_LIST_DIR}/EgoProDevice.cpp
              ${CMAKE_CURRENT_LIST_DIR}/EgoProEC130Device.hpp

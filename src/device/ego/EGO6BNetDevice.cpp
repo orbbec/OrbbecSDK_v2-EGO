@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 #include "EGO6BNetDevice.hpp"
+#include "EGO6BImuCapability.hpp"
 #include "EGODepthDepthWorkModeManager.hpp"
 #include "EGOStreamStrategy.hpp"
 #include "EGONetVideoSensor.hpp"
@@ -381,15 +382,12 @@ void EGO6BNetDevice::initSensorList() {
             return std::make_shared<DirectionKeyService>(this, sharedHidPort->createClientPort());
         });
 
-        const std::pair<OBSensorType, DeviceComponentId> imuSensors[] = {
-            { OB_SENSOR_ACCEL_LEFT, OB_DEV_COMPONENT_ACCEL_LEFT_SENSOR },
-            { OB_SENSOR_ACCEL_RIGHT, OB_DEV_COMPONENT_ACCEL_RIGHT_SENSOR },
-            { OB_SENSOR_GYRO_LEFT, OB_DEV_COMPONENT_GYRO_LEFT_SENSOR },
-            { OB_SENSOR_GYRO_RIGHT, OB_DEV_COMPONENT_GYRO_RIGHT_SENSOR },
-        };
+        const auto pid        = enumInfo_->getPid();
+        const auto imuSensors = getEGO6BImuSensorList(pid);
         for(const auto &entry: imuSensors) {
-            const auto type = entry.first;
-            registerComponent(entry.second, [this, imuPortInfo, type]() {
+            const auto type      = entry.sensorType;
+            const auto component = entry.componentId;
+            registerComponent(component, [this, imuPortInfo, type]() {
                 auto port        = getSourcePort(imuPortInfo);
                 auto imuStreamer = getComponentT<ImuStreamer>(OB_DEV_COMPONENT_IMU_STREAMER);
                 std::shared_ptr<SensorBase> sensor;
