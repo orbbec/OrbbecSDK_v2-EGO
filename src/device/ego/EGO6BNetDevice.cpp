@@ -12,6 +12,7 @@
 #include "sensor/imu/AccelSensor.hpp"
 #include "sensor/imu/GyroSensor.hpp"
 #include "sensor/imu/MagSensor.hpp"
+#include "sensor/imu/ImuPayloadDecoder.hpp"
 #include "sensor/imu/MagStreamer.hpp"
 #include "sensor/audio/AudioSensor.hpp"
 #include "hid/EgoStateService.hpp"
@@ -352,9 +353,12 @@ void EGO6BNetDevice::initSensorList() {
             auto sharedHidPort  = getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM);
             auto dataStreamPort = sharedHidPort->createClientPort();
 
-            std::shared_ptr<IImuPayloadDecoder> decoder = std::make_shared<LegacyImuCalculatorDecoder>(std::make_shared<ImuCalculatorBMI088>());
+            // EGO6B network mode mirrors the USB HID IMU payload. The
+            // source_id in each 28-byte group identifies the left/right IMU.
+            std::shared_ptr<IImuPayloadDecoder> decoder =
+                std::make_shared<HidImuSampleDecoder>(std::make_shared<ImuCalculatorBMI088>());
 
-            auto imuStreamer = std::make_shared<ImuStreamer>(this, dataStreamPort, std::vector<std::shared_ptr<IFilter>>{}, decoder);
+            auto imuStreamer = std::make_shared<ImuStreamer>(this, dataStreamPort, std::vector<std::shared_ptr<IFilter>>{}, decoder, true);
             return imuStreamer;
         });
         registerComponent(OB_DEV_COMPONENT_MAG_STREAMER, [this]() {
@@ -377,41 +381,30 @@ void EGO6BNetDevice::initSensorList() {
             return std::make_shared<DirectionKeyService>(this, sharedHidPort->createClientPort());
         });
 
-        registerComponent(
-            OB_DEV_COMPONENT_ACCEL_SENSOR,
-            [this, imuPortInfo]() {
-                auto port                 = getSourcePort(imuPortInfo);
-                auto imuStreamer          = getComponentT<ImuStreamer>(OB_DEV_COMPONENT_IMU_STREAMER);
-                auto imuStreamerSharedPtr = imuStreamer.get();
-                auto sensor               = std::make_shared<AccelSensor>(this, port, imuStreamerSharedPtr, true);
-
-                // [EGO-WIP] EGO firmware does not yet provide a reliable per-frame IMU device timestamp, which
-                // trips the anomaly detector and drops every frame. Disable it until the timestamp is fixed.
+        const std::pair<OBSensorType, DeviceComponentId> imuSensors[] = {
+            { OB_SENSOR_ACCEL_LEFT, OB_DEV_COMPONENT_ACCEL_LEFT_SENSOR },
+            { OB_SENSOR_ACCEL_RIGHT, OB_DEV_COMPONENT_ACCEL_RIGHT_SENSOR },
+            { OB_SENSOR_GYRO_LEFT, OB_DEV_COMPONENT_GYRO_LEFT_SENSOR },
+            { OB_SENSOR_GYRO_RIGHT, OB_DEV_COMPONENT_GYRO_RIGHT_SENSOR },
+        };
+        for(const auto &entry: imuSensors) {
+            const auto type = entry.first;
+            registerComponent(entry.second, [this, imuPortInfo, type]() {
+                auto port        = getSourcePort(imuPortInfo);
+                auto imuStreamer = getComponentT<ImuStreamer>(OB_DEV_COMPONENT_IMU_STREAMER);
+                std::shared_ptr<SensorBase> sensor;
+                if(type == OB_SENSOR_ACCEL_LEFT || type == OB_SENSOR_ACCEL_RIGHT) {
+                    sensor = std::make_shared<AccelSensor>(this, port, imuStreamer.get(), true, type);
+                }
+                else {
+                    sensor = std::make_shared<GyroSensor>(this, port, imuStreamer.get(), true, type);
+                }
                 sensor->enableTimestampAnomalyDetection(false);
-
                 initSensorStreamProfile(sensor);
                 return sensor;
-            },
-            true);
-        registerSensorPortInfo(OB_SENSOR_ACCEL, imuPortInfo);
-
-        registerComponent(
-            OB_DEV_COMPONENT_GYRO_SENSOR,
-            [this, imuPortInfo]() {
-                auto port                 = getSourcePort(imuPortInfo);
-                auto imuStreamer          = getComponentT<ImuStreamer>(OB_DEV_COMPONENT_IMU_STREAMER);
-                auto imuStreamerSharedPtr = imuStreamer.get();
-                auto sensor               = std::make_shared<GyroSensor>(this, port, imuStreamerSharedPtr, true);
-
-                // [EGO-WIP] EGO firmware does not yet provide a reliable per-frame IMU device timestamp, which
-                // trips the anomaly detector and drops every frame. Disable it until the timestamp is fixed.
-                sensor->enableTimestampAnomalyDetection(false);
-
-                initSensorStreamProfile(sensor);
-                return sensor;
-            },
-            true);
-        registerSensorPortInfo(OB_SENSOR_GYRO, imuPortInfo);
+            }, true);
+            registerSensorPortInfo(type, imuPortInfo);
+        }
 
         registerComponent(
             OB_DEV_COMPONENT_MAG_SENSOR,

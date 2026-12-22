@@ -18,6 +18,8 @@
 #include "common/DeviceSeriesInfo.hpp"
 #include "utils/Utils.hpp"
 #include "exception/ObException.hpp"
+#include "hid/HidTypes.hpp"
+#include "sensor/imu/ImuPayloadDecoder.hpp"
 
 #include <algorithm>
 #include <map>
@@ -36,6 +38,11 @@ static const uint16_t EGO_LEFT_COLOR_RTSP_PORT  = 8888;
 static const uint16_t EGO_RIGHT_COLOR_RTSP_PORT = 8889;
 static const uint16_t EGO_RTSP_AUDIO_PORT       = 8890;
 static const uint16_t EGO_IMU_TCP_PORT          = 8900;  // private TCP IMU data stream (parallel to RTSP)
+// EGO6B network mode uses fixed 428-byte transport frames for every HID report
+// on TCP 8900. The IMU report contains an 8-byte HID header plus fifteen
+// 28-byte IMU samples; source_id identifies the left/right source. Non-IMU
+// reports are padded by firmware to the same 428-byte frame size.
+static const uint32_t EGO6B_TCP_PACKET_SIZE = sizeof(OBHidHeader) + 15 * sizeof(OBHidImuSample);
 // EGODepth's DMC640 IMU packs up to 10 groups (64B each) plus the 8B HID header per TCP packet.
 static const uint32_t EGODEPTH_IMU_TCP_PACKET_SIZE      = 328;
 // EgoPro EC130's HI05R2 IMU packs 5 groups (52B each) plus the 8B HID header per TCP packet.
@@ -316,9 +323,11 @@ std::vector<std::shared_ptr<IDeviceEnumInfo>> EGODeviceInfo::pickNetDevices(cons
             iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, EGO_RTSP_AUDIO_PORT, portInfo->port, OB_STREAM_AUDIO));
 
             // IMU over an independent private TCP data stream
-            uint32_t imuPacketSize = isEgoDepthDevice(portInfo->vid, portInfo->pid)
-                                         ? EGODEPTH_IMU_TCP_PACKET_SIZE
-                                         : isEgoProEC130Pid(portInfo->pid) ? EGOPRO_EC130_IMU_TCP_PACKET_SIZE : OB_NET_DATA_STREAM_DEFAULT_PACKET_SIZE;
+            uint32_t imuPacketSize = isEgo6B ? EGO6B_TCP_PACKET_SIZE
+                                             : isEgoDepthDevice(portInfo->vid, portInfo->pid)
+                                                   ? EGODEPTH_IMU_TCP_PACKET_SIZE
+                                                   : isEgoProEC130Pid(portInfo->pid) ? EGOPRO_EC130_IMU_TCP_PACKET_SIZE
+                                                                                     : OB_NET_DATA_STREAM_DEFAULT_PACKET_SIZE;
             iter->emplace_back(std::make_shared<NetDataStreamPortInfo>(*portInfo, EGO_IMU_TCP_PORT, portInfo->port, imuPacketSize));
 
             auto deviceEnumInfo = std::make_shared<EGODeviceInfo>(*iter);
