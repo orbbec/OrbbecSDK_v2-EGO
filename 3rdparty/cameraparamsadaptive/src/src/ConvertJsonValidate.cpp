@@ -76,6 +76,8 @@ ConvertConfig fromJson(const nlohmann::json &j) {
     // Optional per-IMU-rate timing compensation (`imu_freq` + `compensate_value`). Parsed leniently
     // here as well; validateImuFreqCompensation() (error 67) checks the raw JSON: both keys or none,
     // equal-length arrays, integer rates from the supported set, finite seconds.
+    config.exposure_center_aligned = j.value("exposure_center_aligned", false);
+
     if(j.contains("imu_freq") && j["imu_freq"].is_array()) {
         for(const auto &rate : j["imu_freq"]) {
             if(rate.is_number_integer()) {

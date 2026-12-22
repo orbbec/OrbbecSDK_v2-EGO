@@ -18,6 +18,7 @@
   "file_type": "config",
   "fingerprint": "", // always empty here; the generated params records hash(source config semantic fields)
   "body_fingerprint": "", // always empty here; the generated params records hash(its own semantic fields)
+  "exposure_center_aligned": false, // device-wide exposure reference; config is always false, convert_params.json carries the firmware state
   // Per-rate IMU delay compensation, applied regardless of the calibration_info.format_version
   // in params_imu.yaml (new production must match the shipped timeshift too).
   // EGO-2 / same hardware as DCD111-711: EoF -> F-Sync window + readout time.

@@ -238,7 +238,7 @@ std::vector<std::string> listCamerasSupportingResolution(const ConvertConfig &co
 /**
  * @brief Get the algorithm library version string.
  *
- * @return Version string, e.g. "2.9.1".
+ * @return Version string, e.g. "2.10.0".
  */
 std::string getAlgorithmVersion();
 

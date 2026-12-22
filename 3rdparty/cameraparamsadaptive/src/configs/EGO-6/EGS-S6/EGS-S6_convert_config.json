@@ -1,0 +1,313 @@
+{
+  // ============================================================================
+  // EGO-6 / EGS-S6 - convert_config.json (format_version "2.5", file_type "config")
+  //
+  // 6 cameras, module rgb2636, sensor 1920x1200.
+  // 6 cameras, one module type (rgb2636), sensor 1920x1200; two modes per camera:
+  //   1920x1200_native / 1920x1080_cropped (60/60).
+  // Modes are listed per camera under "modes"; crop origins stay on the Bayer grid.
+  // NOTE: readout_orientation (mirror+flip, all six cameras) is an assumption until firmware confirms it.
+  //
+  // Integrator contract:
+  //  - sensor_width/height must equal the size the firmware reports (error code 60).
+  //  - module must equal the module the firmware reports (error code 65).
+  //  - pid together with the per-camera modules selects this file in multi-product firmware.
+  //  - readout_orientation takes part in the semantic fingerprint.
+  // ============================================================================
+  "format_version": "2.5",
+  "description": "EGO-6 / EGS-S6 (6 cameras rgb2636, sensor usable area 1920x1200; 1920x1200 / 1920x1080)",
+  "file_type": "config",
+  "fingerprint": "", // always empty here; the generated params records hash(source config semantic fields)
+  "body_fingerprint": "", // always empty here; the generated params records hash(its own semantic fields)
+  "pid": "0x1217", // product PID; with the per-camera module it selects this file in multi-product firmware
+  "cameras": [
+    {
+      "id": "cam_0", // master camera
+      "name": "0",
+      "module": "rgb2636", // must match the module the firmware reports (error code 65)
+      "sensor_width": 1920,
+      "sensor_height": 1200,
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
+      "readout_orientation": { "mirror": true, "flip": true },
+      "modes": [
+        {
+          "name": "1920x1200_native",
+          "description": "Native resolution (full frame, no crop)",
+          "width": 1920,
+          "height": 1200,
+          "crop_x": 0,
+          "crop_y": 0,
+          "crop_width": 1920,
+          "crop_height": 1200,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // native mode, crop locked
+        },
+        {
+          "name": "1920x1080_cropped",
+          "description": "Symmetric vertical crop (1200-1080)/2 = 60",
+          "width": 1920,
+          "height": 1080,
+          "crop_x": 0,
+          "crop_y": 60,
+          "crop_width": 1920,
+          "crop_height": 1080,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // locked to the symmetric value above (matches the firmware-side sensor crop)
+        }
+      ]
+    },
+    {
+      "id": "cam_1", // camera 1
+      "name": "1",
+      "module": "rgb2636", // must match the module the firmware reports (error code 65)
+      "sensor_width": 1920,
+      "sensor_height": 1200,
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
+      "readout_orientation": { "mirror": true, "flip": true },
+      "modes": [
+        {
+          "name": "1920x1200_native",
+          "description": "Native resolution (full frame, no crop)",
+          "width": 1920,
+          "height": 1200,
+          "crop_x": 0,
+          "crop_y": 0,
+          "crop_width": 1920,
+          "crop_height": 1200,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // native mode, crop locked
+        },
+        {
+          "name": "1920x1080_cropped",
+          "description": "Symmetric vertical crop (1200-1080)/2 = 60",
+          "width": 1920,
+          "height": 1080,
+          "crop_x": 0,
+          "crop_y": 60,
+          "crop_width": 1920,
+          "crop_height": 1080,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // locked to the symmetric value above (matches the firmware-side sensor crop)
+        }
+      ]
+    },
+    {
+      "id": "cam_2", // camera 2
+      "name": "2",
+      "module": "rgb2636", // must match the module the firmware reports (error code 65)
+      "sensor_width": 1920,
+      "sensor_height": 1200,
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
+      "readout_orientation": { "mirror": true, "flip": true },
+      "modes": [
+        {
+          "name": "1920x1200_native",
+          "description": "Native resolution (full frame, no crop)",
+          "width": 1920,
+          "height": 1200,
+          "crop_x": 0,
+          "crop_y": 0,
+          "crop_width": 1920,
+          "crop_height": 1200,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // native mode, crop locked
+        },
+        {
+          "name": "1920x1080_cropped",
+          "description": "Symmetric vertical crop (1200-1080)/2 = 60",
+          "width": 1920,
+          "height": 1080,
+          "crop_x": 0,
+          "crop_y": 60,
+          "crop_width": 1920,
+          "crop_height": 1080,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // locked to the symmetric value above (matches the firmware-side sensor crop)
+        }
+      ]
+    },
+    {
+      "id": "cam_3", // camera 3
+      "name": "3",
+      "module": "rgb2636", // must match the module the firmware reports (error code 65)
+      "sensor_width": 1920,
+      "sensor_height": 1200,
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
+      "readout_orientation": { "mirror": true, "flip": true },
+      "modes": [
+        {
+          "name": "1920x1200_native",
+          "description": "Native resolution (full frame, no crop)",
+          "width": 1920,
+          "height": 1200,
+          "crop_x": 0,
+          "crop_y": 0,
+          "crop_width": 1920,
+          "crop_height": 1200,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // native mode, crop locked
+        },
+        {
+          "name": "1920x1080_cropped",
+          "description": "Symmetric vertical crop (1200-1080)/2 = 60",
+          "width": 1920,
+          "height": 1080,
+          "crop_x": 0,
+          "crop_y": 60,
+          "crop_width": 1920,
+          "crop_height": 1080,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // locked to the symmetric value above (matches the firmware-side sensor crop)
+        }
+      ]
+    },
+    {
+      "id": "cam_4", // camera 4
+      "name": "4",
+      "module": "rgb2636", // must match the module the firmware reports (error code 65)
+      "sensor_width": 1920,
+      "sensor_height": 1200,
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
+      "readout_orientation": { "mirror": true, "flip": true },
+      "modes": [
+        {
+          "name": "1920x1200_native",
+          "description": "Native resolution (full frame, no crop)",
+          "width": 1920,
+          "height": 1200,
+          "crop_x": 0,
+          "crop_y": 0,
+          "crop_width": 1920,
+          "crop_height": 1200,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // native mode, crop locked
+        },
+        {
+          "name": "1920x1080_cropped",
+          "description": "Symmetric vertical crop (1200-1080)/2 = 60",
+          "width": 1920,
+          "height": 1080,
+          "crop_x": 0,
+          "crop_y": 60,
+          "crop_width": 1920,
+          "crop_height": 1080,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // locked to the symmetric value above (matches the firmware-side sensor crop)
+        }
+      ]
+    },
+    {
+      "id": "cam_5", // camera 5
+      "name": "5",
+      "module": "rgb2636", // must match the module the firmware reports (error code 65)
+      "sensor_width": 1920,
+      "sensor_height": 1200,
+      "temp_coeff": 0.0, // px/degC; 0 = no temperature compensation
+      // raw readout mirror/flip as configured; part of the semantic fingerprint
+      "readout_orientation": { "mirror": true, "flip": true },
+      "modes": [
+        {
+          "name": "1920x1200_native",
+          "description": "Native resolution (full frame, no crop)",
+          "width": 1920,
+          "height": 1200,
+          "crop_x": 0,
+          "crop_y": 0,
+          "crop_width": 1920,
+          "crop_height": 1200,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // native mode, crop locked
+        },
+        {
+          "name": "1920x1080_cropped",
+          "description": "Symmetric vertical crop (1200-1080)/2 = 60",
+          "width": 1920,
+          "height": 1080,
+          "crop_x": 0,
+          "crop_y": 60,
+          "crop_width": 1920,
+          "crop_height": 1080,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "rotate": 0,
+          "mirror": false,
+          "flip": false,
+          "skipping": 0,
+          "binning": 0,
+          "lock": true // locked to the symmetric value above (matches the firmware-side sensor crop)
+        }
+      ]
+    }
+  ]
+}

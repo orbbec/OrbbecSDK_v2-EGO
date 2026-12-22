@@ -292,9 +292,8 @@ struct ImuTimeShiftCompat {
     /// Optional per-IMU-rate timing compensation (the firmware changed how the camera↔IMU time
     /// delay is measured). Declared in convert_config.json as `imu_freq` + `compensate_value`,
     /// two index-aligned arrays (Hz -> seconds). The value is ADDED to the migrated time shift
-    /// for an old-scheme params_imu.yaml, i.e. one without
-    /// `calibration_info.format_version` >= 2.0. Both arrays are empty when the config declares
-    /// no compensation at all.
+    /// only when exposure_center_aligned is true (Mid-Exposure); false (End-Exposure) leaves it
+    /// unchanged. Both arrays are empty when the config declares no compensation at all.
     std::vector<int>    imu_freq;          ///< IMU output rates this product supports, e.g. {400, 1000}
     std::vector<double> compensate_value;  ///< s, added to the migrated timeshift, same order as imu_freq
 
@@ -320,7 +319,7 @@ struct ImuTimeShiftCompat {
  * record layout, so a header/library mismatch would corrupt memory instead of failing to link.
  */
 struct ConvertConfig {
-    ConvertConfig() : format_version(), file_type(), fingerprint(), description() {
+    ConvertConfig() : format_version(), file_type(), fingerprint(), description(), exposure_center_aligned(false) {
         memset(reserved, 0, sizeof(reserved));
     }
 
@@ -332,6 +331,7 @@ struct ConvertConfig {
     std::string                body_fingerprint;  ///< Hash of THIS file's own semantic fields (params only)
     std::string                pid;               ///< Product PID, e.g. "0x1201"; selects this config (multi-product firmware)
     ImuTimeShiftCompat         time_shift_compat;  ///< Optional camera↔IMU time-shift window (absent = no migration)
+    bool                       exposure_center_aligned;  ///< Device-wide: true = Mid-Exposure (compensate), false = End-Exposure. convert_config.json always false; convert_params.json carries the firmware-reported actual state
     int                        reserved[16];      ///< Reserved for future extension
 };
 

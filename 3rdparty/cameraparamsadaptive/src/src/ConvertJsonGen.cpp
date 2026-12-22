@@ -123,6 +123,13 @@ JsonObject toJson(const ConvertConfig &config) {
     j["body_fingerprint"] = config.body_fingerprint;
     j["pid"]              = config.pid;   // product PID (multi-product firmware selects by pid + modules)
     j["description"]      = config.description;
+    // Device-wide exposure reference. Config files are always false; the firmware writes the
+    // actual state into convert_params.json through generateParamsJson(..., bool). Always
+    // emitted for params files so the SDK never has to infer it; false is the normal config
+    // default and is omitted for config files to avoid churn in hand-maintained JSON.
+    if(config.file_type == "params" || config.exposure_center_aligned || config.time_shift_compat.hasCompensation()) {
+        j["exposure_center_aligned"] = config.exposure_center_aligned;
+    }
     // Optional camera↔IMU time-shift window: emitted only when declared, so a config/params file
     // that does not use the migration keeps its exact previous byte layout (and the SDK that reads
     // convert_params.json sees the same three keys the config carried, in seconds).
@@ -436,6 +443,9 @@ std::string canonicalSemanticString(const ConvertConfig &config) {
     // exactly as it did before this field existed), and the seconds are quantized to integer
     // nanoseconds before hashing - the same deterministic treatment as the window above, so the
     // fingerprint never depends on floating-point formatting.
+    if(config.exposure_center_aligned) {
+        oss << ";exposure_center_aligned=1";
+    }
     if(config.time_shift_compat.hasCompensation()) {
         oss << ";imu_freq=";
         for(size_t i = 0; i < config.time_shift_compat.imu_freq.size(); ++i) {
@@ -465,9 +475,10 @@ std::string computeFingerprint(const ConvertConfig &config) {
 }
 
 ConvertConfig generateParamsJson(const ConvertConfig &config, const CalibrationData &calib,
-                                 const SensorSizeConfig &actualSensorSizes) {
+                                 const SensorSizeConfig &actualSensorSizes, bool exposureCenterAligned) {
     ConvertConfig result = config;
-    result.file_type   = "params";
+    result.file_type               = "params";
+    result.exposure_center_aligned = exposureCenterAligned;
     result.fingerprint = computeFingerprint(config);
 
     for(auto &cam : result.cameras) {
@@ -607,13 +618,23 @@ ConvertConfig generateParamsJson(const ConvertConfig &config, const CalibrationD
     return result;
 }
 
-ConvertConfig generateParamsJson(const ConvertConfig &config, const CalibrationData &calib, const Size &sensorSize) {
+ConvertConfig generateParamsJson(const ConvertConfig &config, const CalibrationData &calib,
+                                 const SensorSizeConfig &actualSensorSizes) {
+    return generateParamsJson(config, calib, actualSensorSizes, config.exposure_center_aligned);
+}
+
+ConvertConfig generateParamsJson(const ConvertConfig &config, const CalibrationData &calib, const Size &sensorSize,
+                                 bool exposureCenterAligned) {
     // Homogeneous case: the same sensor resolution for every camera of the device.
     SensorSizeConfig actualSensorSizes;
     for(const auto &cam : config.cameras) {
         actualSensorSizes.set(cam.id, sensorSize.width, sensorSize.height);
     }
-    return generateParamsJson(config, calib, actualSensorSizes);
+    return generateParamsJson(config, calib, actualSensorSizes, exposureCenterAligned);
+}
+
+ConvertConfig generateParamsJson(const ConvertConfig &config, const CalibrationData &calib, const Size &sensorSize) {
+    return generateParamsJson(config, calib, sensorSize, config.exposure_center_aligned);
 }
 
 std::string toJsonString(const ConvertConfig &config, bool pretty) {

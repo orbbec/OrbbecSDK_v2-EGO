@@ -21,6 +21,7 @@
   "file_type": "config",
   "fingerprint": "", // always empty here; the generated params records hash(source config semantic fields)
   "body_fingerprint": "", // always empty here; the generated params records hash(its own semantic fields)
+  "exposure_center_aligned": false, // device-wide exposure reference; config is always false, convert_params.json carries the firmware state
   // No time-shift window: this product used F-Sync from the start, so only the per-rate IMU
   // delay compensation applies (same IMU as EGO-2; the values already include the exposure centre).
   "imu_freq": [400, 1000],

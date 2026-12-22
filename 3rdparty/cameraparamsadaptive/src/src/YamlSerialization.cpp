@@ -523,10 +523,124 @@ ImuClockInfo readImuClockInfo(const CameraImuParams &imu) {
     return info;
 }
 
+namespace {
+
+/// Render the device-wide exposure reference value used inside calibration_info.
+std::string timestampReferenceValue(bool exposureCenterAligned) {
+    return exposureCenterAligned ? "Mid-Exposure" : "End-Exposure";
+}
+
+/// Ensure the params_imu.yaml carries `Timestamp Reference` with the CURRENT device state.
+///
+/// The input calibration files always have an End-Exposure timeshift, even when an old production
+/// batch carries a wrong `Mid-Exposure` string. The field is therefore never trusted as a state:
+/// it is created when absent and overwritten with the state reported by convert_params.json.
+/// Existing calibration_info / other fields / indentation are preserved; no format_version or other
+/// field is invented. When calibration_info is missing, a block with only Timestamp Reference is
+/// added at the head of the top-level block order.
+void setImuTimestampReference(CameraImuParams &imu, bool exposureCenterAligned) {
+    const std::string        value = timestampReferenceValue(exposureCenterAligned);
+    std::vector<std::string> lines;
+    {
+        std::istringstream in(imu.extra_blocks);
+        std::string        line;
+        while(std::getline(in, line)) {
+            lines.push_back(line);
+        }
+    }
+
+    size_t calib = std::string::npos;
+    for(size_t i = 0; i < lines.size(); ++i) {
+        if(!lines[i].empty() && lines[i][0] != ' ' && lines[i][0] != '\t'
+           && trimCopy(lines[i]) == "calibration_info:") {
+            calib = i;
+            break;
+        }
+    }
+
+    if(calib == std::string::npos) {
+        lines.insert(lines.begin(), "   Timestamp Reference: " + value);
+        lines.insert(lines.begin(), "calibration_info:");
+    } else {
+        size_t end = calib + 1;
+        while(end < lines.size() && (lines[end].empty() || lines[end][0] == ' ' || lines[end][0] == '\t')) {
+            ++end;
+        }
+
+        size_t field = std::string::npos;
+        for(size_t i = calib + 1; i < end; ++i) {
+            if(trimCopy(lines[i]).compare(0, 20, "Timestamp Reference:") == 0) {
+                field = i;
+                break;
+            }
+        }
+
+        std::string indent = "   ";
+        for(size_t i = calib + 1; i < end; ++i) {
+            if(!lines[i].empty()) {
+                const size_t n = lines[i].find_first_not_of(" \t");
+                if(n != std::string::npos) {
+                    indent = lines[i].substr(0, n);
+                }
+                break;
+            }
+        }
+
+        if(field != std::string::npos) {
+            std::string       line   = lines[field];
+            const size_t      colon  = line.find(':');
+            const std::string current = colon == std::string::npos ? std::string()
+                                                                    : trimCopy(line.substr(colon + 1));
+            const char        quote  = (!current.empty() && (current.front() == '"' || current.front() == '\''))
+                                           ? current.front()
+                                           : '\0';
+            const std::string replacement = quote == '\0' ? value : std::string(1, quote) + value + quote;
+            const size_t      p = colon == std::string::npos ? std::string::npos
+                                                               : line.find_first_not_of(" \t", colon + 1);
+            if(colon == std::string::npos) {
+                lines[field] = indent + "Timestamp Reference: " + replacement;
+            } else if(p == std::string::npos) {
+                lines[field] = line.substr(0, colon + 1) + " " + replacement;
+            } else {
+                lines[field] = line.substr(0, p) + replacement;
+            }
+        } else {
+            size_t insert = end;
+            for(size_t i = calib + 1; i < end; ++i) {
+                if(trimCopy(lines[i]).compare(0, 9, "reserved:") == 0) {
+                    insert = i;
+                    break;
+                }
+            }
+            lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(insert),
+                         indent + "Timestamp Reference: " + value);
+        }
+    }
+
+    std::ostringstream out;
+    for(size_t i = 0; i < lines.size(); ++i) {
+        if(i > 0) {
+            out << "\n";
+        }
+        out << lines[i];
+    }
+    imu.extra_blocks = out.str();
+
+    if(std::find(imu.block_order.begin(), imu.block_order.end(), "calibration_info") == imu.block_order.end()) {
+        imu.block_order.insert(imu.block_order.begin(), "calibration_info");
+    }
+}
+
+}  // namespace
+
 double applyImuFrequencyCompensation(double timeshiftCamImu, const ImuTimeShiftCompat &compat,
-                                     const ImuClockInfo &clock) {
+                                     const ImuClockInfo &clock, bool exposureCenterAligned) {
+    if(!exposureCenterAligned) {
+        return timeshiftCamImu;  // End-Exposure: compensation is zero
+    }
     if(!compat.hasCompensation()) {
-        return timeshiftCamImu;  // the config declares no per-rate compensation
+        throw std::runtime_error("exposure_center_aligned is true but convert_config.json declares no "
+                                 "imu_freq/compensate_value entries");
     }
     if(compat.imu_freq.size() != compat.compensate_value.size()) {
         throw std::runtime_error("imu_freq and compensate_value must have the same number of entries");
@@ -648,7 +762,8 @@ std::string alignImuTimeOffset(const std::string &imu0Text, double value) {
 }  // anonymous namespace
 
 CameraImuParams reoutputImuParams(const CameraImuParams &original, const CameraParams &newCam0,
-                                  const ImageTransform &orientation, const ImuTimeShiftCompat &timeShiftCompat) {
+                                  const ImageTransform &orientation, const ImuTimeShiftCompat &timeShiftCompat,
+                                  bool exposureCenterAligned) {
     CameraImuParams result = original;
 
     // The camera block is always emitted as `cam0:` (the master camera is cam_0).
@@ -670,23 +785,22 @@ CameraImuParams reoutputImuParams(const CameraImuParams &original, const CameraP
     // Camera↔IMU time shift: re-express an old-scheme (EoF) value in the firmware's new (F-Sync)
     // scheme; a value already inside the declared window - and every file of a product that declares
     // no window - travels through unchanged. Then apply the per-IMU-rate compensation the config
-    // declares (firmware changed how the delay is measured): it is skipped for a new-format
-    // params_imu.yaml (`calibration_info.format_version` >= 2.0), i.e. a newly produced unit.
+    // declares (firmware changed how the delay is measured): only Mid-Exposure compensates; the
+    // format_version no longer gates it.
     result.timeshift_cam_imu = applyImuTimeShiftCompat(original.timeshift_cam_imu, timeShiftCompat);
     result.timeshift_cam_imu = applyImuFrequencyCompensation(result.timeshift_cam_imu, timeShiftCompat,
-                                                             readImuClockInfo(original));
+                                                             readImuClockInfo(original),
+                                                             exposureCenterAligned);
+    setImuTimestampReference(result, exposureCenterAligned);
 
     // The calibration tool writes that same offset twice (`cam0.timeshift_cam_imu` and
     // `imu0.time_offset`, byte-identical in every shipped file), so a corrected camera offset next
     // to a verbatim imu0 block would leave the written file contradicting itself - and the consumers
     // that read `time_offset` (Kalibr-style IMU chains) would keep using the old scheme. Alignment
-    // is therefore unconditional whenever the compat block changes the shift (a window OR the
-    // per-rate compensation), but it never invents the key and never touches the rest of the block.
-    // It targets the value the cam0 block will SHOW (6 decimals, see toYaml), so the two keys agree
-    // and re-feeding the written file changes nothing.
-    if(timeShiftCompat.present || timeShiftCompat.hasCompensation()) {
-        result.imu0_text = alignImuTimeOffset(original.imu0_text, writtenTimeShift(result.timeshift_cam_imu));
-    }
+    // is unconditional for every re-output; it never invents the key and never touches the rest of
+    // the block. It targets the exact value the cam0 block will show (shortest round-trip double).
+    // Every re-output carries Timestamp Reference and must keep the two time keys consistent.
+    result.imu0_text = alignImuTimeOffset(original.imu0_text, writtenTimeShift(result.timeshift_cam_imu));
 
     return result;
 }
@@ -879,7 +993,8 @@ AdaptedDevice adaptDevice(const ConvertConfig &config, const CalibrationData &ca
     // 5. Re-output; imu0 / gravity / distortion pass through unchanged. The config's optional
     //    camera↔IMU time-shift window travels with it, so an already-shipped (EoF-stamped) camera
     //    ends up with the same offset as a new (F-Sync-stamped) one.
-    result.imu = reoutputImuParams(imu, *masterParams, modeTransform, config.time_shift_compat);
+    result.imu = reoutputImuParams(imu, *masterParams, modeTransform, config.time_shift_compat,
+                                    config.exposure_center_aligned);
     return result;
 }
 

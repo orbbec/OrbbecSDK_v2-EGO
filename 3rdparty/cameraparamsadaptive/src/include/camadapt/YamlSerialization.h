@@ -226,74 +226,69 @@ ImuClockInfo readImuClockInfo(const CameraImuParams &imu);
 /**
  * @brief Apply the per-IMU-rate timing compensation declared by convert_config.json.
  *
- * The firmware changed how the camera↔IMU delay is measured, so already-produced units need their
- * `timeshift_cam_imu` shifted by a rate-dependent amount (400 Hz -> -8.05 ms, 1000 Hz -> -3.97 ms
- * for the EGO-2 family). The config declares this as `imu_freq` + `compensate_value`; this function
- * adds the matching entry to a value that @ref applyImuTimeShiftCompat() has already migrated.
+ * The config declares `imu_freq` + `compensate_value`; when the device is exposure-center aligned
+ * this function adds the rate-dependent amount (400 Hz -> -6.85 ms, 1000 Hz -> -2.833 ms for the
+ * EGO-2/EGO-4B family) to a value that @ref applyImuTimeShiftCompat() has already migrated.
+ * The source calibration timeshift is always End-Exposure.
  *
- * The compensation is SKIPPED when @p compat declares none (empty @ref ImuTimeShiftCompat::imu_freq)
- * and when @p clock carries `calibration_info.format_version` >= 2.0: a new-format params_imu.yaml
- * means a newly produced unit on the new firmware, which needs no migration at all.
+ * The compensation is applied ONLY when @p exposureCenterAligned is true (Mid-Exposure). With
+ * false (End-Exposure, the default and the state of all raw calibration files) the value is
+ * returned unchanged. The calibration_info.format_version no longer gates anything.
  *
- * @param timeshiftCamImu Time shift after the window migration, in seconds.
- * @param compat          Config compensation declaration (empty arrays = none).
- * @param clock           Format version + IMU rate read from the params_imu.yaml.
+ * @param timeshiftCamImu      Time shift after the window migration, in seconds.
+ * @param compat               Config compensation declaration (empty arrays = none).
+ * @param clock                IMU rate read from the params_imu.yaml.
+ * @param exposureCenterAligned true = Mid-Exposure (compensate); false = End-Exposure (zero).
  * @return The compensated time shift, in seconds.
- * @throws std::runtime_error when compensation IS declared, the file is old-format, and
- *         `imu0.update_rate` is missing/unparsable or has no entry in @ref ImuTimeShiftCompat::imu_freq.
- *         A silent fallback here would ship a wrong offset, so this is a hard error.
+ * @throws std::runtime_error when @p exposureCenterAligned is true but no compensation arrays are
+ *         declared, or the `imu0.update_rate` is missing/unparsable or unsupported.
  */
 double applyImuFrequencyCompensation(double timeshiftCamImu, const ImuTimeShiftCompat &compat,
-                                     const ImuClockInfo &clock);
+                                     const ImuClockInfo &clock, bool exposureCenterAligned = false);
 
 /**
  * @brief Re-output params_imu.yaml data after the master camera changes.
  *
  * Updates the camera block's intrinsics and resolution from the freshly computed master-camera
  * parameters and applies the mode orientation (rotate/mirror/flip only) to T_cam_imu:
- * T_cam_imu' = O_3d × T_cam_imu. The distortion, imu0 block and gravity are passed through
- * unchanged (byte-identical for **LF** input; a CRLF source differs only in the line endings,
- * `\r` normalized away, semantics unchanged - see @ref parseImuYaml()).
+ * T_cam_imu' = O_3d × T_cam_imu. Distortion and gravity are passed through; calibration_info,
+ * imu0.time_offset and the new Timestamp Reference are updated as described below.
  *
  * When @p timeShiftCompat declares a window (@ref ImuTimeShiftCompat::present), the time shift is
- * additionally migrated by @ref applyImuTimeShiftCompat(), and the `imu0.time_offset` line is
- * aligned to the SAME value the camera block will show - `toYaml()` writes `timeshift_cam_imu` with
- * 6 fixed decimals, so the alignment targets that 1 µs quantum, which keeps both keys carrying the
- * same number and keeps the block byte-stable when the written file is fed in again. The calibration
- * tool writes that offset twice (`cam0.timeshift_cam_imu` and `imu0.time_offset`; they are
- * byte-identical in every shipped file), so correcting only one of them would leave the written file
- * contradicting itself, and the consumers that read `time_offset` (Kalibr-style IMU chains) would
- * still see the old scheme. The alignment is unconditional (a `time_offset` that differed from the
- * camera offset is brought in line), but it never invents the key, never touches a deeper
- * `time_offset` of a sub-block, and a line that already carries the target value is left
- * byte-identical. With no window declared, the `imu0` block stays byte-for-byte what it was.
+ * migrated by @ref applyImuTimeShiftCompat() first; the `imu0.time_offset` line is then aligned to
+ * the value the camera block will show. Time writes use shortest round-trip double text, so the two
+ * keys carry the same number. A missing time_offset key is never invented; a deeper time_offset of
+ * a sub-block is never touched.
  *
- * When @p timeShiftCompat also declares the per-IMU-rate compensation
- * (@ref ImuTimeShiftCompat::imu_freq), @ref applyImuFrequencyCompensation() is applied AFTER the
- * window migration, unless the params_imu.yaml is new-format (`calibration_info.format_version`
- * >= 2.0). That second step is **not idempotent** for legacy-format files - feeding the written
- * file back in shifts it once more - which is accepted: the library always consumes the calibration
- * tool's file, never its own output.
+ * The EoF→F-Sync window migration is independent of exposure alignment. The per-rate
+ * compensation is applied AFTER it only when @p exposureCenterAligned is true; false (End-Exposure)
+ * leaves the migrated value uncompensated.
  *
- * **The window is optional (defaulted 4th argument).** Omitting it - or passing the window of a
- * config that declares none - reproduces the pre-2.6.2 behaviour byte for byte: the time shift
- * travels through untouched and the `imu0` block stays exactly what it was. Callers that hold a
- * config simply pass `config.time_shift_compat`.
+ * The generated params_imu.yaml always carries `Timestamp Reference`: state true writes
+ * `Mid-Exposure`, false writes `End-Exposure`. An existing field is overwritten with the current
+ * state (old production files may carry a wrong Mid-Exposure string; the source timeshift is always
+ * End-Exposure). If calibration_info is absent, a block containing only Timestamp Reference is
+ * created at the head; if it is present, the field is placed before `reserved` or appended. The
+ * library never adds a format_version or another field. `imu0.time_offset` is aligned to the
+ * camera block value when that key exists.
  *
- * @param original       Current params_imu.yaml content. Its camera block is re-emitted as `cam0`;
- *                       the master camera is cam_0, so no key has to be supplied.
+ * New output is not supported as input to this pipeline (the new-generation file lives in a
+ * different area; feeding it back would treat its already-compensated timeshift as End-Exposure
+ * again).
+ *
+ * @param original       Current params_imu.yaml content. Its camera block is re-emitted as `cam0`.
  * @param newCam0        Computed camera parameters at the new resolution/orientation.
  * @param orientation    Mode transform whose rotate/mirror/flip defines O_3d.
- * @param timeShiftCompat Optional camera↔IMU time-shift window / per-rate compensation
- *                       (default: none = legacy passthrough).
+ * @param timeShiftCompat Optional camera↔IMU time-shift window / per-rate compensation.
+ * @param exposureCenterAligned true = Mid-Exposure (compensate); false = End-Exposure (zero).
  * @return Updated CameraImuParams.
- * @throws std::runtime_error when the compensation is declared but the params_imu.yaml has no usable
- *         `imu0.update_rate` or the rate has no matching `imu_freq` entry (see
- *         @ref applyImuFrequencyCompensation()).
+ * @throws std::runtime_error when compensation is requested but the params_imu.yaml has no usable
+ *         `imu0.update_rate`, the rate is unsupported, or the config declares no compensation.
  */
 CameraImuParams reoutputImuParams(const CameraImuParams &original, const CameraParams &newCam0,
                                   const ImageTransform &orientation,
-                                  const ImuTimeShiftCompat &timeShiftCompat = ImuTimeShiftCompat());
+                                  const ImuTimeShiftCompat &timeShiftCompat = ImuTimeShiftCompat(),
+                                  bool exposureCenterAligned = false);
 
 // ============================================================================
 // Whole-device adaptation + params_imu.yaml refresh in one call

@@ -55,6 +55,7 @@ ConvertConfig appendMode(const ConvertConfig &existing, const Size &newResolutio
  *    (mirror/flip);
  *  - per mode: `name`, width, height, crop x/y/width/height, `rotate`, `mirror`, `flip`,
  *    `skipping`, `binning`, `lock`.
+ *  - optional: time-shift window, IMU compensation arrays, and `exposure_center_aligned` only when true.
  *
  * Excluded: `scale_x`/`scale_y` (floating point), `description` and the fingerprint itself.
  * Deterministic FNV-1a 64-bit.
@@ -85,6 +86,16 @@ ConvertConfig generateParamsJson(const ConvertConfig &config, const CalibrationD
                                  const SensorSizeConfig &actualSensorSizes);
 
 /**
+ * @brief As above, but records the firmware-reported exposure-centre state in the params file.
+ *
+ * `convert_config.json` always carries `exposure_center_aligned = false`; the firmware passes
+ * the actual device state here. The returned `convert_params.json` records it, so the SDK uses
+ * that value (not the config default) when it later writes params_imu.yaml.
+ */
+ConvertConfig generateParamsJson(const ConvertConfig &config, const CalibrationData &calib,
+                                 const SensorSizeConfig &actualSensorSizes, bool exposureCenterAligned);
+
+/**
  * @brief Generate a convert_params.json for a device whose cameras share one sensor size.
  *
  * Convenience overload for the homogeneous case: @p sensorSize is handed in for every camera and
@@ -97,6 +108,10 @@ ConvertConfig generateParamsJson(const ConvertConfig &config, const CalibrationD
  * @throws std::invalid_argument on missing cameras/modes or sensor mismatch.
  */
 ConvertConfig generateParamsJson(const ConvertConfig &config, const CalibrationData &calib, const Size &sensorSize);
+
+/** @brief Homogeneous-sensor overload with the firmware-reported exposure-centre state. */
+ConvertConfig generateParamsJson(const ConvertConfig &config, const CalibrationData &calib, const Size &sensorSize,
+                                 bool exposureCenterAligned);
 
 /**
  * @brief Serialize a ConvertConfig to its flat convert.json representation.
