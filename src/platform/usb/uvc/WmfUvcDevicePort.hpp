@@ -42,6 +42,7 @@ struct StreamObject {
     std::shared_ptr<const VideoStreamProfile> profile      = nullptr;
     uint32_t                                  frameCounter = 0;
     MutableFrameCallback                      callback     = nullptr;
+    HRESULT                                   readSampleResult = S_OK;
 };
 
 typedef std::function<void(const UsbInterfaceInfo &, IMFActivate *)> USBDeviceInfoEnumCallback;
@@ -102,7 +103,7 @@ private:
 private:
     friend class SourceReaderCallback;
 
-    void                   playProfile(std::shared_ptr<const VideoStreamProfile> profile, MutableFrameCallback callback);
+    void                   playProfile(std::shared_ptr<const VideoStreamProfile> profile, MutableFrameCallback callback, bool pinNativeNv12);
     void                   flush(int index);
     void                   checkConnection() const;
     CComPtr<IMFAttributes> createDeviceAttrs();
@@ -112,10 +113,6 @@ private:
     void setPowerStateD0();  // create device source and source reader
     void setPowerStateD3();  // release device source and source reader
     void reloadSourceAndReader();
-
-    // Toggle the source reader's advanced video processing (needed only for BGR/BGRA conversion).
-    // Rebuilds the reader when the mode changes so uncompressed formats are configured natively.
-    void ensureAdvancedVideoProcessing(bool enable);
 
     void queryXuNodeId(const CComPtr<IKsTopologyInfo> &topologyInfo);
 
@@ -134,17 +131,10 @@ private:
     Microsoft::WRL::ComPtr<IMFSourceReader> streamReader_;
     CComPtr<IMFAttributes>                  readerAttrs_ = nullptr;
 
-    // Whether the source reader currently has advanced video processing enabled. Kept off by
-    // default so uncompressed formats (e.g. NV12) are negotiated natively instead of being decoded
-    // from a compressed source (e.g. MJPG); turned on only while streaming BGR/BGRA.
-    bool advancedVideoProcessingEnabled_ = false;
-
     CComPtr<IAMCameraControl> cameraControl_ = nullptr;
     CComPtr<IAMVideoProcAmp>  videoProc_     = nullptr;
     CComPtr<IKsControl>       xuKsControl_;
     int                       xuNodeId_;
-
-    HRESULT readSampleResult_ = S_OK;
 
     std::map<uint32_t, StreamObject> streams_;  // <index, StreamObj>
     std::mutex                       streamsMutex_;
