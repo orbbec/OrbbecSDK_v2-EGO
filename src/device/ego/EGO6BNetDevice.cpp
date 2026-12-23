@@ -362,11 +362,6 @@ void EGO6BNetDevice::initSensorList() {
             auto imuStreamer = std::make_shared<ImuStreamer>(this, dataStreamPort, std::vector<std::shared_ptr<IFilter>>{}, decoder, true);
             return imuStreamer;
         });
-        registerComponent(OB_DEV_COMPONENT_MAG_STREAMER, [this]() {
-            auto sharedHidPort = getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM);
-            return std::make_shared<MagStreamer>(this, sharedHidPort->createClientPort());
-        });
-
         registerComponent(OB_DEV_COMPONENT_EGO_STATE_SERVICE, [this]() {
             auto sharedHidPort = getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM);
             return std::make_shared<EgoStateService>(this, sharedHidPort->createClientPort());
@@ -382,9 +377,15 @@ void EGO6BNetDevice::initSensorList() {
             return std::make_shared<DirectionKeyService>(this, sharedHidPort->createClientPort());
         });
 
-        const auto pid        = enumInfo_->getPid();
-        const auto imuSensors = getEGO6BImuSensorList(pid);
-        for(const auto &entry: imuSensors) {
+        const auto pid          = enumInfo_->getPid();
+        const auto imuCapability = getEGO6BImuCapability(pid);
+        if(imuCapability.hasMagnetometer) {
+            registerComponent(OB_DEV_COMPONENT_MAG_STREAMER, [this]() {
+                auto sharedHidPort = getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM);
+                return std::make_shared<MagStreamer>(this, sharedHidPort->createClientPort());
+            });
+        }
+        for(const auto &entry: imuCapability.sensors) {
             const auto type      = entry.sensorType;
             const auto component = entry.componentId;
             registerComponent(component, [this, imuPortInfo, type]() {
@@ -404,18 +405,20 @@ void EGO6BNetDevice::initSensorList() {
             registerSensorPortInfo(type, imuPortInfo);
         }
 
-        registerComponent(
-            OB_DEV_COMPONENT_MAG_SENSOR,
-            [this, imuPortInfo]() {
-                auto port     = getSourcePort(imuPortInfo);
-                auto streamer = getComponentT<MagStreamer>(OB_DEV_COMPONENT_MAG_STREAMER);
-                auto sensor   = std::make_shared<MagSensor>(this, port, streamer.get(), true);
-                sensor->enableTimestampAnomalyDetection(false);
-                initSensorStreamProfile(sensor);
-                return sensor;
-            },
-            true);
-        registerSensorPortInfo(OB_SENSOR_MAG, imuPortInfo);
+        if(imuCapability.hasMagnetometer) {
+            registerComponent(
+                OB_DEV_COMPONENT_MAG_SENSOR,
+                [this, imuPortInfo]() {
+                    auto port     = getSourcePort(imuPortInfo);
+                    auto streamer = getComponentT<MagStreamer>(OB_DEV_COMPONENT_MAG_STREAMER);
+                    auto sensor   = std::make_shared<MagSensor>(this, port, streamer.get(), true);
+                    sensor->enableTimestampAnomalyDetection(false);
+                    initSensorStreamProfile(sensor);
+                    return sensor;
+                },
+                true);
+            registerSensorPortInfo(OB_SENSOR_MAG, imuPortInfo);
+        }
     }
 }
 

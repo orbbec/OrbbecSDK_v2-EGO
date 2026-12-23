@@ -19,6 +19,15 @@ struct EGO6BImuSensorInfo {
     DeviceComponentId  componentId;
 };
 
-std::vector<EGO6BImuSensorInfo> getEGO6BImuSensorList(int pid);
+struct EGO6BImuCapability {
+    std::vector<EGO6BImuSensorInfo> sensors;
+    bool                             hasMagnetometer;
+};
+
+EGO6BImuCapability getEGO6BImuCapability(int pid);
+
+inline std::vector<EGO6BImuSensorInfo> getEGO6BImuSensorList(int pid) {
+    return getEGO6BImuCapability(pid).sensors;
+}
 
 }  // namespace libobsensor
