@@ -520,9 +520,6 @@ void EGO6BDevice::initProperties() {
         // Temporarily disable EGO6B depth work mode properties.
         // propertyServer->registerProperty(OB_RAW_DATA_DEPTH_ALG_MODE_LIST, "r", "r", vendorAccessor);
         // propertyServer->registerProperty(OB_STRUCT_CURRENT_DEPTH_ALG_MODE, "rw", "rw", vendorAccessor);
-        propertyServer->registerProperty(OB_PROP_LASER_CONTROL_INT, "rw", "rw", vendorAccessor);
-        propertyServer->registerProperty(OB_PROP_LASER_POWER_LEVEL_CONTROL_INT, "rw", "rw", vendorAccessor);
-        propertyServer->registerProperty(OB_PROP_LASER_POWER_ACTUAL_LEVEL_INT, "r", "r", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_DEPTH_ALIGN_HARDWARE_BOOL, "rw", "rw", vendorAccessor);
 
         auto heartbeatPropertyAccessor = std::make_shared<HeartbeatPropertyAccessor>(this);
