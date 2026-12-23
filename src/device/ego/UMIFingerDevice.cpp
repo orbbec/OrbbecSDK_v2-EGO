@@ -620,6 +620,7 @@ void UMIFingerDevice::initProperties() {
         });
 
         propertyServer->registerProperty(OB_PROP_COLOR_EXPOSURE_INT, "rw", "rw", vendorPropertyAccessor);
+        propertyServer->registerProperty(OB_PROP_COLOR_ANTI_FLICKER_BOOL, "rw", "rw", vendorPropertyAccessor);
         // Stream stop is endpoint-local: each UMI video sensor sends its matching stop property on
         // its own interface XU, so stop properties are not writable through this global accessor.
         propertyServer->registerProperty(OB_STRUCT_VERSION, "", "r", vendorPropertyAccessor);

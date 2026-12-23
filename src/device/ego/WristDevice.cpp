@@ -508,6 +508,7 @@ void WristDevice::initProperties() {
         });
 
         propertyServer->registerProperty(OB_PROP_COLOR_EXPOSURE_INT, "rw", "rw", vendorPropertyAccessor);
+        propertyServer->registerProperty(OB_PROP_COLOR_ANTI_FLICKER_BOOL, "rw", "rw", vendorPropertyAccessor);
         propertyServer->registerProperty(OB_PROP_LOCAL_UTC_OFFSET_MINUTES_INT, "", "w", vendorPropertyAccessor);
         // WristColorVideoSensor sends OB_PROP_STOP_COLOR_STREAM_BOOL on the color
         // sensor's own interface XU, so it is intentionally NOT registered on this device-global accessor.

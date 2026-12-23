@@ -724,6 +724,7 @@ void EGODepthDevice::initProperties() {
         });
 
         propertyServer->registerProperty(OB_PROP_COLOR_EXPOSURE_INT, "rw", "rw", vendorPropertyAccessor);
+        propertyServer->registerProperty(OB_PROP_COLOR_ANTI_FLICKER_BOOL, "rw", "rw", vendorPropertyAccessor);
         // The two shared-endpoint groups stop themselves through their demuxers (sent once when the last
         // channel of the group closes): the Color group via OB_PROP_STOP_COLOR_RIGHT_STREAM_BOOL and the IR
         // group via OB_PROP_STOP_IR_STREAM_BOOL. Those are intentionally NOT registered here, so a single
