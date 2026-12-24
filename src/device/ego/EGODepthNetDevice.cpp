@@ -632,6 +632,13 @@ void EGODepthNetDevice::initSensorStreamProfile(std::shared_ptr<ISensor> sensor)
         }
     }
 
+    if(sensorType == OB_SENSOR_DEPTH) {
+        profileList.erase(std::remove_if(profileList.begin(), profileList.end(), [](const std::shared_ptr<const StreamProfile> &profile) {
+                              return profile->is<VideoStreamProfile>() && profile->as<VideoStreamProfile>()->getFps() == 30;
+                          }),
+                          profileList.end());
+    }
+
     if(profileList.empty() && isColorStreamType(streamType)) {
         // Firmware has not yet implemented OB_RAW_DATA_STREAM_PROFILE_LIST; provide a minimal
         // hardcoded fallback so the RTSP stream can be opened for early bring-up testing.
@@ -647,7 +654,7 @@ void EGODepthNetDevice::initSensorStreamProfile(std::shared_ptr<ISensor> sensor)
     }
 
     auto streamProfile = StreamProfileFactory::getDefaultStreamProfileFromEnvConfig(deviceInfo_->name_, sensorType);
-    if(streamProfile) {
+    if(streamProfile && !(sensorType == OB_SENSOR_DEPTH && streamProfile->is<VideoStreamProfile>() && streamProfile->as<VideoStreamProfile>()->getFps() == 30)) {
         sensor->updateDefaultStreamProfile(normalizeH265AliasProfile(streamProfile));
     }
 
