@@ -11,6 +11,8 @@
 #include "logger/Logger.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <string>
 #include <thread>
 #include <utility>
 namespace libobsensor {
@@ -86,7 +88,27 @@ void EGOBinFirmwareUpdater::update(const std::vector<uint8_t> &fw, DeviceFwUpdat
     }
 }
 void EGOBinFirmwareUpdater::run(std::vector<uint8_t> fw, DeviceFwUpdateCallback cb) {
-    bool verified = false;
+    bool                                  verified = false;
+    std::size_t                           step     = 0;
+    std::string                           activeCommand;
+    std::chrono::steady_clock::time_point commandStart;
+    auto beginCommand = [&](const std::string &command) {
+        activeCommand = command;
+        LOG_INFO("EGO U-Boot step {} begin: {}", step, activeCommand);
+        commandStart = std::chrono::steady_clock::now();
+    };
+    auto endCommand = [&](const char *outcome, const char *reason) {
+        if(!activeCommand.empty()) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - commandStart);
+            if(reason) {
+                LOG_ERROR("EGO U-Boot step {} {}, elapsedMs={}, reason={}: {}", step, outcome, elapsed.count(), reason, activeCommand);
+            }
+            else {
+                LOG_INFO("EGO U-Boot step {} {}, elapsedMs={}: {}", step, outcome, elapsed.count(), activeCommand);
+            }
+            activeCommand.clear();
+        }
+    };
     auto report   = [&](OBFwUpdateState s, const std::string &m, uint8_t p) {
         if(cb) {
             try {
@@ -141,11 +163,16 @@ void EGOBinFirmwareUpdater::run(std::vector<uint8_t> fw, DeviceFwUpdateCallback 
         auto              port = openPort(info);
         egoscsi::Protocol protocol(port);
         report(STAT_IN_PROGRESS, "Executing EGO U-Boot update script", 10);
-        protocol.runCommand("setenv ota_upgrade_status 0", false);
+        const std::string initCommand = "setenv ota_upgrade_status 0";
+        beginCommand(initCommand);
+        protocol.runCommand(initCommand, false);
+        endCommand("sent", nullptr);
         for(const auto &cmd: pkg.commands) {
             if(cancelled_) {
                 THROW_IO_EXCEPTION("EGO firmware update cancelled");
             }
+            ++step;
+            beginCommand(cmd.text);
             if(cmd.type == EGOUpgradeCommand::UsbLoad) {
                 auto digest = egoMd5(fw.data() + cmd.offset, cmd.size);
                 protocol.sendLoadInfo(cmd.address, cmd.size, digest);
@@ -156,14 +183,17 @@ void EGOBinFirmwareUpdater::run(std::vector<uint8_t> fw, DeviceFwUpdateCallback 
             else {
                 protocol.runCommand(cmd.text);
                 if(cmd.text == "reset" || cmd.text == "poweroff") {
+                    endCommand("reboot/shutdown requested", nullptr);
                     report(STAT_DONE, "EGO firmware update completed; device is rebooting", 100);
                     return;
                 }
             }
+            endCommand("completed", nullptr);
         }
         report(STAT_DONE, "EGO firmware update completed", 100);
     }
     catch(const std::exception &e) {
+        endCommand("interrupted", e.what());
         LOG_ERROR("EGO firmware update failed: {}", e.what());
         if(verified) {
             report(ERR_OTHER, e.what(), 0);
@@ -173,6 +203,7 @@ void EGOBinFirmwareUpdater::run(std::vector<uint8_t> fw, DeviceFwUpdateCallback 
         }
     }
     catch(...) {
+        endCommand("interrupted", "unknown exception");
         const std::string errorMessage = "EGO firmware update failed with an unknown exception";
         LOG_ERROR("{}", errorMessage);
         if(verified) {

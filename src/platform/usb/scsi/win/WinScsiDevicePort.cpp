@@ -8,6 +8,7 @@
 #include <SetupAPI.h>
 #include <cfgmgr32.h>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstring>
 #include <vector>
@@ -255,18 +256,26 @@ void WinScsiDevicePort::execute(const uint8_t *cdb, uint8_t cdbSize, ScsiDataDir
         std::memcpy(packet->data, data, dataSize);
     }
     DWORD returned = 0;
-    if(!DeviceIoControl(handle_, IOCTL_SCSI_PASS_THROUGH, packet, static_cast<DWORD>(size), packet, static_cast<DWORD>(size), &returned, nullptr)) {
-        const auto error = GetLastError();
-        LOG_ERROR("IOCTL_SCSI_PASS_THROUGH failed: win32Error={}, opcode=0x{:02x}, cdb={}, direction={}, dataSize={}, timeoutMs={}",
+    const auto start = std::chrono::steady_clock::now();
+    const auto ok = DeviceIoControl(handle_, IOCTL_SCSI_PASS_THROUGH, packet, static_cast<DWORD>(size), packet, static_cast<DWORD>(size), &returned, nullptr);
+    const auto error = ok ? ERROR_SUCCESS : GetLastError();
+    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    if(!ok) {
+        LOG_ERROR("IOCTL_SCSI_PASS_THROUGH failed: win32Error={}, opcode=0x{:02x}, cdb={}, direction={}, dataSize={}, timeoutMs={}, elapsedMs={}",
                   formatWin32Error(error), static_cast<unsigned int>(cdb[0]), bytesToHex(cdb, cdbSize), static_cast<int>(direction), dataSize,
-                  timeoutMs);
+                  timeoutMs, elapsedMs);
         THROW_IO_EXCEPTION("IOCTL_SCSI_PASS_THROUGH failed");
     }
     if(packet->spt.ScsiStatus != 0) {
-        LOG_ERROR("SCSI device returned failure status: status=0x{:02x}, opcode=0x{:02x}, cdb={}, sense={}",
+        LOG_ERROR("SCSI device returned failure status: status=0x{:02x}, opcode=0x{:02x}, cdb={}, sense={}, elapsedMs={}",
                   static_cast<unsigned int>(packet->spt.ScsiStatus), static_cast<unsigned int>(cdb[0]), bytesToHex(cdb, cdbSize),
-                  bytesToHex(packet->sense, sizeof(packet->sense)));
+                  bytesToHex(packet->sense, sizeof(packet->sense)), elapsedMs);
         THROW_IO_EXCEPTION("SCSI device returned failure status");
+    }
+    // Avoid logging every successful EGO DownloadKeep chunk.
+    const bool downloadChunk = cdbSize >= 2 && cdb[0] == 0xe8 && cdb[1] == 0x01;
+    if(!downloadChunk || elapsedMs >= 1000) {
+        LOG_DEBUG("SCSI completed: cdb={}, dataSize={}, timeoutMs={}, elapsedMs={}", bytesToHex(cdb, cdbSize), dataSize, timeoutMs, elapsedMs);
     }
     if(direction == ScsiDataDirection::In && dataSize) {
         std::memcpy(data, packet->data, dataSize);
