@@ -9,9 +9,11 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <cstdint>
 #include <cstring>
 #include <exception>
 #include <fcntl.h>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -39,6 +41,73 @@ namespace {
 
 constexpr uint16_t kDeviceControlPort  = 8090;
 constexpr char     kSetSyncModeUsage[] = "Usage: set-sync-mode <primary|secondary|secondary-synced|ntp-triggering>";
+
+std::vector<uint8_t> readRawData(const ob::DataAcquisitionDevice &device, OBPropertyID propertyId) {
+    std::vector<uint8_t> buffer;
+    bool                 failed = false;
+    std::string          errorMessage;
+
+    device.getRawData(propertyId, [&](OBDataTranState state, OBDataChunk *chunk) {
+        if(static_cast<int>(state) < 0) {
+            failed       = true;
+            errorMessage = "transfer state " + std::to_string(static_cast<int>(state));
+            return;
+        }
+        if(state == DATA_TRAN_STAT_TRANSFERRING && chunk != nullptr && chunk->data != nullptr) {
+            if(chunk->fullDataSize > buffer.size()) {
+                buffer.resize(chunk->fullDataSize);
+            }
+            if(static_cast<uint64_t>(chunk->offset) + chunk->size <= buffer.size()) {
+                std::copy(chunk->data, chunk->data + chunk->size, buffer.begin() + chunk->offset);
+            }
+        }
+    });
+
+    if(failed) {
+        throw std::runtime_error(errorMessage);
+    }
+    return buffer;
+}
+
+bool exportConvertedCalibYaml(const ob::DataAcquisitionDevice &device, OBPropertyID propertyId, const char *label, const char *outputPath) {
+    std::vector<uint8_t> data;
+    try {
+        if(!device.isPropertySupported(propertyId, OB_PERMISSION_READ)
+           || device.isPropertySupported(propertyId, OB_PERMISSION_WRITE)) {
+            std::cerr << label << ": expected a read-only property supported by this device or firmware.\n";
+            return false;
+        }
+
+        data = readRawData(device, propertyId);
+    }
+    catch(const ob::Error &error) {
+        std::cerr << label << ": read failed: " << error.what() << '\n';
+        return false;
+    }
+    catch(const std::exception &error) {
+        std::cerr << label << ": read failed: " << error.what() << '\n';
+        return false;
+    }
+
+    if(data.empty()) {
+        std::cerr << label << ": device returned empty data.\n";
+        return false;
+    }
+
+    std::ofstream output(outputPath, std::ios::binary | std::ios::trunc);
+    if(!output) {
+        std::cerr << label << ": failed to open output file '" << outputPath << "'.\n";
+        return false;
+    }
+    output.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
+    if(!output) {
+        std::cerr << label << ": failed to write '" << outputPath << "'.\n";
+        return false;
+    }
+
+    std::cout << label << ": saved " << data.size() << " bytes to '" << outputPath << "'.\n";
+    return true;
+}
 
 struct SyncModeOption {
     const char           *name;
@@ -100,7 +169,9 @@ void printCommands(bool interactive = false) {
                  "  schedule-at-us <utc-epoch-us>   Schedule exposure at a future UTC time in Unix epoch microseconds.\n"
                  "                                  Use the same future timestamp on each device for a multi-device test.\n"
                  "  get-utc-tsf-anchor              Read the UTC-to-TSF offset after configuration.\n"
-                 "  get-device-model-type           Read the device model type.\n";
+                 "  get-device-model-type           Read the device model type.\n"
+                 "  get-converted-camera-calib-yaml Read property 4078 and save converted-camera-calib.yaml.\n"
+                 "  get-converted-imu-calib-yaml    Read property 4079 and save converted-imu-calib.yaml.\n";
     if(interactive) {
         std::cout << "  exit                            Close the sample.\n";
     }
@@ -425,7 +496,9 @@ void validateCommand(const std::string &command, const char *input) {
                            || command == "get-recording-depth"
                            || command == "get-utc-tsf-anchor"
                            || command == "get-device-model-type"
-                           || command == "get-time-sync-mode";
+                           || command == "get-time-sync-mode"
+                           || command == "get-converted-camera-calib-yaml"
+                           || command == "get-converted-imu-calib-yaml";
     const bool needsValue = command == "set-ip" || command == "set-interval" || command == "set-sync-mode" || command == "set-voice-prompt-language"
                             || command == "schedule-after-ms" || command == "schedule-at-us" || command == "set-quality-inspection"
                             || command == "set-wifi-enabled"
@@ -534,6 +607,18 @@ void runCommand(const ob::DataAcquisitionDevice &device, const std::string &comm
         }
 
         std::cout << "Device model type: " << device.getDeviceModelType() << '\n';
+    }
+    else if(command == "get-converted-camera-calib-yaml") {
+        if(!exportConvertedCalibYaml(device, OB_RAW_DATA_CONVERTED_CAMERA_CALIB_YAML,
+                                     "Converted camera calibration YAML", "converted-camera-calib.yaml")) {
+            throw std::runtime_error("Failed to export converted camera calibration YAML");
+        }
+    }
+    else if(command == "get-converted-imu-calib-yaml") {
+        if(!exportConvertedCalibYaml(device, OB_RAW_DATA_CONVERTED_IMU_CALIB_YAML,
+                                     "Converted IMU calibration YAML", "converted-imu-calib.yaml")) {
+            throw std::runtime_error("Failed to export converted IMU calibration YAML");
+        }
     }
     else {
         if(device.isPropertySupported(OB_STRUCT_SCHEDULED_EXPOSURE_TIME, OB_PERMISSION_READ)

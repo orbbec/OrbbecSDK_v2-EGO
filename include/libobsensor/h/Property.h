@@ -1451,6 +1451,18 @@ typedef enum {
     OB_RAW_DATA_IMU_CALIB_YAML = 4065,
 
     /**
+     * @brief Unified converted camera calibration YAML file for data acquisition (read only).
+     * The returned bytes are the raw YAML content; the application layer should save them directly to a file.
+     */
+    OB_RAW_DATA_CONVERTED_CAMERA_CALIB_YAML = 4078,
+
+    /**
+     * @brief Unified converted IMU calibration YAML file for data acquisition (read only).
+     * The returned bytes are the raw YAML content; the application layer should save them directly to a file.
+     */
+    OB_RAW_DATA_CONVERTED_IMU_CALIB_YAML = 4079,
+
+    /**
      * @brief Export device log package from firmware (read only).
      * The returned bytes follow the firmware log export package format.
      */
