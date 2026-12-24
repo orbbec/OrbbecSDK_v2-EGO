@@ -283,9 +283,17 @@ void EGODepthNetDevice::registerNetVideoSensor(OBStreamType streamType, OBSensor
                 sensor->updateFormatFilterConfig(formatFilterConfigs);
             }
 
-            // Compressed color streams carry 90 kHz RTP timestamps; raw Depth/IR carry the device clock.
-            auto frameTimeFreq                 = isColorType ? colorFrameTimeFreq_ : deviceTimeFreq_;
-            auto videoFrameTimestampCalculator = std::make_shared<FrameTimestampCalculatorBaseDeviceTime>(this, deviceTimeFreq_, frameTimeFreq);
+            // Compressed color streams carry 90 kHz RTP timestamps and keep the base-time
+            // reconstruction. Network depth carries a complete Unix timestamp in microseconds
+            // in OBNetworkFrameHeader.timestamp, so use direct conversion for depth only.
+            auto frameTimeFreq = isColorType ? colorFrameTimeFreq_ : deviceTimeFreq_;
+            std::shared_ptr<IFrameTimestampCalculator> videoFrameTimestampCalculator;
+            if(sensorType == OB_SENSOR_DEPTH) {
+                videoFrameTimestampCalculator = std::make_shared<FrameTimestampCalculatorDirectly>(this, frameTimeFreq);
+            }
+            else {
+                videoFrameTimestampCalculator = std::make_shared<FrameTimestampCalculatorBaseDeviceTime>(this, deviceTimeFreq_, frameTimeFreq);
+            }
             sensor->setFrameTimestampCalculator(videoFrameTimestampCalculator);
             sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, frameTimeFreq));
 

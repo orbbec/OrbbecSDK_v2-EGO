@@ -286,11 +286,18 @@ void EGO6BNetDevice::initSensorList() {
         registerComponent(
             OB_DEV_COMPONENT_DEPTH_SENSOR,
             [this, depthPortInfo]() {
-                auto sensor = std::make_shared<VideoSensor>(this, OB_SENSOR_DEPTH, getSourcePort(depthPortInfo));
+                // Keep network depth on the same path as EGODepthNetDevice.  In particular,
+                // use EGONetVideoSensor so network-frame/SEI metadata handling is consistent
+                // across the two devices before the common timestamp calculators run.
+                auto sensor = std::make_shared<EGONetVideoSensor>(this, OB_SENSOR_DEPTH, getSourcePort(depthPortInfo), false, false);
                 sensor->enableTimestampAnomalyDetection(false);
-                sensor->setFrameTimestampCalculator(
-                    std::make_shared<FrameTimestampCalculatorBaseDeviceTime>(this, deviceTimeFreq_, deviceTimeFreq_));
-                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, deviceTimeFreq_));
+
+                // Raw network depth carries a complete Unix timestamp in microseconds in
+                // OBNetworkFrameHeader.timestamp. Do not pass it through the 32-bit wrap
+                // reconstruction used by RTP/relative device-clock timestamps.
+                const auto frameTimeFreq = deviceTimeFreq_;
+                sensor->setFrameTimestampCalculator(std::make_shared<FrameTimestampCalculatorDirectly>(this, frameTimeFreq));
+                sensor->setGlobalTimestampCalculator(std::make_shared<GlobalTimestampCalculator>(this, deviceTimeFreq_, frameTimeFreq));
                 if(auto processor = getComponentT<FrameProcessor>(OB_DEV_COMPONENT_DEPTH_FRAME_PROCESSOR, false)) {
                     sensor->setFrameProcessor(processor.get());
                 }
