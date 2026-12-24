@@ -490,6 +490,7 @@ void EGO6BDevice::initProperties() {
         propertyServer->registerProperty(OB_STRUCT_WIFI_CONFIG, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_DEVICE_WIFI_ENABLE_BOOL, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_BLUETOOTH_CLEAR_PAIRING_INT, "w", "w", vendorAccessor);
+        propertyServer->registerProperty(OB_PROP_MASTER_DEVICE_NOTIFY_SLAVE_UPGRADE_BOOL, "w", "w", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_WRIST_WEAR_SIDE_INT, "r", "r", vendorAccessor);
         auto customMetadataManager = std::make_shared<CustomMetadataManager>(this, vendorAccessor);
         propertyServer->registerProperty(OB_STRUCT_CUSTOM_METADATA_JSON, "w", "w", customMetadataManager);

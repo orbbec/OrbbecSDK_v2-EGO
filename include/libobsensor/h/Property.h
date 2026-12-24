@@ -918,6 +918,12 @@ typedef enum {
      */
     OB_PROP_FW_RECORDING_DEPTH_ENABLE_BOOL = 328,
 
+    /**
+     * @brief Notify slave devices to start firmware upgrade.
+     * @attention Write only. The value must be true to trigger the notification.
+     */
+    OB_PROP_MASTER_DEVICE_NOTIFY_SLAVE_UPGRADE_BOOL = 329,
+
     /** @brief NTP synchronization interval in seconds. Read and write. */
     OB_PROP_NTP_SYNC_INTERVAL_SEC_INT = 318,
 

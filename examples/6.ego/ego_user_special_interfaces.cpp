@@ -109,6 +109,27 @@ bool exportConvertedCalibYaml(const ob::DataAcquisitionDevice &device, OBPropert
     return true;
 }
 
+bool notifySlaveUpgrade(const ob::DataAcquisitionDevice &device) {
+    try {
+        const auto property = OB_PROP_MASTER_DEVICE_NOTIFY_SLAVE_UPGRADE_BOOL;
+        if(!device.isPropertySupported(property, OB_PERMISSION_WRITE)) {
+            std::cerr << "Master-to-slave upgrade notification is unsupported by this device or firmware.\n";
+            return false;
+        }
+
+        device.setBoolProperty(property, true);
+        std::cout << "Slave upgrade notification sent.\n";
+        return true;
+    }
+    catch(const ob::Error &error) {
+        std::cerr << "Failed to notify slave upgrade: " << error.what() << '\n';
+    }
+    catch(const std::exception &error) {
+        std::cerr << "Failed to notify slave upgrade: " << error.what() << '\n';
+    }
+    return false;
+}
+
 struct SyncModeOption {
     const char           *name;
     OBMultiDeviceSyncMode mode;
@@ -170,6 +191,7 @@ void printCommands(bool interactive = false) {
                  "                                  Use the same future timestamp on each device for a multi-device test.\n"
                  "  get-utc-tsf-anchor              Read the UTC-to-TSF offset after configuration.\n"
                  "  get-device-model-type           Read the device model type.\n"
+                 "  notify-slave-upgrade             Notify slave devices to start firmware upgrade.\n"
                  "  get-converted-camera-calib-yaml Read property 4078 and save converted-camera-calib.yaml.\n"
                  "  get-converted-imu-calib-yaml    Read property 4079 and save converted-imu-calib.yaml.\n";
     if(interactive) {
@@ -499,6 +521,7 @@ void validateCommand(const std::string &command, const char *input) {
                            || command == "get-time-sync-mode"
                            || command == "get-converted-camera-calib-yaml"
                            || command == "get-converted-imu-calib-yaml";
+    const bool noValueCommand = command == "notify-slave-upgrade";
     const bool needsValue = command == "set-ip" || command == "set-interval" || command == "set-sync-mode" || command == "set-voice-prompt-language"
                             || command == "schedule-after-ms" || command == "schedule-at-us" || command == "set-quality-inspection"
                             || command == "set-wifi-enabled"
@@ -506,7 +529,7 @@ void validateCommand(const std::string &command, const char *input) {
                             || command == "set-unified-storage"
                             || command == "set-recording-depth"
                             || command == "set-time-sync-mode";
-    if(!readsOnly && !needsValue) {
+    if(!readsOnly && !needsValue && !noValueCommand) {
         throw std::invalid_argument("Unknown command: " + command);
     }
     if(needsValue && !input) {
@@ -518,7 +541,7 @@ void validateCommand(const std::string &command, const char *input) {
         }
         throw std::invalid_argument(command + " requires one value");
     }
-    if(readsOnly && input) {
+    if((readsOnly || noValueCommand) && input) {
         throw std::invalid_argument(command + " takes no value");
     }
     if(command == "set-quality-inspection" && std::string(input) != "on" && std::string(input) != "off") {
@@ -607,6 +630,11 @@ void runCommand(const ob::DataAcquisitionDevice &device, const std::string &comm
         }
 
         std::cout << "Device model type: " << device.getDeviceModelType() << '\n';
+    }
+    else if(command == "notify-slave-upgrade") {
+        if(!notifySlaveUpgrade(device)) {
+            throw std::runtime_error("Failed to notify slave upgrade");
+        }
     }
     else if(command == "get-converted-camera-calib-yaml") {
         if(!exportConvertedCalibYaml(device, OB_RAW_DATA_CONVERTED_CAMERA_CALIB_YAML,
