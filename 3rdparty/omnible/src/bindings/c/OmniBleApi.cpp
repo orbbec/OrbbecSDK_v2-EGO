@@ -2275,7 +2275,8 @@ OmniBleStatus WriteRequestAndPollReadImpl(Session& session, const char* write_se
 
 std::vector<DiscoveredPeripheral> ScanPeripheralsInternal(Session& session, int scan_timeout_ms,
                                                           OmniBleScanResultCallback callback, void* user_data,
-                                                          OmniBleStatus* out_status) {
+                                                          OmniBleStatus* out_status,
+                                                          bool wait_for_scan_lock = true) {
     if (out_status == nullptr) {
         throw std::invalid_argument("out_status must not be null");
     }
@@ -2292,11 +2293,20 @@ std::vector<DiscoveredPeripheral> ScanPeripheralsInternal(Session& session, int 
 
 #if defined(_WIN32)
     std::unique_lock<omnible::ble::SharedMutex> scan_guard(g_windows_scan_connect_mutex, std::defer_lock);
-    const auto scan_budget = omnible::ble::OperationBudget::Current();
-    if (scan_budget == omnible::ble::BudgetTimePoint::max()) scan_guard.lock();
-    else if (!scan_guard.try_lock_until(scan_budget)) throw omnible::ble::BleError(omnible::ble::ErrorCode::Timeout,
-        "BLE operation deadline expired while waiting for the Windows adapter scan lock.");
+    if (!wait_for_scan_lock) {
+        if (!scan_guard.try_lock()) {
+            *out_status = OMNIBLE_STATUS_OPERATION_FAILED;
+            return {};
+        }
+    } else {
+        const auto scan_budget = omnible::ble::OperationBudget::Current();
+        if (scan_budget == omnible::ble::BudgetTimePoint::max()) scan_guard.lock();
+        else if (!scan_guard.try_lock_until(scan_budget)) throw omnible::ble::BleError(omnible::ble::ErrorCode::Timeout,
+            "BLE operation deadline expired while waiting for the Windows adapter scan lock.");
+    }
     CheckApiOperationBudget();
+#else
+    (void)wait_for_scan_lock;
 #endif
 
     if (!session.backend) session.backend = omnible::ble::CreateBackend();
@@ -2385,8 +2395,9 @@ std::vector<DiscoveredPeripheral> ScanPeripheralsInternal(Session& session, int 
 }
 
 std::vector<DiscoveredPeripheral> ScanPeripherals(Session& session, int scan_timeout_ms,
-                                                  OmniBleStatus* out_status) {
-    return ScanPeripheralsInternal(session, scan_timeout_ms, nullptr, nullptr, out_status);
+                                                  OmniBleStatus* out_status,
+                                                  bool wait_for_scan_lock = true) {
+    return ScanPeripheralsInternal(session, scan_timeout_ms, nullptr, nullptr, out_status, wait_for_scan_lock);
 }
 
 const std::vector<DiscoveredPeripheral>* TryGetRecentScanResults(Session& session) {
@@ -3228,8 +3239,11 @@ uint32_t RescanBatchDeviceForRetry(Session& session, ScanSnapshot& shared_snapsh
     const bool reuse = last_scan != std::chrono::steady_clock::time_point{} &&
         std::chrono::steady_clock::now() - last_scan < std::chrono::milliseconds(kBatchRetryRescanTimeoutMs);
     if (!reuse) {
+        // Peer workers hold the shared Windows adapter lock while connecting.
+        // A retry rescan must not queue as a pending writer because that blocks
+        // new connection readers behind it. Scan only when the adapter is free.
         std::vector<DiscoveredPeripheral> fresh =
-            ScanPeripherals(session, kBatchRetryRescanTimeoutMs, &scan_status);
+            ScanPeripherals(session, kBatchRetryRescanTimeoutMs, &scan_status, false);
         if (scan_status == OMNIBLE_STATUS_OK) {
             std::lock_guard<std::mutex> snapshot_guard(shared_snapshot.mutex);
             shared_snapshot.rescan_cache = std::move(fresh);
@@ -3237,7 +3251,14 @@ uint32_t RescanBatchDeviceForRetry(Session& session, ScanSnapshot& shared_snapsh
             cached = &shared_snapshot.rescan_cache;
         }
     }
-    if (scan_status != OMNIBLE_STATUS_OK) return 0;
+    if (scan_status != OMNIBLE_STATUS_OK) {
+        DiagnosticLogLazy("batch-rescan", [&]() {
+            return "batch_id=" + std::to_string(batch_id) + " device_index=" + std::to_string(device_index) +
+                   " address=" + address + " stage=skipped scan_reused=" + std::to_string(reuse) +
+                   " action=retry-known-address";
+        });
+        return 0;
+    }
     size_t missing = 0;
     const auto refreshed = MergeSnapshotEntries(shared_snapshot, *cached, &missing);
     uint32_t device_missing_scans = 0;

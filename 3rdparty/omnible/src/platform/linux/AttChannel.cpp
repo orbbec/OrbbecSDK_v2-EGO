@@ -26,10 +26,10 @@ namespace {
 
 const std::uint16_t kAttCid = 4;
 const std::uint16_t kDefaultAttMtu = 23;
-// The reference direct-GATT path requests 128, not 512. The provisioning
-// characteristic exchange is a handful of short frames, so a larger MTU buys
-// nothing while a peer that rejects it would fall back to the 23-byte default.
-const std::uint16_t kRequestedAttMtu = 128;
+// A004 can carry eleven 32-byte names in one write request, which requires an
+// ATT MTU of 374 bytes. Request the protocol maximum and use the negotiated
+// value when a peer offers a smaller MTU.
+const std::uint16_t kRequestedAttMtu = 512;
 const std::uint16_t kFirstHandle = 0x0001;
 const std::uint16_t kLastHandle = 0xffff;
 const std::uint16_t kPrimaryServiceUuid = 0x2800;

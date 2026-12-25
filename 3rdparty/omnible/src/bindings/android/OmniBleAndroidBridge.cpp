@@ -254,14 +254,18 @@ void FailPendingForAddress(const std::string& address) {
     }
 }
 
-// A failed FindClass/GetMethodID/NewObject leaves a pending Java exception.
-// Registration must not leak it into the caller: the JNI entry point turns a
-// zero result into a status code, and a pending exception would surface in Java
-// as an unexplained crash instead.
-void ClearPendingJniException(JNIEnv* env) {
-    if (env != nullptr && env->ExceptionCheck()) {
-        env->ExceptionClear();
-    }
+// Java bridge calls must return through the native BLE status path. Leaving a
+// pending exception on the attached thread makes later JNI calls fail CheckJNI
+// and can surface as an unrelated Java crash.
+bool ClearPendingJniException(JNIEnv* env) {
+    if (env == nullptr || !env->ExceptionCheck()) return false;
+    env->ExceptionClear();
+    return true;
+}
+
+jstring NewJavaString(JNIEnv* env, const std::string& text) {
+    jstring result = env->NewStringUTF(text.c_str());
+    return ClearPendingJniException(env) ? nullptr : result;
 }
 
 // A missed GetMethodID leaves NoSuchMethodError pending; a following JNI call
@@ -291,13 +295,17 @@ jobject MakeUuid(JNIEnv* env, const std::string& text) {
         env->DeleteLocalRef(uuid_class);
         return nullptr;
     }
-    jstring java_text = env->NewStringUTF(text.c_str());
+    jstring java_text = NewJavaString(env, text);
+    if (java_text == nullptr) {
+        env->DeleteLocalRef(uuid_class);
+        return nullptr;
+    }
     jobject uuid = env->CallStaticObjectMethod(uuid_class, from_string, java_text);
+    const bool java_exception = ClearPendingJniException(env);
     env->DeleteLocalRef(java_text);
     env->DeleteLocalRef(uuid_class);
-    if (env->ExceptionCheck()) {
+    if (java_exception) {
         // UUID.fromString raises IllegalArgumentException on malformed text.
-        ClearPendingJniException(env);
         return nullptr;
     }
     return uuid;
@@ -576,12 +584,31 @@ long RegisterAndroidBridge(JNIEnv* env, jobject context) {
         return 0;
     }
     g_context = env->NewGlobalRef(context);
-    g_bridge = env->NewObject(g_refs.bridge_class, g_refs.constructor, g_context);
-    if (g_bridge != nullptr) {
-        g_bridge = env->NewGlobalRef(g_bridge);
-    } else {
-        ClearPendingJniException(env);
+    const bool context_failed = ClearPendingJniException(env);
+    if (g_context == nullptr || context_failed) {
+        if (g_context != nullptr) env->DeleteGlobalRef(g_context);
+        g_context = nullptr;
+        SetErrorLocked("The Android Application Context could not be retained for the BLE bridge.");
+        return 0;
+    }
+    jobject local_bridge = env->NewObject(g_refs.bridge_class, g_refs.constructor, g_context);
+    const bool construction_failed = ClearPendingJniException(env);
+    if (local_bridge == nullptr || construction_failed) {
+        if (local_bridge != nullptr) env->DeleteLocalRef(local_bridge);
+        env->DeleteGlobalRef(g_context);
+        g_context = nullptr;
         SetErrorLocked("The Java BLE bridge could not be constructed with the Application Context.");
+        return 0;
+    }
+    g_bridge = env->NewGlobalRef(local_bridge);
+    const bool retain_failed = ClearPendingJniException(env);
+    env->DeleteLocalRef(local_bridge);
+    if (g_bridge == nullptr || retain_failed) {
+        if (g_bridge != nullptr) env->DeleteGlobalRef(g_bridge);
+        env->DeleteGlobalRef(g_context);
+        g_bridge = nullptr;
+        g_context = nullptr;
+        SetErrorLocked("The Java BLE bridge could not be retained for the Android backend.");
         return 0;
     }
     __android_log_print(ANDROID_LOG_DEBUG, "OmniBleNativeBridge",
@@ -608,8 +635,7 @@ bool AndroidBridgeAvailable() {
         return false;
     }
     const bool result = env->CallBooleanMethod(g_bridge, g_refs.is_available) == JNI_TRUE;
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
+    if (ClearPendingJniException(env)) {
         Detach(detach);
         return false;
     }
@@ -641,7 +667,8 @@ void AndroidBridgeStartScan(const AndroidScanEventCallback& callback, const Oper
         g_scan_callback = callback;
         g_scan_results.clear();
     }
-    const int code = env->CallIntMethod(g_bridge, g_refs.start_scan, static_cast<jlong>(token));
+    const jint java_code = env->CallIntMethod(g_bridge, g_refs.start_scan, static_cast<jlong>(token));
+    const int code = ClearPendingJniException(env) ? -1 : java_code;
     __android_log_print(ANDROID_LOG_DEBUG, "OmniBleNativeBridge",
                         "AndroidBridgeStartScan Java returned code=%d token=%ld", code, token);
     Detach(detach);
@@ -674,10 +701,26 @@ void AndroidBridgeStopScan() {
 
     JNIEnv* detach = nullptr;
     JNIEnv* env = Attach(&detach);
+    bool stop_failed = false;
     if (env != nullptr && g_bridge != nullptr && g_refs.stop_scan != nullptr) {
         env->CallVoidMethod(g_bridge, g_refs.stop_scan, static_cast<jlong>(token));
+        stop_failed = ClearPendingJniException(env);
     }
     Detach(detach);
+
+    if (stop_failed) {
+        {
+            std::lock_guard<std::mutex> lock(g_scan_mutex);
+            if (g_scan_token == token) {
+                g_scan_active = false;
+                g_scan_stopped = true;
+            }
+        }
+        g_scan_stopped_ready.notify_all();
+        __android_log_print(ANDROID_LOG_DEBUG, "OmniBleNativeBridge",
+                            "AndroidBridgeStopScan Java call failed token=%ld", token);
+        return;
+    }
 
     std::unique_lock<std::mutex> lock(g_scan_mutex);
     g_scan_stopped_ready.wait_for(lock, kScanStopTimeout, [token] { return g_scan_stopped || g_scan_token != token; });
@@ -715,10 +758,15 @@ bool AndroidBridgeConnect(const std::string& address, const OperationContext& co
         }
         long token = 0;
         std::shared_ptr<PendingCall> pending = RegisterPendingForAddress(&token, address);
-        jstring java_address = env->NewStringUTF(address.c_str());
-        const int code =
-            env->CallIntMethod(g_bridge, g_refs.connect, static_cast<jlong>(token), java_address, JNI_FALSE);
-        env->DeleteLocalRef(java_address);
+        jstring java_address = NewJavaString(env, address);
+        const bool string_failed = java_address == nullptr;
+        const jint java_code = string_failed
+                                   ? -1
+                                   : env->CallIntMethod(g_bridge, g_refs.connect, static_cast<jlong>(token),
+                                                        java_address, JNI_FALSE);
+        const bool java_exception = string_failed || ClearPendingJniException(env);
+        if (java_address != nullptr) env->DeleteLocalRef(java_address);
+        const int code = java_exception ? -1 : java_code;
         if (code != 0) {
             ReleasePending(token);
             Detach(detach);
@@ -735,10 +783,13 @@ bool AndroidBridgeConnect(const std::string& address, const OperationContext& co
             // run the same interval. The call can only fail closed if the
             // method is missing, which is not fatal to the connection.
             if (g_refs.request_priority != nullptr) {
-                jstring priority_address = env->NewStringUTF(address.c_str());
-                env->CallIntMethod(g_bridge, g_refs.request_priority, priority_address,
-                                   static_cast<jint>(kConnectionPriorityHigh));
-                env->DeleteLocalRef(priority_address);
+                jstring priority_address = NewJavaString(env, address);
+                if (priority_address != nullptr) {
+                    env->CallIntMethod(g_bridge, g_refs.request_priority, priority_address,
+                                       static_cast<jint>(kConnectionPriorityHigh));
+                    ClearPendingJniException(env);
+                    env->DeleteLocalRef(priority_address);
+                }
             }
             connected = true;
         }
@@ -759,9 +810,12 @@ void AndroidBridgeDisconnect(const std::string& address) {
     JNIEnv* detach = nullptr;
     JNIEnv* env = Attach(&detach);
     if (env != nullptr && g_bridge != nullptr && g_refs.disconnect != nullptr) {
-        jstring java_address = env->NewStringUTF(address.c_str());
-        env->CallVoidMethod(g_bridge, g_refs.disconnect, java_address);
-        env->DeleteLocalRef(java_address);
+        jstring java_address = NewJavaString(env, address);
+        if (java_address != nullptr) {
+            env->CallVoidMethod(g_bridge, g_refs.disconnect, java_address);
+            ClearPendingJniException(env);
+            env->DeleteLocalRef(java_address);
+        }
     }
     Detach(detach);
     // A local disconnect may not produce a Java callback (the GATT object is
@@ -787,10 +841,14 @@ std::uint16_t AndroidBridgeRequestMtu(const std::string& address, std::uint16_t 
     }
     long token = 0;
     std::shared_ptr<PendingCall> pending = RegisterPendingForAddress(&token, address);
-    jstring java_address = env->NewStringUTF(address.c_str());
-    const int code = env->CallIntMethod(g_bridge, g_refs.request_mtu, static_cast<jlong>(token),
-                                        java_address, static_cast<jint>(requested));
-    env->DeleteLocalRef(java_address);
+    jstring java_address = NewJavaString(env, address);
+    const bool string_failed = java_address == nullptr;
+    const jint java_code = string_failed
+                               ? -1
+                               : env->CallIntMethod(g_bridge, g_refs.request_mtu, static_cast<jlong>(token),
+                                                    java_address, static_cast<jint>(requested));
+    const int code = (string_failed || ClearPendingJniException(env)) ? -1 : java_code;
+    if (java_address != nullptr) env->DeleteLocalRef(java_address);
     int reply_code = -1;
     std::string payload;
     // A peer that ignores the exchange must not hold the caller for anything
@@ -798,7 +856,7 @@ std::uint16_t AndroidBridgeRequestMtu(const std::string& address, std::uint16_t 
     // seconds separates "slow controller" from "this peer will never answer".
     const int wait_ms = std::min(context.BoundedWaitMs(std::chrono::milliseconds(10000)),
                                  static_cast<int>(kMtuTimeout.count()));
-    const bool waited = WaitForPending(pending, wait_ms, &reply_code, &payload, nullptr);
+    const bool waited = code == 0 && WaitForPending(pending, wait_ms, &reply_code, &payload, nullptr);
     ReleasePending(token);
     Detach(detach);
     // The Java side reports a transport-level failure through its return code,
@@ -830,10 +888,18 @@ std::vector<ServiceInfo> AndroidBridgeServices(const std::string& address, const
     }
     long token = 0;
     std::shared_ptr<PendingCall> pending = RegisterPendingForAddress(&token, address);
-    jstring java_address = env->NewStringUTF(address.c_str());
-    env->CallVoidMethod(g_bridge, g_refs.discover_services, static_cast<jlong>(token), java_address);
-    env->DeleteLocalRef(java_address);
+    jstring java_address = NewJavaString(env, address);
+    const bool string_failed = java_address == nullptr;
+    if (!string_failed) {
+        env->CallVoidMethod(g_bridge, g_refs.discover_services, static_cast<jlong>(token), java_address);
+    }
+    const bool java_exception = string_failed || ClearPendingJniException(env);
+    if (java_address != nullptr) env->DeleteLocalRef(java_address);
     Detach(detach);
+    if (java_exception) {
+        ReleasePending(token);
+        throw BleError(ErrorCode::OperationFailed, "Android GATT service discovery could not start.");
+    }
     int code = -1;
     std::string payload;
     if (!WaitForPending(pending, context.BoundedWaitMs(std::chrono::milliseconds(10000)), &code, &payload, nullptr)) {
@@ -861,7 +927,7 @@ std::vector<std::uint8_t> AndroidBridgeRead(const std::string& address, const st
     long token = 0;
     std::shared_ptr<PendingCall> pending = RegisterPendingForAddress(&token, address);
     LocalRefs refs(env);
-    refs.Add(env->NewStringUTF(address.c_str()));
+    refs.Add(NewJavaString(env, address));
     refs.Add(MakeUuid(env, service));
     refs.Add(MakeUuid(env, characteristic));
     if (!refs.Complete()) {
@@ -871,8 +937,9 @@ std::vector<std::uint8_t> AndroidBridgeRead(const std::string& address, const st
         throw BleError(ErrorCode::InvalidArgument,
                        "Android GATT read needs a valid service and characteristic UUID.");
     }
-    const int code = env->CallIntMethod(g_bridge, g_refs.read, static_cast<jlong>(token), refs.At(0), refs.At(1),
-                                        refs.At(2));
+    const jint java_code = env->CallIntMethod(g_bridge, g_refs.read, static_cast<jlong>(token), refs.At(0), refs.At(1),
+                                              refs.At(2));
+    const int code = ClearPendingJniException(env) ? -1 : java_code;
     refs.Release();
     Detach(detach);
     if (code != 0) {
@@ -902,29 +969,34 @@ void AndroidBridgeWrite(const std::string& address, const std::string& service, 
     long token = 0;
     std::shared_ptr<PendingCall> pending = RegisterPendingForAddress(&token, address);
     LocalRefs refs(env);
-    refs.Add(env->NewStringUTF(address.c_str()));
+    refs.Add(NewJavaString(env, address));
     refs.Add(MakeUuid(env, service));
     refs.Add(MakeUuid(env, characteristic));
     jbyteArray java_data = env->NewByteArray(static_cast<jsize>(data.size()));
-    if (java_data != nullptr && data.size() > 0) {
+    const bool allocation_failed = ClearPendingJniException(env);
+    if (!allocation_failed && java_data != nullptr && data.size() > 0) {
         env->SetByteArrayRegion(java_data, 0, static_cast<jsize>(data.size()),
                                 reinterpret_cast<const jbyte*>(data.data()));
     }
+    const bool copy_failed = ClearPendingJniException(env);
     if (!refs.Complete()) {
+        if (java_data != nullptr) env->DeleteLocalRef(java_data);
         refs.Release();
         ReleasePending(token);
         Detach(detach);
         throw BleError(ErrorCode::InvalidArgument,
                        "Android GATT write needs a valid service and characteristic UUID.");
     }
-    if (java_data == nullptr) {
+    if (allocation_failed || copy_failed || java_data == nullptr) {
+        if (java_data != nullptr) env->DeleteLocalRef(java_data);
         refs.Release();
         ReleasePending(token);
         Detach(detach);
         throw BleError(ErrorCode::OperationFailed, "Android GATT write could not allocate its payload.");
     }
-    const int code = env->CallIntMethod(g_bridge, g_refs.write, static_cast<jlong>(token), refs.At(0), refs.At(1),
-                                        refs.At(2), java_data, with_response ? JNI_TRUE : JNI_FALSE);
+    const jint java_code = env->CallIntMethod(g_bridge, g_refs.write, static_cast<jlong>(token), refs.At(0), refs.At(1),
+                                              refs.At(2), java_data, with_response ? JNI_TRUE : JNI_FALSE);
+    const int code = ClearPendingJniException(env) ? -1 : java_code;
     env->DeleteLocalRef(java_data);
     refs.Release();
     Detach(detach);
@@ -964,7 +1036,7 @@ void AndroidBridgeSubscribe(const std::string& address, const std::string& servi
         g_notify_callbacks[NotificationKey(address, service, characteristic)] = callback;
     }
     LocalRefs refs(env);
-    refs.Add(env->NewStringUTF(address.c_str()));
+    refs.Add(NewJavaString(env, address));
     refs.Add(MakeUuid(env, service));
     refs.Add(MakeUuid(env, characteristic));
     if (!refs.Complete()) {
@@ -975,8 +1047,9 @@ void AndroidBridgeSubscribe(const std::string& address, const std::string& servi
         throw BleError(ErrorCode::InvalidArgument,
                        "Android GATT subscription needs a valid service and characteristic UUID.");
     }
-    const int code = env->CallIntMethod(g_bridge, g_refs.subscribe, static_cast<jlong>(0), refs.At(0), refs.At(1),
-                                        refs.At(2), indicate ? JNI_TRUE : JNI_FALSE);
+    const jint java_code = env->CallIntMethod(g_bridge, g_refs.subscribe, static_cast<jlong>(0), refs.At(0), refs.At(1),
+                                              refs.At(2), indicate ? JNI_TRUE : JNI_FALSE);
+    const int code = ClearPendingJniException(env) ? -1 : java_code;
     refs.Release();
     Detach(detach);
     if (code != 0) {
@@ -992,13 +1065,14 @@ void AndroidBridgeUnsubscribe(const std::string& address, const std::string& ser
     JNIEnv* env = Attach(&detach);
     if (env != nullptr && g_bridge != nullptr && g_refs.unsubscribe != nullptr) {
         LocalRefs refs(env);
-        refs.Add(env->NewStringUTF(address.c_str()));
+        refs.Add(NewJavaString(env, address));
         refs.Add(MakeUuid(env, service));
         refs.Add(MakeUuid(env, characteristic));
         // A malformed UUID means nothing was ever registered under it, so there
         // is no bridge call to make; the callback map entry is dropped below.
         if (refs.Complete()) {
             env->CallVoidMethod(g_bridge, g_refs.unsubscribe, refs.At(0), refs.At(1), refs.At(2));
+            ClearPendingJniException(env);
         }
         refs.Release();
     }

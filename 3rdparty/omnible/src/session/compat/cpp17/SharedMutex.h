@@ -32,6 +32,13 @@ public:
         ready_.notify_all();
     }
 
+    bool try_lock() {
+        std::lock_guard<std::shared_mutex> guard(mutex_);
+        if (writer_ || readers_ != 0) return false;
+        writer_ = true;
+        return true;
+    }
+
     bool try_lock_until(std::chrono::steady_clock::time_point deadline) {
         std::unique_lock<std::shared_mutex> guard(mutex_);
         while (writer_ || readers_ != 0) {

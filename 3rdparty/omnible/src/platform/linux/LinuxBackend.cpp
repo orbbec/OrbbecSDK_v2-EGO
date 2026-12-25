@@ -29,16 +29,6 @@ const char kPropertiesInterface[] = "org.freedesktop.DBus.Properties";
 const char kObjectManagerInterface[] = "org.freedesktop.DBus.ObjectManager";
 
 const int kCallTimeoutMs = 5000;
-const int kStopDiscoveryTimeoutMs = 5000;
-const std::chrono::milliseconds kStopDiscoveryPoll(50);
-
-DBusMessage* PropertyGet(const std::string& path, const std::string& interface,
-                         const std::string& property) {
-    DBusMessage* message = NewMethodCall(kBluezService, path, kPropertiesInterface, "Get");
-    AppendStringArg(message, interface);
-    AppendStringArg(message, property);
-    return message;
-}
 
 void SetDiscoveryFilter(BluezBus* bus, const std::string& adapter_path, int timeout_ms) {
     DBusMessage* message = NewMethodCall(kBluezService, adapter_path, kAdapterInterface,
@@ -188,15 +178,6 @@ public:
         } catch (...) {
         }
 
-        // The baseline waits for Discovering=false; a device that keeps the
-        // adapter busy must not turn StopScan into an unbounded wait.
-        const std::chrono::steady_clock::time_point deadline =
-            std::chrono::steady_clock::now() + std::chrono::milliseconds(kStopDiscoveryTimeoutMs);
-        while (std::chrono::steady_clock::now() < deadline) {
-            bool discovering = false;
-            if (TryDiscovering(&discovering) && !discovering) break;
-            std::this_thread::sleep_for(kStopDiscoveryPoll);
-        }
         {
             std::lock_guard<std::mutex> lock(mutex_);
             // ScanResults() is part of the contract after StopScan(): the public
@@ -374,25 +355,6 @@ public:
     }
 
 private:
-    bool TryDiscovering(bool* discovering) {
-        DBusMessage* request = PropertyGet(path_, kAdapterInterface, "Discovering");
-        DBusMessage* reply = nullptr;
-        std::string name;
-        std::string message;
-        const bool ok = bus_->TryCall(request, &reply, &name, &message, kCallTimeoutMs);
-        dbus_message_unref(request);
-        if (!ok || reply == nullptr) {
-            if (reply != nullptr) dbus_message_unref(reply);
-            return false;
-        }
-        BluezPropertyMap properties;
-        const bool decoded = DecodeVariantProperty(reply, "Discovering", &properties) &&
-                             properties.has_discovering;
-        if (decoded && discovering != nullptr) *discovering = properties.discovering;
-        dbus_message_unref(reply);
-        return decoded;
-    }
-
     void PumpLoop() {
         while (running_) bus_->DispatchOnce(100);
     }
