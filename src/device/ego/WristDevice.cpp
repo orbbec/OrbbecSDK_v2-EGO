@@ -14,6 +14,7 @@
 #include "sensor/imu/GyroSensor.hpp"
 #include "hid/SharedDataStreamPort.hpp"
 #include "hid/EgoStateService.hpp"
+#include "hid/BatteryInfoService.hpp"
 #include "hid/DirectionKeyService.hpp"
 #include "usb/uvc/UvcDevicePort.hpp"
 
@@ -53,6 +54,8 @@
 namespace libobsensor {
 
 namespace {
+constexpr uint16_t wristHub1Pid = 0x1214;
+
 std::shared_ptr<const StreamProfile> normalizeH265AliasProfile(const std::shared_ptr<const StreamProfile> &profile) {
     if(profile && profile->getFormat() == OB_FORMAT_HEVC) {
         return profile->clone(OB_FORMAT_H265);
@@ -77,7 +80,7 @@ WristDevice::WristDevice(const std::shared_ptr<const IDeviceEnumInfo> &info) : D
 WristDevice::~WristDevice() noexcept {}
 
 void WristDevice::init() {
-    const bool isWristHub1 = enumInfo_->getPid() == 0x1214;
+    const bool isWristHub1 = enumInfo_->getPid() == wristHub1Pid;
     initSensorList();
     initProperties();
 
@@ -398,6 +401,13 @@ void WristDevice::initSensorList() {
             auto sharedHidPort = getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM);
             return std::make_shared<DirectionKeyService>(this, sharedHidPort->createClientPort());
         });
+
+        if(enumInfo_->getPid() == wristHub1Pid) {
+            registerComponent(OB_DEV_COMPONENT_BATTERY_INFO_SERVICE, [this]() {
+                auto sharedHidPort = getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM);
+                return std::make_shared<BatteryInfoService>(this, sharedHidPort->createClientPort());
+            });
+        }
 
         registerComponent(OB_DEV_COMPONENT_EGO_STATE_SERVICE, [this]() {
             auto sharedHidPort = getComponentT<SharedDataStreamPort>(OB_DEV_COMPONENT_SHARED_HID_STREAM);
