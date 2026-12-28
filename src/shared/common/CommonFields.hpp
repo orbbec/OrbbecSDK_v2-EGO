@@ -27,6 +27,8 @@ typedef enum {
     OB_DEVICE_GROUP_GEMINI330_INFO   = 5,
     // Gemini 435 series (DeviceIdentifier)
     OB_DEVICE_GROUP_GEMINI435LE      = 6,
+    // EGO6B network device (DeviceIdentifier)
+    OB_DEVICE_GROUP_EGO6B_NET        = 7,
 } DeviceGroupType;
 
 //  XML base nodes

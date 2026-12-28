@@ -53,6 +53,7 @@ inline void setExtensionDeviceInfo(const std::string &libraryName, const std::sh
     std::vector<std::pair<DeviceGroupType, std::vector<DeviceIdentifier> *>> vidPidContainers = {
         { OB_DEVICE_GROUP_GEMINI330_PURE, &pure330 },       { OB_DEVICE_GROUP_DABAIA, &DaBaiADevPids },      { OB_DEVICE_GROUP_GEMINI335LE, &G335LeDevPids },
         { OB_DEVICE_GROUP_GEMINI330_DABAIA, &G330DevPids }, { OB_DEVICE_GROUP_GEMINI435LE, &G435LeDevPids },
+        { OB_DEVICE_GROUP_EGO6B_NET, &EGO6BDevPids },
     };
     std::vector<std::pair<DeviceGroupType, std::vector<DeviceInfoEntry> *>> infoContainers = {
         { OB_DEVICE_GROUP_GEMINI330_INFO, &G330DeviceInfoList },
