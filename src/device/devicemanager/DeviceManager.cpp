@@ -396,6 +396,32 @@ DeviceEnumInfoList DeviceManager::getDeviceInfoList() {
         deviceInfoList.insert(deviceInfoList.end(), infos.begin(), infos.end());
     }
 
+#if defined(BUILD_NET_PAL)
+    // A device added manually by IP is kept in customConnectedDevices_. If its
+    // endpoint later becomes visible to the normal network enumerator, both
+    // entries can be returned. In particular, the custom entry may still
+    // contain the placeholder SN "Unknown" even though the enumerated entry
+    // has the real device identity. Suppress only this narrow duplicate case;
+    // keep all other custom devices unchanged.
+    auto hasKnownEnumeratedEthernetDeviceWithMac = [&deviceInfoList](const std::string &mac) {
+        if(mac.empty()) {
+            return false;
+        }
+
+        for(const auto &info: deviceInfoList) {
+            if(!info || info->getConnectionType() != "Ethernet" || info->getDeviceSn() == "Unknown" || info->getDeviceSn().empty()) {
+                continue;
+            }
+
+            auto netPort = findNetControlPort(*info);
+            if(netPort && getKnownMac(*netPort) == mac) {
+                return true;
+            }
+        }
+        return false;
+    };
+#endif
+
     {
         std::unique_lock<std::mutex> lock(customConnectedDevicesMutex_);
         std::unique_lock<std::mutex> lock2(createdDevicesMutex_);
@@ -413,7 +439,20 @@ DeviceEnumInfoList DeviceManager::getDeviceInfoList() {
                 continue;
             }
 
-            deviceInfoList.push_back(customIter->second);
+#if defined(BUILD_NET_PAL)
+            const auto &customInfo = customIter->second;
+            if(customInfo && customInfo->getConnectionType() == "Ethernet" && customInfo->getDeviceSn() == "Unknown") {
+                auto netPort = findNetControlPort(*customInfo);
+                if(netPort && hasKnownEnumeratedEthernetDeviceWithMac(getKnownMac(*netPort))) {
+                    ++customIter;
+                    continue;
+                }
+            }
+#else
+            const auto &customInfo = customIter->second;
+#endif
+
+            deviceInfoList.push_back(customInfo);
             ++customIter;
         }
     }
