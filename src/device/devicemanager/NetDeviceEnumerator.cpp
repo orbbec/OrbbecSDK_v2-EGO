@@ -56,6 +56,50 @@ std::string formatMac(const OBMacAddress &macAddress) {
     return macString;
 }
 
+void logNetDeviceEnumList(const char *tag, const DeviceEnumInfoList &deviceList) {
+    LOG_DEBUG("[NetEnumDiag] {} count={}", tag, deviceList.size());
+
+    std::map<std::string, size_t> uidCounts;
+    std::map<std::string, size_t> snCounts;
+    size_t                          index = 0;
+    for(const auto &item: deviceList) {
+        if(!item) {
+            LOG_WARN("[NetEnumDiag] {}[{}] is null", tag, index++);
+            continue;
+        }
+
+        uidCounts[item->getUid()]++;
+        if(!item->getDeviceSn().empty()) {
+            snCounts[item->getDeviceSn()]++;
+        }
+
+        std::string mac;
+        std::string ip;
+        const auto &ports = item->getSourcePortInfoList();
+        if(!ports.empty()) {
+            auto netPort = std::dynamic_pointer_cast<const NetSourcePortInfo>(ports.front());
+            if(netPort) {
+                mac = netPort->mac;
+                ip  = netPort->address;
+            }
+        }
+
+        LOG_DEBUG("[NetEnumDiag] {}[{}] name={}, pid=0x{:04X}, sn={}, uid={}, mac={}, ip={}, connection={}", tag, index++, item->getName(),
+                  item->getPid(), item->getDeviceSn(), item->getUid(), mac, ip, item->getConnectionType());
+    }
+
+    for(const auto &entry: uidCounts) {
+        if(entry.second > 1) {
+            LOG_WARN("[NetEnumDiag] {} duplicate UID/MAC: uid={}, count={}", tag, entry.first, entry.second);
+        }
+    }
+    for(const auto &entry: snCounts) {
+        if(entry.second > 1) {
+            LOG_WARN("[NetEnumDiag] {} duplicate SN: sn={}, count={}", tag, entry.first, entry.second);
+        }
+    }
+}
+
 // PID and MAC are queried through the same VendorPropertyAccessor so they use
 // the same network source port and TCP connection context.
 VendorNetDeviceIdentity getVendorNetDeviceIdentity(const std::shared_ptr<const NetSourcePortInfo> &info) {
@@ -115,6 +159,7 @@ NetDeviceEnumerator::NetDeviceEnumerator(DeviceChangedCallback callback, std::sh
     : platform_(Platform::getInstance()), deviceActivityManager_(deviceActivityManager) {
     setDeviceChangedCallback(callback);
     deviceInfoList_ = queryDeviceList();
+    logNetDeviceEnumList("initial deviceInfoList", deviceInfoList_);
     if(!deviceInfoList_.empty()) {
         LOG_DEBUG("Current net device list: ({})", deviceInfoList_.size());
         for(auto &&item: deviceInfoList_) {
@@ -163,7 +208,9 @@ DeviceEnumInfoList NetDeviceEnumerator::queryDeviceList() {
         LOG_DEBUG(" - mac: {}, ip: {}, port: {}, sn: {}, pid: 0x{:04X}", info->mac, info->address, info->port, info->serialNumber, info->pid);
     }
     // Filter the device info list here
-    return deviceInfoMatch(portInfoList);
+    auto deviceInfoList = deviceInfoMatch(portInfoList);
+    logNetDeviceEnumList("queryDeviceList result", deviceInfoList);
+    return deviceInfoList;
 }
 
 uint16_t NetDeviceEnumerator::getDevicePid(std::shared_ptr<const NetSourcePortInfo> info, uint16_t defaultPid, bool tryCamera, bool tryLiDAR) {
@@ -240,6 +287,9 @@ DeviceEnumInfoList NetDeviceEnumerator::deviceInfoMatch(const SourcePortInfoList
 void NetDeviceEnumerator::setDeviceChangedCallback(DeviceChangedCallback callback) {
     std::unique_lock<std::mutex> lock(deviceChangedCallbackMutex_);
     deviceChangedCallback_ = [callback, this](DeviceEnumInfoList removed, DeviceEnumInfoList added) {
+        logNetDeviceEnumList("callback removed", removed);
+        logNetDeviceEnumList("callback added", added);
+        LOG_DEBUG("[NetEnumDiag] dispatch device changed callback: removed={}, added={}", removed.size(), added.size());
         if(devEnumChangedCallbackThread_.joinable()) {
             devEnumChangedCallbackThread_.join();
         }
@@ -377,6 +427,7 @@ bool NetDeviceEnumerator::handleDeviceRemoved(std::string devUid) {
         deviceActivityManager_->removeActivity(removedDevice->getUid());
     }
     // printf current device list
+    size_t currentDeviceCount = 0;
     {
         std::unique_lock<std::recursive_mutex> lock(deviceInfoListMutex_);
         LOG_DEBUG("Current net device list: ({})", deviceInfoList_.size());
@@ -393,10 +444,12 @@ bool NetDeviceEnumerator::handleDeviceRemoved(std::string devUid) {
                 ++it;
             }
         }
+        currentDeviceCount = deviceInfoList_.size();
     }
     // callback
     std::unique_lock<std::mutex> lock(deviceChangedCallbackMutex_);
     if(deviceChangedCallback_) {
+        LOG_DEBUG("[NetEnumDiag] removed callback source: devUid={}, removedCount={}, currentCount={}", devUid, removedDevs.size(), currentDeviceCount);
         deviceChangedCallback_(removedDevs, {});
     }
     return true;
@@ -407,6 +460,7 @@ bool NetDeviceEnumerator::handleDeviceArrival(std::string devUid) {
 
     // arrival: handle all arrival devices
     DeviceEnumInfoList addedDevs;
+    DeviceEnumInfoList currentDeviceInfoList;
     {
         auto                                   devices = queryDeviceList();
         std::unique_lock<std::recursive_mutex> lock(deviceInfoListMutex_);
@@ -415,6 +469,7 @@ bool NetDeviceEnumerator::handleDeviceArrival(std::string devUid) {
             // update device list
             deviceInfoList_.insert(deviceInfoList_.end(), addedDevs.begin(), addedDevs.end());
         }
+        currentDeviceInfoList = deviceInfoList_;
     }
     if(!addedDevs.empty()) {
         LOG_DEBUG("Net device list changed!");
@@ -438,6 +493,8 @@ bool NetDeviceEnumerator::handleDeviceArrival(std::string devUid) {
     // callback
     std::unique_lock<std::mutex> lock(deviceChangedCallbackMutex_);
     if(deviceChangedCallback_ && !addedDevs.empty()) {
+        logNetDeviceEnumList("arrival current deviceInfoList", currentDeviceInfoList);
+        LOG_DEBUG("[NetEnumDiag] arrival callback source: devUid={}, addedCount={}, currentCount={}", devUid, addedDevs.size(), currentDeviceInfoList.size());
         deviceChangedCallback_({}, addedDevs);
     }
     return true;
