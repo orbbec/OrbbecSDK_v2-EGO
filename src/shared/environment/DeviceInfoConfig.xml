@@ -229,7 +229,7 @@
             <!-- EGO Suite6P six-RGB device; same layout as EGO-6W. -->
             <VID>0x2BC5</VID>
             <PID>0x1217</PID>
-            <Name>EGO Suite6P</Name>
+        <Name>EGO-Suite6P</Name>
             <Manufacturer>Orbbec</Manufacturer>
         </EGO6B-GL>
         <EGOPro>
