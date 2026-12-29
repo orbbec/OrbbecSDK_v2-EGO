@@ -643,7 +643,8 @@ void EGO6BNetDevice::initSensorStreamProfile(std::shared_ptr<ISensor> sensor) {
 
     if(sensorType == OB_SENSOR_DEPTH) {
         profileList.erase(std::remove_if(profileList.begin(), profileList.end(), [](const std::shared_ptr<const StreamProfile> &profile) {
-                              return profile->is<VideoStreamProfile>() && profile->as<VideoStreamProfile>()->getFps() == 30;
+                              auto videoProfile = profile->as<VideoStreamProfile>();
+                              return videoProfile && videoProfile->getFps() == 30 && videoProfile->getFormat() != OB_FORMAT_RVL;
                           }),
                           profileList.end());
     }
@@ -665,7 +666,8 @@ void EGO6BNetDevice::initSensorStreamProfile(std::shared_ptr<ISensor> sensor) {
     }
 
     auto streamProfile = StreamProfileFactory::getDefaultStreamProfileFromEnvConfig(deviceInfo_->name_, sensorType);
-    if(streamProfile && !(sensorType == OB_SENSOR_DEPTH && streamProfile->is<VideoStreamProfile>() && streamProfile->as<VideoStreamProfile>()->getFps() == 30)) {
+    if(streamProfile && !(sensorType == OB_SENSOR_DEPTH && streamProfile->is<VideoStreamProfile>() && streamProfile->as<VideoStreamProfile>()->getFps() == 30
+                          && streamProfile->as<VideoStreamProfile>()->getFormat() != OB_FORMAT_RVL)) {
         sensor->updateDefaultStreamProfile(normalizeH265AliasProfile(streamProfile));
     }
 

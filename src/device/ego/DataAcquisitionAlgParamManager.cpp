@@ -461,7 +461,13 @@ void DataAcquisitionAlgParamManager::fetchParamFromDevice() {
 
         try {
             auto cameraParamList = propServer->getStructureDataListProtoV1_1_T<OBCameraParam_Internal_V0, 0>(OB_RAW_DATA_ALIGN_CALIB_PARAM);
-            for(const auto &cameraParam: cameraParamList) {
+            for(size_t index = 0; index < cameraParamList.size(); ++index) {
+                const auto &cameraParam = cameraParamList[index];
+                LOG_INFO("EGO6B raw align calibration[{}]: depth={}x{} fx={} fy={} cx={} cy={} rgb={}x{} fx={} fy={} cx={} cy={}", index,
+                         cameraParam.depthIntrinsic.width, cameraParam.depthIntrinsic.height, cameraParam.depthIntrinsic.fx,
+                         cameraParam.depthIntrinsic.fy, cameraParam.depthIntrinsic.cx, cameraParam.depthIntrinsic.cy,
+                         cameraParam.rgbIntrinsic.width, cameraParam.rgbIntrinsic.height, cameraParam.rgbIntrinsic.fx,
+                         cameraParam.rgbIntrinsic.fy, cameraParam.rgbIntrinsic.cx, cameraParam.rgbIntrinsic.cy);
                 if(cameraParam.depthIntrinsic.width <= 0 || cameraParam.depthIntrinsic.height <= 0 || cameraParam.depthIntrinsic.fx <= 0
                    || cameraParam.depthIntrinsic.fy <= 0) {
                     LOG_WARN("Ignore invalid EGO6B align calibration depth intrinsic: {}x{}, fx={}, fy={}", cameraParam.depthIntrinsic.width,
@@ -574,7 +580,13 @@ void DataAcquisitionAlgParamManager::bindIntrinsic(std::vector<std::shared_ptr<c
                     break;
                 }
             }
+            LOG_INFO("EGO6B bind depth intrinsic: profile={}x{}@{} format={}, matched calibration={}x{} fx={} fy={} cx={} cy={}",
+                     vsp->getWidth(), vsp->getHeight(), vsp->getFps(), static_cast<int>(vsp->getFormat()), matchedParam->depthIntrinsic.width,
+                     matchedParam->depthIntrinsic.height, matchedParam->depthIntrinsic.fx, matchedParam->depthIntrinsic.fy, matchedParam->depthIntrinsic.cx,
+                     matchedParam->depthIntrinsic.cy);
             auto intrinsic = scaleIntrinsicToProfile(matchedParam->depthIntrinsic, static_cast<int>(vsp->getWidth()), static_cast<int>(vsp->getHeight()));
+            LOG_INFO("EGO6B bound depth intrinsic result: profile={}x{} fx={} fy={} cx={} cy={}", intrinsic.width, intrinsic.height, intrinsic.fx, intrinsic.fy,
+                     intrinsic.cx, intrinsic.cy);
             intrinsicMgr->registerVideoStreamIntrinsics(sp, intrinsic);
             intrinsicMgr->registerVideoStreamDistortion(sp, matchedParam->depthDistortion);
             continue;
