@@ -6,6 +6,7 @@
 #include "param/AlgParamManager.hpp"
 
 #include <string>
+#include <vector>
 
 namespace camadapt {
 struct ConvertConfig;
@@ -35,6 +36,9 @@ private:
     std::shared_ptr<camadapt::CameraImuParams> imuYamlParams_;
     std::map<OBStreamType, OBCameraIntrinsic> calibrationIntrinsicList_;
     std::map<OBStreamType,OBCameraDistortion> calibrationCameraDistortionList_;
+    std::vector<OBDepthCalibrationParam> depthCalibParamList_;
+    bool                                isEGO6B_ = false;
+    bool                                hasBinaryImuCalib_ = false;
 };
 
 }  // namespace libobsensor

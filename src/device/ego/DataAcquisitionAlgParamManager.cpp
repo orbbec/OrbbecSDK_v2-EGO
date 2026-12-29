@@ -15,6 +15,7 @@
 #include "camadapt/ConvertJsonValidate.h"
 #include "camadapt/FileIo.h"
 #include "camadapt/YamlSerialization.h"
+#include "common/DeviceSeriesInfo.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -318,7 +319,7 @@ DataAcquisitionAlgParamManager::DataAcquisitionAlgParamManager(IDevice *owner) :
 }
 
 void DataAcquisitionAlgParamManager::bindExtrinsic(std::vector<std::shared_ptr<const StreamProfile>> streamProfileList) {
-    if(!convertConfig_) {
+    if(!convertConfig_ && (!isEGO6B_ || calibrationCameraParamList_.empty())) {
         LOG_WARN("Skip extrinsic binding because conversion parameters are unavailable");
         return;
     }
@@ -356,6 +357,19 @@ std::string DataAcquisitionAlgParamManager::getCameraIdForStreamType(OBStreamTyp
 
 void DataAcquisitionAlgParamManager::fetchParamFromDevice() {
     imuCalibParam_ = IMUCorrector::getDefaultImuCalibParam();
+    auto deviceInfo = getOwner()->getInfo();
+    isEGO6B_ = deviceInfo && isEgo6BDevice(deviceInfo->vid_, deviceInfo->pid_);
+    if(deviceInfo) {
+        LOG_INFO("EGO calibration manager: vid=0x{:04X}, pid=0x{:04X}, name='{}', isEGO6B={}", deviceInfo->vid_, deviceInfo->pid_,
+                 deviceInfo->name_, isEGO6B_);
+    }
+    else {
+        LOG_WARN("EGO calibration manager: device information is unavailable");
+    }
+    hasBinaryImuCalib_ = false;
+    depthCalibParamList_.clear();
+    calibrationCameraParamList_.clear();
+    d2cProfileList_.clear();
 
     std::string alignCalibYaml;
     std::string imuCalibYaml;
@@ -434,9 +448,87 @@ void DataAcquisitionAlgParamManager::fetchParamFromDevice() {
         imuCalibParam_.singleIMUParams[0].timeshift_cam_to_imu = imuYamlParams_->timeshift_cam_imu;
     }
 
+    // EGO6B depth calibration is stored in the legacy binary properties.
+    if(isEGO6B_) {
+        auto propServer = getOwner()->getPropertyServer();
+        try {
+            depthCalibParamList_ = propServer->getStructureDataListProtoV1_1_T<OBDepthCalibrationParam, 1>(OB_RAW_DATA_DEPTH_CALIB_PARAM);
+            LOG_INFO("EGO6B calibration: depth calibration parameter count={}", depthCalibParamList_.size());
+        }
+        catch(const std::exception &e) {
+            LOG_WARN("Failed to read EGO6B depth calibration parameters: {}", e.what());
+        }
+
+        try {
+            auto cameraParamList = propServer->getStructureDataListProtoV1_1_T<OBCameraParam_Internal_V0, 0>(OB_RAW_DATA_ALIGN_CALIB_PARAM);
+            for(const auto &cameraParam: cameraParamList) {
+                if(cameraParam.depthIntrinsic.width <= 0 || cameraParam.depthIntrinsic.height <= 0 || cameraParam.depthIntrinsic.fx <= 0
+                   || cameraParam.depthIntrinsic.fy <= 0) {
+                    LOG_WARN("Ignore invalid EGO6B align calibration depth intrinsic: {}x{}, fx={}, fy={}", cameraParam.depthIntrinsic.width,
+                             cameraParam.depthIntrinsic.height, cameraParam.depthIntrinsic.fx, cameraParam.depthIntrinsic.fy);
+                    continue;
+                }
+
+                OBCameraParam param;
+                param.depthIntrinsic = cameraParam.depthIntrinsic;
+                param.rgbIntrinsic   = cameraParam.rgbIntrinsic;
+                memcpy(&param.depthDistortion, &cameraParam.depthDistortion, sizeof(param.depthDistortion));
+                memcpy(&param.rgbDistortion, &cameraParam.rgbDistortion, sizeof(param.rgbDistortion));
+                param.depthDistortion.model = OB_DISTORTION_BROWN_CONRADY;
+                param.rgbDistortion.model   = OB_DISTORTION_BROWN_CONRADY_K6;
+                param.transform             = cameraParam.transform;
+                param.isMirrored            = false;
+                calibrationCameraParamList_.push_back(param);
+                LOG_INFO("EGO6B calibration: align camera parameter accepted, depth={}x{}, fx={}, fy={}, rgb={}x{}",
+                         cameraParam.depthIntrinsic.width, cameraParam.depthIntrinsic.height, cameraParam.depthIntrinsic.fx,
+                         cameraParam.depthIntrinsic.fy, cameraParam.rgbIntrinsic.width, cameraParam.rgbIntrinsic.height);
+            }
+            LOG_INFO("EGO6B calibration: align camera parameter count={}", calibrationCameraParamList_.size());
+        }
+        catch(const std::exception &e) {
+            LOG_WARN("Failed to read EGO6B align calibration parameters: {}", e.what());
+        }
+
+        try {
+            d2cProfileList_ = propServer->getStructureDataListProtoV1_1_T<OBD2CProfile, 0>(OB_RAW_DATA_D2C_ALIGN_SUPPORT_PROFILE_LIST);
+            LOG_INFO("EGO6B calibration: D2C profile count={}", d2cProfileList_.size());
+        }
+        catch(const std::exception &e) {
+            LOG_WARN("Failed to read EGO6B D2C supported profile list: {}", e.what());
+        }
+
+        std::vector<uint8_t> imuData;
+        BEGIN_TRY_EXECUTE({
+            propServer->getRawData(OB_RAW_DATA_IMU_CALIB_PARAM,
+                                   [&](OBDataTranState state, OBDataChunk *dataChunk) {
+                                       if(state == DATA_TRAN_STAT_TRANSFERRING && dataChunk && dataChunk->data && dataChunk->size > 0) {
+                                           imuData.insert(imuData.end(), dataChunk->data, dataChunk->data + dataChunk->size);
+                                       }
+                                   },
+                                   PROP_ACCESS_INTERNAL);
+        })
+        CATCH_EXCEPTION_AND_EXECUTE({ imuData.clear(); })
+
+        if(!imuData.empty()) {
+            try {
+                imuCalibParam_ = IMUCorrector::parserIMUCalibParamRaw(imuData.data(), static_cast<uint32_t>(imuData.size()));
+                hasBinaryImuCalib_ = true;
+                LOG_INFO("EGO6B calibration: binary IMU calibration read successfully, size={}", imuData.size());
+            }
+            catch(const std::exception &e) {
+                LOG_WARN("Failed to parse EGO6B IMU calibration parameters: {}", e.what());
+            }
+        }
+        else {
+            LOG_WARN("EGO6B calibration: binary IMU calibration data is empty");
+        }
+    }
+    else {
+        LOG_WARN("EGO calibration manager: current device is not recognized as EGO6B; binary EGO6B calibration will not be used");
+    }
+
     calibrationIntrinsicList_.clear();
     calibrationCameraDistortionList_.clear();
-    calibrationCameraParamList_.clear();
     if(convertConfig_ && calibrationData_) {
         auto candidateStreams = getCandidateStreamsFromDeviceSensors(getOwner());
         for(auto streamType: candidateStreams) {
@@ -468,12 +560,27 @@ void DataAcquisitionAlgParamManager::bindIntrinsic(std::vector<std::shared_ptr<c
             continue;
         }
 
-        if(!convertConfig_ || !calibrationData_) {
+        auto vsp = sp->as<VideoStreamProfile>();
+        if(!vsp) {
             continue;
         }
 
-        auto vsp = sp->as<VideoStreamProfile>();
-        if(!vsp) {
+        if(isEGO6B_ && (sp->getType() == OB_STREAM_DEPTH || sp->getType() == OB_STREAM_IR || sp->getType() == OB_STREAM_IR_LEFT
+                        || sp->getType() == OB_STREAM_IR_RIGHT) && !calibrationCameraParamList_.empty()) {
+            const OBCameraParam *matchedParam = &calibrationCameraParamList_.front();
+            for(const auto &param: calibrationCameraParamList_) {
+                if(param.depthIntrinsic.width == static_cast<int16_t>(vsp->getWidth()) && param.depthIntrinsic.height == static_cast<int16_t>(vsp->getHeight())) {
+                    matchedParam = &param;
+                    break;
+                }
+            }
+            auto intrinsic = scaleIntrinsicToProfile(matchedParam->depthIntrinsic, static_cast<int>(vsp->getWidth()), static_cast<int>(vsp->getHeight()));
+            intrinsicMgr->registerVideoStreamIntrinsics(sp, intrinsic);
+            intrinsicMgr->registerVideoStreamDistortion(sp, matchedParam->depthDistortion);
+            continue;
+        }
+
+        if(!convertConfig_ || !calibrationData_) {
             continue;
         }
 
@@ -550,6 +657,18 @@ void DataAcquisitionAlgParamManager::registerBasicExtrinsics() {
             StreamProfileFactory::createVideoStreamProfile(entry.first, OB_FORMAT_ANY, OB_WIDTH_ANY, OB_HEIGHT_ANY, OB_FPS_ANY);
     }
 
+    if(isEGO6B_ && !calibrationCameraParamList_.empty()) {
+        auto depthBasicProfile = StreamProfileFactory::createVideoStreamProfile(OB_STREAM_DEPTH, OB_FORMAT_ANY, OB_WIDTH_ANY, OB_HEIGHT_ANY, OB_FPS_ANY);
+        auto colorBasicProfile = StreamProfileFactory::createVideoStreamProfile(OB_STREAM_COLOR, OB_FORMAT_ANY, OB_WIDTH_ANY, OB_HEIGHT_ANY, OB_FPS_ANY);
+        basicProfiles.emplace(OB_STREAM_DEPTH, depthBasicProfile);
+        basicProfiles.emplace(OB_STREAM_COLOR, colorBasicProfile);
+        for(auto streamType: { OB_STREAM_COLOR_LEFT, OB_STREAM_COLOR_RIGHT, OB_STREAM_COLOR_LEFT_EYE, OB_STREAM_COLOR_RIGHT_EYE,
+                               OB_STREAM_COLOR_LEFT_FRONT, OB_STREAM_COLOR_RIGHT_FRONT }) {
+            basicProfiles.emplace(streamType, StreamProfileFactory::createVideoStreamProfile(streamType, OB_FORMAT_ANY, OB_WIDTH_ANY, OB_HEIGHT_ANY, OB_FPS_ANY));
+        }
+        extrinsicMgr->registerExtrinsics(depthBasicProfile, colorBasicProfile, calibrationCameraParamList_.front().transform);
+    }
+
     if(calibrationData_) {
         for(const auto &fromEntry: streamToCamera) {
             for(const auto &toEntry: streamToCamera) {
@@ -574,12 +693,34 @@ void DataAcquisitionAlgParamManager::registerBasicExtrinsics() {
             break;
         }
     }
+    if(imuReferenceStream == OB_STREAM_UNKNOWN && isEGO6B_ && basicProfiles.find(OB_STREAM_DEPTH) != basicProfiles.end()) {
+        imuReferenceStream = OB_STREAM_DEPTH;
+    }
 
     auto accelBasicStreamProfile = StreamProfileFactory::createAccelStreamProfile(OB_ACCEL_FS_2g, OB_SAMPLE_RATE_1_5625_HZ);
     auto gyroBasicStreamProfile  = StreamProfileFactory::createGyroStreamProfile(OB_GYRO_FS_16dps, OB_SAMPLE_RATE_1_5625_HZ);
 
-    if(imuYamlParams_ && imuReferenceStream != OB_STREAM_UNKNOWN) {
-        auto imuToCam = toObExtrinsic(imuYamlParams_->T_cam_imu);
+    if(imuReferenceStream != OB_STREAM_UNKNOWN && (imuYamlParams_ || hasBinaryImuCalib_)) {
+        OBExtrinsic imuToCam{};
+        if(imuYamlParams_ && !hasBinaryImuCalib_) {
+            imuToCam = toObExtrinsic(imuYamlParams_->T_cam_imu);
+        }
+        else {
+            double imuExtr[16] = { 0 };
+            memcpy(imuExtr, imuCalibParam_.singleIMUParams[0].imu_to_cam_extrinsics, sizeof(imuExtr));
+            imuToCam.rot[0]   = static_cast<float>(imuExtr[0]);
+            imuToCam.rot[1]   = static_cast<float>(imuExtr[1]);
+            imuToCam.rot[2]   = static_cast<float>(imuExtr[2]);
+            imuToCam.rot[3]   = static_cast<float>(imuExtr[4]);
+            imuToCam.rot[4]   = static_cast<float>(imuExtr[5]);
+            imuToCam.rot[5]   = static_cast<float>(imuExtr[6]);
+            imuToCam.rot[6]   = static_cast<float>(imuExtr[8]);
+            imuToCam.rot[7]   = static_cast<float>(imuExtr[9]);
+            imuToCam.rot[8]   = static_cast<float>(imuExtr[10]);
+            imuToCam.trans[0] = static_cast<float>(imuExtr[3]);
+            imuToCam.trans[1] = static_cast<float>(imuExtr[7]);
+            imuToCam.trans[2] = static_cast<float>(imuExtr[11]);
+        }
         auto it       = basicProfiles.find(imuReferenceStream);
         if(it != basicProfiles.end()) {
             extrinsicMgr->registerExtrinsics(accelBasicStreamProfile, it->second, imuToCam);

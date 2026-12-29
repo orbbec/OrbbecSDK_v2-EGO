@@ -3,6 +3,7 @@
 
 #include "EGO6BNetDevice.hpp"
 #include "EGO6BImuCapability.hpp"
+#include "DataAcquisitionAlgParamManager.hpp"
 #include "EGODepthDepthWorkModeManager.hpp"
 #include "EGOStreamStrategy.hpp"
 #include "EGONetVideoSensor.hpp"
@@ -64,6 +65,7 @@ namespace {
 constexpr uint32_t egoVendorConnectTimeoutMs = 2000;
 constexpr uint32_t egoVendorCommTimeoutMs    = 5000;
 #endif
+constexpr uint16_t EGO6B_NET_MAX_CMD_DATA_SIZE = 232;
 
 OBFormat normalizeH265AliasFormat(OBFormat format) {
     return format == OB_FORMAT_HEVC ? OB_FORMAT_H265 : format;
@@ -95,6 +97,7 @@ void EGO6BNetDevice::init() {
 
     fetchDeviceInfo();
     fetchExtensionInfo();
+    registerComponent(OB_DEV_COMPONENT_ALG_PARAM_MANAGER, std::make_shared<DataAcquisitionAlgParamManager>(this));
 
     if(!inRecoveryMode_) {
         initSensorList();
@@ -166,7 +169,14 @@ void EGO6BNetDevice::fetchDeviceInfo() {
     auto version                      = propServer->getStructureDataT<OBVersionInfo>(OB_STRUCT_VERSION);
     deviceInfo_->name_                = version.deviceName;
     deviceInfo_->fwVersion_           = version.firmwareVersion;
-    deviceInfo_->deviceSn_            = version.serialNumber;
+    // serialNumber is a fixed-width 16-byte protocol field. A 16-character
+    // serial has no room for a trailing '\0', so do not assign it as an
+    // unbounded C string. Otherwise the network device name may contain an
+    // extra garbage character (for example '?').
+    const auto *serialBegin = version.serialNumber;
+    const auto *serialEnd   = version.serialNumber + sizeof(version.serialNumber);
+    const auto *nullPos     = std::find(serialBegin, serialEnd, '\0');
+    deviceInfo_->deviceSn_.assign(serialBegin, nullPos);
     deviceInfo_->asicName_            = version.depthChip;
     deviceInfo_->hwVersion_           = version.hardwareVersion;
     deviceInfo_->type_                = static_cast<uint16_t>(version.deviceType);
@@ -451,12 +461,18 @@ void EGO6BNetDevice::initProperties() {
 #endif
 
     auto vendorPropertyAccessor = std::make_shared<LazySuperPropertyAccessor>([this, sourcePort]() {
-        return std::make_shared<VendorPropertyAccessor>(this, sourcePort);
+        auto accessor = std::make_shared<VendorPropertyAccessor>(this, sourcePort);
+        accessor->setRawdataTransferPacketSize(EGO6B_NET_MAX_CMD_DATA_SIZE);
+        accessor->setStructListDataTransferPacketSize(EGO6B_NET_MAX_CMD_DATA_SIZE);
+        return accessor;
     });
 
     // the main property accessor
     registerComponent(OB_DEV_COMPONENT_MAIN_PROPERTY_ACCESSOR, [this, sourcePort]() {
-        return std::make_shared<VendorPropertyAccessor>(this, sourcePort);
+        auto accessor = std::make_shared<VendorPropertyAccessor>(this, sourcePort);
+        accessor->setRawdataTransferPacketSize(EGO6B_NET_MAX_CMD_DATA_SIZE);
+        accessor->setStructListDataTransferPacketSize(EGO6B_NET_MAX_CMD_DATA_SIZE);
+        return accessor;
     });
 
     registerComponent(OB_DEV_COMPONENT_DEVICE_MONITOR, [this, sourcePort]() {
@@ -503,8 +519,10 @@ void EGO6BNetDevice::initProperties() {
     propertyServer->registerProperty(OB_STRUCT_GET_MAG_PRESETS_ODR_LIST, "", "r", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_STRUCT_GET_MAG_PRESETS_FULL_SCALE_LIST, "", "r", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_PROP_MAG_SWITCH_BOOL, "", "rw", vendorPropertyAccessor);
-    // propertyServer->registerProperty(OB_RAW_DATA_IMU_CALIB_PARAM, "", "rw", vendorPropertyAccessor);
-    // propertyServer->registerProperty(OB_RAW_DATA_ALIGN_CALIB_PARAM, "", "r", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_RAW_DATA_DEPTH_CALIB_PARAM, "", "r", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_RAW_DATA_ALIGN_CALIB_PARAM, "", "r", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_RAW_DATA_D2C_ALIGN_SUPPORT_PROFILE_LIST, "", "r", vendorPropertyAccessor);
+    propertyServer->registerProperty(OB_RAW_DATA_IMU_CALIB_PARAM, "", "rw", vendorPropertyAccessor);
 
     propertyServer->registerProperty(OB_RAW_DATA_ALIGN_CALIB_YAML, "r", "r", vendorPropertyAccessor);
     propertyServer->registerProperty(OB_RAW_DATA_IMU_CALIB_YAML, "r", "r", vendorPropertyAccessor);
@@ -652,6 +670,13 @@ void EGO6BNetDevice::initSensorStreamProfile(std::shared_ptr<ISensor> sensor) {
     }
 
     auto profiles = sensor->getStreamProfileList();
+
+    if(sensorType != OB_SENSOR_AUDIO) {
+        auto algParamManager = getComponentT<DataAcquisitionAlgParamManager>(OB_DEV_COMPONENT_ALG_PARAM_MANAGER, false);
+        if(algParamManager) {
+            algParamManager->bindStreamProfileParams(profiles);
+        }
+    }
 
     LOG_DEBUG("Sensor {} created! Found {} stream profiles.", sensorType, profiles.size());
     for(auto &profile: profiles) {

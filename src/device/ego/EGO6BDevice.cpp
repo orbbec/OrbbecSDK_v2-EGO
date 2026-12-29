@@ -4,6 +4,7 @@
 #include "EGO6BDevice.hpp"
 
 #include "EGO6BImuCapability.hpp"
+#include "DataAcquisitionAlgParamManager.hpp"
 
 #include "EGODepthDepthWorkModeManager.hpp"
 #include "EGOStreamDemuxer.hpp"
@@ -58,6 +59,8 @@
 namespace libobsensor {
 
 namespace {
+constexpr uint16_t EGO6B_USB_MAX_CMD_DATA_SIZE = 232;
+
 // The firmware switches this Y16 endpoint between depth and raw disparity.
 class EGO6BDepthSensor : public VideoSensor {
 public:
@@ -114,6 +117,7 @@ void EGO6BDevice::init() {
     // registerComponent(OB_DEV_COMPONENT_DEPTH_WORK_MODE_MANAGER, std::make_shared<EGODepthDepthWorkModeManager>(this));
     fetchDeviceInfo();
     fetchExtensionInfo();
+    registerComponent(OB_DEV_COMPONENT_ALG_PARAM_MANAGER, std::make_shared<DataAcquisitionAlgParamManager>(this));
 
     // EGO6B uses the same USB SD-card file service and multipart-upload protocol as EGO Pro.
     {
@@ -161,6 +165,13 @@ void EGO6BDevice::initSensorStreamProfile(const std::shared_ptr<ISensor> &sensor
     auto profile          = StreamProfileFactory::getDefaultStreamProfileFromEnvConfig(deviceInfo_->name_, sensorType);
     if(profile) {
         sensor->updateDefaultStreamProfile(normalizeH265AliasProfile(profile));
+    }
+
+    if(sensor->getSensorType() != OB_SENSOR_AUDIO) {
+        auto algParamManager = getComponentT<DataAcquisitionAlgParamManager>(OB_DEV_COMPONENT_ALG_PARAM_MANAGER, false);
+        if(algParamManager) {
+            algParamManager->bindStreamProfileParams(sensor->getStreamProfileList());
+        }
     }
 }
 
@@ -257,7 +268,10 @@ void EGO6BDevice::initSensorList() {
             if(auto uvcPort = std::dynamic_pointer_cast<UvcDevicePort>(port)) {
                 uvcPort->updateXuUnit(OB_EGO_XU_UNIT);
             }
-            return std::make_shared<VendorPropertyAccessor>(this, port);
+            auto accessor = std::make_shared<VendorPropertyAccessor>(this, port);
+            accessor->setRawdataTransferPacketSize(EGO6B_USB_MAX_CMD_DATA_SIZE);
+            accessor->setStructListDataTransferPacketSize(EGO6B_USB_MAX_CMD_DATA_SIZE);
+            return accessor;
         });
         registerComponent(OB_DEV_COMPONENT_DEVICE_MONITOR, [this, colorGroupPort]() {
             auto port = getSourcePort(colorGroupPort);
@@ -465,6 +479,10 @@ void EGO6BDevice::initProperties() {
         propertyServer->registerProperty(OB_STRUCT_GET_MAG_PRESETS_ODR_LIST, "", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_STRUCT_GET_MAG_PRESETS_FULL_SCALE_LIST, "", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_MAG_SWITCH_BOOL, "", "rw", vendorAccessor);
+        propertyServer->registerProperty(OB_RAW_DATA_DEPTH_CALIB_PARAM, "", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_RAW_DATA_ALIGN_CALIB_PARAM, "", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_RAW_DATA_D2C_ALIGN_SUPPORT_PROFILE_LIST, "", "r", vendorAccessor);
+        propertyServer->registerProperty(OB_RAW_DATA_IMU_CALIB_PARAM, "", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_FW_RECORDING_STATE_BOOL, "", "r", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_FW_RECORDING_FILE_SPLIT_DURATION_MIN_INT, "rw", "rw", vendorAccessor);
         propertyServer->registerProperty(OB_PROP_RECORDING_DESTINATION_INT, "rw", "rw", vendorAccessor);
