@@ -154,7 +154,8 @@ private:
     X(OB_DEV_COMPONENT_ACCEL_LEFT_SENSOR, "left accel sensor")                                      \
     X(OB_DEV_COMPONENT_ACCEL_RIGHT_SENSOR, "right accel sensor")                                    \
     X(OB_DEV_COMPONENT_GYRO_LEFT_SENSOR, "left gyro sensor")                                        \
-    X(OB_DEV_COMPONENT_GYRO_RIGHT_SENSOR, "right gyro sensor")
+    X(OB_DEV_COMPONENT_GYRO_RIGHT_SENSOR, "right gyro sensor")                                      \
+    X(OB_DEV_COMPONENT_RAW_DATA_SENSOR, "raw data sensor")
 
 // generate enum
 typedef enum {

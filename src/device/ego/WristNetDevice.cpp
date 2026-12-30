@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 #include "WristNetDevice.hpp"
+#include "common/DevicePids.hpp"
 #include "DataAcquisitionAlgParamManager.hpp"
 #include "EGOStreamStrategy.hpp"
 #include "EGONetVideoSensor.hpp"
@@ -11,6 +12,7 @@
 #include "sensor/imu/ImuStreamer.hpp"
 #include "sensor/imu/AccelSensor.hpp"
 #include "sensor/imu/GyroSensor.hpp"
+#include "sensor/raw/RawDataSensor.hpp"
 #include "hid/BatteryInfoService.hpp"
 #include "hid/DirectionKeyService.hpp"
 #include "hid/EgoStateService.hpp"
@@ -55,7 +57,7 @@
 namespace libobsensor {
 
 namespace {
-constexpr uint16_t wristHub1Pid = 0x1214;
+constexpr uint16_t wristHub1Pid = WRIST_HUB_1_PID;
 
 #if defined(BUILD_NET_PAL)
 constexpr uint32_t wristVendorConnectTimeoutMs = 2000;
@@ -315,6 +317,24 @@ void WristNetDevice::initSensorList() {
             auto frameProcessor = factory->createFrameProcessor(OB_SENSOR_COLOR);
             return frameProcessor;
         });
+    }
+
+    // ---- Raw data (RTSP, Wrist Hub PID 0x1214 only) ----
+    auto rawDataPortInfoIter = std::find_if(sourcePortInfoList.begin(), sourcePortInfoList.end(), [](const std::shared_ptr<const SourcePortInfo> &portInfo) {
+        auto rtspInfo = std::dynamic_pointer_cast<const RTSPStreamPortInfo>(portInfo);
+        return rtspInfo && portInfo->portType == SOURCE_PORT_NET_RTSP && rtspInfo->streamType == OB_STREAM_RAW_DATA;
+    });
+
+    if(enumInfo_->getPid() == wristHub1Pid && rawDataPortInfoIter != sourcePortInfoList.end()) {
+        auto rawDataPortInfo = *rawDataPortInfoIter;
+        auto rawRtspPortInfo = std::dynamic_pointer_cast<const RTSPStreamPortInfo>(rawDataPortInfo);
+        LOG_INFO("Register RAW DATA sensor for WristHub-1 PID 0x{:04X}, RTSP port={}, path={}", wristHub1Pid, rawRtspPortInfo->port,
+                 rawRtspPortInfo->rtspPath);
+        registerComponent(OB_DEV_COMPONENT_RAW_DATA_SENSOR, [this, rawDataPortInfo]() {
+            auto port = getSourcePort(rawDataPortInfo);
+            return std::make_shared<RawDataSensor>(this, port);
+        }, true);
+        registerSensorPortInfo(OB_SENSOR_RAW_DATA, rawDataPortInfo);
     }
 
     // ---- IMU (private TCP data stream)

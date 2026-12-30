@@ -228,6 +228,15 @@ std::shared_ptr<Config> Pipeline::checkAndSetConfig(std::shared_ptr<const Config
             }
             config->enableStream(matchedProfileList.front());
         }
+        else if(sensorType == OB_SENSOR_RAW_DATA) {
+            auto iter = std::find_if(sensorSpList.begin(), sensorSpList.end(), [&sp](const std::shared_ptr<const StreamProfile> &candidate) {
+                return candidate->getType() == sp->getType() && candidate->getFormat() == sp->getFormat();
+            });
+            if(iter == sensorSpList.end()) {
+                THROW_INVALID_PARAM_EXCEPTION(utils::string::to_string() << "No matched profile found for:" << sp);
+            }
+            config->enableStream(*iter);
+        }
         else {
             auto profile            = sp->as<VideoStreamProfile>();
             auto matchedProfileList = matchVideoStreamProfile(sensorSpList, profile->getWidth(), profile->getHeight(), profile->getFps(), profile->getFormat(),

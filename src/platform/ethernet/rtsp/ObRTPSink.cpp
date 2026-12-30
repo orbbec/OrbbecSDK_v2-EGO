@@ -74,6 +74,7 @@ namespace {
 constexpr uint32_t kLegacyVideoBufferBytes      = 3U * 3840U * 2160U;
 constexpr uint32_t kPcmBufferBytes              = 65536U;
 constexpr uint32_t kPcmBufferCount              = 32U;
+constexpr uint32_t kRawDataBufferBytes          = 65536U;
 constexpr uint32_t kLegacyVideoBufferCount      = 4U;
 constexpr uint32_t kCodecStaticHeaderReserve    = 64U * 1024U;
 constexpr uint32_t kNetworkFrameHeaderReserve    = sizeof(OBNetworkFrameHeader);
@@ -123,6 +124,8 @@ const char *formatToString(OBFormat format) {
         return "RVL";
     case OB_FORMAT_PCM:
         return "PCM";
+    case OB_FORMAT_RAW_DATA:
+        return "RAW_DATA";
     default:
         return "UNKNOWN";
     }
@@ -137,6 +140,8 @@ uint32_t resolvePayloadBytes(const std::shared_ptr<const StreamProfile> &profile
                              const RTPReceiveBufferConfig &config) {
     if(profile->getFormat() == OB_FORMAT_PCM)
         return kPcmBufferBytes;
+    if(profile->getType() == OB_STREAM_RAW_DATA)
+        return kRawDataBufferBytes;
     if(config.mode == RTPReceiveMode::Legacy)
         return kLegacyVideoBufferBytes;
     if(config.maxPayloadBytes != 0)
@@ -543,6 +548,26 @@ void ObRTPSink::outputFrameFunc() {
         }
 
         if(!output) {
+            continue;
+        }
+
+        if(streamProfile_->getType() == OB_STREAM_RAW_DATA) {
+            TRY_EXECUTE({
+                auto frame = FrameFactory::createFrame(OB_FRAME_RAW_DATA, OB_FORMAT_RAW_DATA, output->getRecvdDataSize());
+                frame->setStreamProfile(streamProfile_);
+                frame->setTimeStampUsec(output->getTimestamp());
+                frame->setSystemTimeStampUsec(utils::getNowTimesUs());
+                frame->setSteadyTimeStampUsec(utils::getSteadyTimeUs());
+                frame->setNumber(output->getSequenceNumber());
+                frame->updateData(output->getRecvdDataBuffer(), output->getRecvdDataSize());
+                frameCallback_(frame);
+                deliveredFrames_.fetch_add(1, std::memory_order_relaxed);
+            });
+
+            {
+                std::unique_lock<std::mutex> lk(reclaimedRTPBufferMutex_);
+                reclaimedRTPBufferQueue_.push(output);
+            }
             continue;
         }
 

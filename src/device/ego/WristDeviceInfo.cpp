@@ -22,6 +22,7 @@
 namespace libobsensor {
 
 static const uint16_t WRIST_COLOR_RTSP_PORT = 8888;
+static const uint16_t WRIST_RAW_DATA_RTSP_PORT = 9091;
 static const uint16_t WRIST_IMU_TCP_PORT    = 8900;  // private TCP IMU data stream
 
 void updateWristDeviceName(uint32_t vid, uint32_t pid, std::string &name, std::string &fullName) {
@@ -116,6 +117,15 @@ std::vector<std::shared_ptr<IDeviceEnumInfo>> WristDeviceInfo::pickNetDevices(co
             auto portInfo = std::dynamic_pointer_cast<const NetSourcePortInfo>(iter->front());
 
             iter->emplace_back(std::make_shared<RTSPStreamPortInfo>(*portInfo, WRIST_COLOR_RTSP_PORT, portInfo->port, OB_STREAM_COLOR));
+
+            if(portInfo->pid == WRIST_HUB_1_PID) {
+                RTPReceiveBufferConfig rawReceiveConfig;
+                rawReceiveConfig.mode = RTPReceiveMode::Legacy;
+                auto rawPortInfo = std::make_shared<RTSPStreamPortInfo>(*portInfo, WRIST_RAW_DATA_RTSP_PORT, portInfo->port, OB_STREAM_RAW_DATA,
+                                                                         rawReceiveConfig);
+                rawPortInfo->rtspPath = "/glove/stream";
+                iter->emplace_back(rawPortInfo);
+            }
 
             // IMU over an independent private TCP data stream
             iter->emplace_back(std::make_shared<NetDataStreamPortInfo>(*portInfo, WRIST_IMU_TCP_PORT, portInfo->port));

@@ -517,6 +517,12 @@ public:
     }
 };
 
+class RawDataStreamProfile : public StreamProfile {
+public:
+    explicit RawDataStreamProfile(const ob_stream_profile_t *impl) : StreamProfile(impl) {}
+    ~RawDataStreamProfile() noexcept override = default;
+};
+
 template <typename T> bool StreamProfile::is() const {
     switch(this->getType()) {
     case OB_STREAM_VIDEO:
@@ -553,6 +559,8 @@ template <typename T> bool StreamProfile::is() const {
         return typeid(T) == typeid(LiDARStreamProfile);
     case OB_STREAM_AUDIO:
         return typeid(T) == typeid(AudioStreamProfile);
+    case OB_STREAM_RAW_DATA:
+        return typeid(T) == typeid(RawDataStreamProfile);
     default:
         break;
     }
@@ -601,6 +609,8 @@ public:
             return std::make_shared<LiDARStreamProfile>(impl);
         case OB_STREAM_AUDIO:
             return std::make_shared<AudioStreamProfile>(impl);
+        case OB_STREAM_RAW_DATA:
+            return std::make_shared<RawDataStreamProfile>(impl);
         default: {
             ob_error *err = ob_create_error(OB_STATUS_ERROR, "Unsupported stream type.", "StreamProfileFactory::create", "", OB_EXCEPTION_TYPE_INVALID_VALUE);
             Error::handle(&err);

@@ -122,6 +122,23 @@ protected:
     uint32_t                   fps_;
 };
 
+class RawDataStreamProfile : public StreamProfile {
+public:
+    explicit RawDataStreamProfile(std::shared_ptr<LazySensor> owner, OBFormat format = OB_FORMAT_RAW_DATA)
+        : StreamProfile(owner, OB_STREAM_RAW_DATA, format) {}
+
+    ~RawDataStreamProfile() noexcept override = default;
+
+    std::shared_ptr<StreamProfile> clone() const override {
+        return std::make_shared<RawDataStreamProfile>(getOwner(), getFormat());
+    }
+
+    std::ostream &operator<<(std::ostream &os) const override {
+        os << "RawDataStreamProfile(type=" << static_cast<int>(getType()) << ", format=" << static_cast<int>(getFormat()) << ")";
+        return os;
+    }
+};
+
 class DisparityBasedStreamProfile : public VideoStreamProfile {
 public:
     DisparityBasedStreamProfile(std::shared_ptr<LazySensor> owner, OBStreamType type, OBFormat format, uint32_t width, uint32_t height, uint32_t fps);

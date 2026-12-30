@@ -1563,6 +1563,13 @@ Boolean MediaSubsession::createSourceObjects(int useSpecialRTPoffset) {
             else if(strcmp(fCodecName, "RAW") == 0) {  // Uncompressed raw video (RFC 4175)
                 fReadSource = fRTPSource = RawVideoRTPSource::createNew(env(), fRTPSocket, fRTPPayloadFormat, fRTPTimestampFrequency);
             }
+            else if(strcmp(fCodecName, "X-GLOVE") == 0) {
+                // WristHub RAW DATA uses a vendor RTP payload without an additional
+                // payload header. Deliver each RTP payload as-is; the SDK does not
+                // assemble packets by the RTP marker bit.
+                fReadSource = fRTPSource = SimpleRTPSource::createNew(env(), fRTPSocket, fRTPPayloadFormat, fRTPTimestampFrequency,
+                                                                       "application/X-GLOVE", 0 /* no payload header */, False /* ignore M bit */);
+            }
             else if(strcmp(fCodecName, "VP8") == 0) {  // VP8 video
                 fReadSource = fRTPSource = VP8VideoRTPSource::createNew(env(), fRTPSocket, fRTPPayloadFormat, fRTPTimestampFrequency);
             }

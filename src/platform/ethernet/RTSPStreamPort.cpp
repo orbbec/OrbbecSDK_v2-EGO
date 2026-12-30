@@ -129,14 +129,23 @@ void RTSPStreamPort::createClient(std::shared_ptr<const StreamProfile> profile, 
         streamType = asp->getType();
         formatStr  = "stream";
     }
+    else if(currentStreamProfile_->is<RawDataStreamProfile>()) {
+        streamType = currentStreamProfile_->getType();
+        formatStr  = "stream";
+    }
     else {
         auto vsp   = currentStreamProfile_->as<VideoStreamProfile>();
         streamType = vsp->getType();
         formatStr  = std::to_string(vsp->getWidth()) + "_" + std::to_string(vsp->getHeight()) + "_" + std::to_string(vsp->getFps()) + "_"
                     + mapFormatToString(vsp->getFormat());
     }
-    std::string url =
-        std::string("rtsp://") + portInfo_->address + ":" + std::to_string(portInfo_->port) + "/" + mapStreamTypeToString(streamType) + "/" + formatStr;
+    std::string url;
+    if(!portInfo_->rtspPath.empty()) {
+        url = std::string("rtsp://") + portInfo_->address + ":" + std::to_string(portInfo_->port) + portInfo_->rtspPath;
+    }
+    else {
+        url = std::string("rtsp://") + portInfo_->address + ":" + std::to_string(portInfo_->port) + "/" + mapStreamTypeToString(streamType) + "/" + formatStr;
+    }
     currentRtspClient_ = ObRTSPClient::createNew(profile, *live555Env_, url.c_str(), callback, rtpReceiveBufferConfig_, 1);
     LOG_DEBUG("ObRTSPClient created! url={}", url);
 }

@@ -1384,6 +1384,8 @@ template <typename T> bool Frame::is() const {
         return (typeid(T) == typeid(LiDARPointsFrame));
     case OB_FRAME_SET:
         return (typeid(T) == typeid(FrameSet));
+    case OB_FRAME_RAW_DATA:
+        return (typeid(T) == typeid(Frame));
     default:
         std::cout << "ob::Frame::is() did not catch frame type: " << (int)this->getType() << std::endl;
         break;

@@ -211,7 +211,8 @@ typedef enum {
     OB_SENSOR_ACCEL_RIGHT = 24,      /**< Right accelerometer */
     OB_SENSOR_GYRO_LEFT   = 25,      /**< Left gyroscope */
     OB_SENSOR_GYRO_RIGHT  = 26,      /**< Right gyroscope */
-    OB_SENSOR_TYPE_COUNT  = 27,      /**The total number of sensor types, is not a valid sensor type */
+    OB_SENSOR_RAW_DATA    = 27,      /**< Raw data stream */
+    OB_SENSOR_TYPE_COUNT  = 28,      /**The total number of sensor types, is not a valid sensor type */
 } OBSensorType,
     ob_sensor_type;
 
@@ -247,7 +248,8 @@ typedef enum {
     OB_STREAM_ACCEL_RIGHT = 24,      /**< Right accelerometer stream */
     OB_STREAM_GYRO_LEFT   = 25,      /**< Left gyroscope stream */
     OB_STREAM_GYRO_RIGHT  = 26,      /**< Right gyroscope stream */
-    OB_STREAM_TYPE_COUNT  = 27,      /**< The total number of stream type,is not a valid stream type */
+    OB_STREAM_RAW_DATA    = 27,      /**< Raw data stream */
+    OB_STREAM_TYPE_COUNT  = 28,      /**< The total number of stream type,is not a valid stream type */
 } OBStreamType,
     ob_stream_type;
 
@@ -285,7 +287,8 @@ typedef enum {
     OB_FRAME_ACCEL_RIGHT = 26,      /**< Right accelerometer frame */
     OB_FRAME_GYRO_LEFT   = 27,      /**< Left gyroscope frame */
     OB_FRAME_GYRO_RIGHT  = 28,      /**< Right gyroscope frame */
-    OB_FRAME_TYPE_COUNT  = 29,      /**< The total number of frame types, is not a valid frame type */
+    OB_FRAME_RAW_DATA    = 29,      /**< Raw data frame */
+    OB_FRAME_TYPE_COUNT  = 30,      /**< The total number of frame types, is not a valid frame type */
 } OBFrameType,
     ob_frame_type;
 
@@ -348,6 +351,7 @@ typedef enum {
     OB_FORMAT_LIDAR_CALIBRATION  = 38, /**< LiDAR calibration mode point format */
     OB_FORMAT_PCM                = 39, /**< PCM audio format (first version fixed at 16-bit little-endian) */
     OB_FORMAT_MAG_ENCODER        = 40, /**< Magnetic angle encoder data format, @ref OBMagEncoderFrameData */
+    OB_FORMAT_RAW_DATA           = 41, /**< Raw data format */
 } OBFormat,
     ob_format;
 

@@ -158,11 +158,12 @@ struct RTSPStreamPortInfo : public NetSourcePortInfo {
         }
         auto netCmpInfo = std::dynamic_pointer_cast<const RTSPStreamPortInfo>(cmpInfo);
         return (address == netCmpInfo->address) && (port == netCmpInfo->port) && (vendorPort == netCmpInfo->vendorPort)
-               && (streamType == netCmpInfo->streamType);
+               && (streamType == netCmpInfo->streamType) && (rtspPath == netCmpInfo->rtspPath);
     };
 
     uint16_t     vendorPort;
     OBStreamType streamType;
+    std::string  rtspPath;
     RTPReceiveBufferConfig rtpReceiveBufferConfig;
 };
 

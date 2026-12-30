@@ -8,6 +8,9 @@
 #include <cstdint>
 #include "DeviceSeriesInfo.hpp"
 namespace libobsensor {
+// WristHub-1 network/USB product identifier.
+constexpr uint16_t WRIST_HUB_1_PID = 0x1214;
+
 constexpr uint16_t EGO_EC130_PID = 0x1211;
 constexpr uint16_t EGO_EC130_1216_PID = 0x1216;
 constexpr uint16_t EGO_EC130_1218_PID = 0x1218;

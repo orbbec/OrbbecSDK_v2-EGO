@@ -34,6 +34,8 @@ std::shared_ptr<StreamProfile> createStreamProfile(OBStreamType streamType, OBFo
     case OB_STREAM_AUDIO:
         // sampleRate/channelCount unknown here; produce a placeholder PCM profile with 0 fields.
         return createAudioStreamProfile(frameFormat == OB_FORMAT_ANY ? OB_FORMAT_PCM : frameFormat, 0, 0, 16, 0, 0);
+    case OB_STREAM_RAW_DATA:
+        return std::make_shared<RawDataStreamProfile>(nullptr, frameFormat == OB_FORMAT_ANY ? OB_FORMAT_RAW_DATA : frameFormat);
     case OB_STREAM_VIDEO:
     case OB_STREAM_DEPTH:
     case OB_STREAM_COLOR:

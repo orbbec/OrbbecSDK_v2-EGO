@@ -198,6 +198,10 @@ std::shared_ptr<IFrameBufferManager> FrameMemoryPool::createFrameBufferManager(O
         auto sp = streamProfile->as<AudioStreamProfile>();
         return createFrameBufferManager(type, sp->getMaxFrameDataSize());
     }
+    else if(streamProfile->is<RawDataStreamProfile>()) {
+        // Raw data has no negotiated dimensions; reserve the same maximum single-packet capacity as the RTSP RAW path.
+        return createFrameBufferManager(type, 64U * 1024U);
+    }
     LOG_WARN("unsupported streamProfile type");
     return nullptr;
 }

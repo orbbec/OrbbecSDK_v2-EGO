@@ -43,6 +43,7 @@ const std::map<OBStreamType, OBFrameType> STREAM_FRAME_TYPE_MAP = {
     { OB_STREAM_COLOR_RIGHT_EYE, OB_FRAME_COLOR_RIGHT_EYE },
     { OB_STREAM_COLOR_LEFT_FRONT, OB_FRAME_COLOR_LEFT_FRONT },
     { OB_STREAM_COLOR_RIGHT_FRONT, OB_FRAME_COLOR_RIGHT_FRONT },
+    { OB_STREAM_RAW_DATA, OB_FRAME_RAW_DATA },
 };
 
 uint64_t getFrameTimestampMsec(const std::shared_ptr<const Frame> &frame, FrameSyncMode syncMode) {

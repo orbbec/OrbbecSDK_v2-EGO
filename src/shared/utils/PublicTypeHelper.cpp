@@ -177,6 +177,8 @@ OBFrameType mapStreamTypeToFrameType(OBStreamType type) {
         return OB_FRAME_LIDAR_POINTS;
     case OB_STREAM_AUDIO:
         return OB_FRAME_AUDIO;
+    case OB_STREAM_RAW_DATA:
+        return OB_FRAME_RAW_DATA;
     default:
         break;
     }
@@ -239,6 +241,8 @@ OBStreamType mapFrameTypeToStreamType(OBFrameType type) {
         return OB_STREAM_LIDAR;
     case OB_FRAME_AUDIO:
         return OB_STREAM_AUDIO;
+    case OB_FRAME_RAW_DATA:
+        return OB_STREAM_RAW_DATA;
     default:
         break;
     }
@@ -299,6 +303,8 @@ OBStreamType mapSensorTypeToStreamType(OBSensorType type) {
         return OB_STREAM_LIDAR;
     case OB_SENSOR_AUDIO:
         return OB_STREAM_AUDIO;
+    case OB_SENSOR_RAW_DATA:
+        return OB_STREAM_RAW_DATA;
     default:
         break;
     }
@@ -359,6 +365,8 @@ OBSensorType mapStreamTypeToSensorType(OBStreamType type) {
         return OB_SENSOR_LIDAR;
     case OB_STREAM_AUDIO:
         return OB_SENSOR_AUDIO;
+    case OB_STREAM_RAW_DATA:
+        return OB_SENSOR_RAW_DATA;
     default:
         break;
     }
@@ -419,6 +427,8 @@ OBSensorType mapFrameTypeToSensorType(OBFrameType type) {
         return OB_SENSOR_LIDAR;
     case OB_FRAME_AUDIO:
         return OB_SENSOR_AUDIO;
+    case OB_FRAME_RAW_DATA:
+        return OB_SENSOR_RAW_DATA;
     default:
         break;
     }
@@ -531,6 +541,7 @@ const std::map<OBSensorType, std::string> Sensor_Str_Map = {
     { OB_SENSOR_CONFIDENCE, "Confidence" },
     { OB_SENSOR_LIDAR, "LiDAR" },
     { OB_SENSOR_AUDIO, "Audio" },
+    { OB_SENSOR_RAW_DATA, "RawData" },
     { OB_SENSOR_UNKNOWN, "Unknown" },
 };
 
@@ -563,7 +574,8 @@ const std::map<OBFrameType, std::string> Frame_Str_Map = { { OB_FRAME_UNKNOWN, "
                                                            { OB_FRAME_RAW_PHASE, "RawPhase" },
                                                            { OB_FRAME_CONFIDENCE, "Confidence" },
                                                            { OB_FRAME_LIDAR_POINTS, "LiDAR Points" },
-                                                           { OB_FRAME_AUDIO, "Audio" } };
+                                                           { OB_FRAME_AUDIO, "Audio" },
+                                                           { OB_FRAME_RAW_DATA, "RawData" } };
 
 const std::map<OBStreamType, std::string> Stream_Str_Map = { { OB_STREAM_UNKNOWN, "Unknown" },
                                                              { OB_STREAM_VIDEO, "Video" },
@@ -592,7 +604,8 @@ const std::map<OBStreamType, std::string> Stream_Str_Map = { { OB_STREAM_UNKNOWN
                                                              { OB_STREAM_COLOR_RIGHT_EYE, "Right Eye Color" },
                                                              { OB_STREAM_COLOR_LEFT_FRONT, "Left Front Color" },
                                                              { OB_STREAM_COLOR_RIGHT_FRONT, "Right Front Color" },
-                                                             { OB_STREAM_AUDIO, "Audio" } };
+                                                             { OB_STREAM_AUDIO, "Audio" },
+                                                             { OB_STREAM_RAW_DATA, "RawData" } };
 
 const std::map<OBAlignMode, std::string> AlignMode_Str_Map = {
     { ALIGN_DISABLE, "Disable" },
@@ -653,6 +666,7 @@ const std::map<OBFormat, std::string> Format_Str_Map = {
     { OB_FORMAT_GYRO, "GYRO" },
     { OB_FORMAT_MAG, "MAG" },
     { OB_FORMAT_MAG_ENCODER, "MAG_ENCODER" },
+    { OB_FORMAT_RAW_DATA, "RAW_DATA" },
     { OB_FORMAT_POINT, "POINT" },
     { OB_FORMAT_RGB_POINT, "RGB_POINT" },
     { OB_FORMAT_RLE, "RLE" },
