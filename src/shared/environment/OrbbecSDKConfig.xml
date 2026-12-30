@@ -3487,8 +3487,8 @@
                 <Format>Y16</Format>
             </Depth>
         </EGO-6W>
-        <EGOSuite6P>
-            <!-- EGO Suite6P uses the same six-RGB defaults as EGO-6W. -->
+        <EGO-Suite6P>
+            <!-- EGO-Suite6P uses the same six-RGB defaults as EGO-6W. -->
             <LinuxUVCDefaultBackend>LibUVC</LinuxUVCDefaultBackend>
 
             <LeftColor>
@@ -3539,7 +3539,7 @@
                 <FPS>30</FPS>
                 <Format>Y16</Format>
             </Depth>
-        </EGOSuite6P>
+        </EGO-Suite6P>
         <!-- EGO-2S-DST uses the same USB/network sensor layout and defaults as EGO. -->
         <EGO-2S-DST>
             <LinuxUVCDefaultBackend>LibUVC</LinuxUVCDefaultBackend>
