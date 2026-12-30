@@ -165,6 +165,14 @@ private:
     FrameBufferReclaimFunc bufferReclaimFunc_;
 };
 
+// Raw data frames use the generic frame payload, but must retain their
+// semantic frame type for ob_frame_get_type() and downstream consumers.
+class RawDataFrame : public Frame {
+public:
+    RawDataFrame(uint8_t *data, size_t dataBufSize, FrameBufferReclaimFunc bufferReclaimFunc = nullptr)
+        : Frame(data, dataBufSize, OB_FRAME_RAW_DATA, std::move(bufferReclaimFunc)) {}
+};
+
 class VideoFrame : public Frame {
 public:
     VideoFrame(uint8_t *data, size_t dataBufSize, OBFrameType type, FrameBufferReclaimFunc bufferReclaimFunc = nullptr);

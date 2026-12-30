@@ -153,6 +153,10 @@ std::shared_ptr<IFrameBufferManager> FrameMemoryPool::createFrameBufferManager(O
         frameBufMgr = std::shared_ptr<FrameBufferManager<FrameSet>>(new FrameBufferManager<FrameSet>(frameBufferSize));
         LOG_DEBUG("Frameset bufferManager created!");
         break;
+    case OB_FRAME_RAW_DATA:
+        frameBufMgr = std::shared_ptr<FrameBufferManager<RawDataFrame>>(new FrameBufferManager<RawDataFrame>(frameBufferSize));
+        LOG_DEBUG("RawDataFrame bufferManager created!");
+        break;
     default:
         if(frameBufferSize != 0) {
             frameBufMgr = std::shared_ptr<FrameBufferManager<Frame>>(new FrameBufferManager<Frame>(frameBufferSize));
