@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <cstring>
 #include <cwctype>
 #include <string>
@@ -89,6 +90,25 @@ std::string narrow(const std::wstring &s) {
     std::string out(size, '\0');
     WideCharToMultiByte(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), &out[0], size, nullptr, nullptr);
     return out;
+}
+
+std::string normalizeUsbIdentity(const std::string &value) {
+    std::string normalized;
+    normalized.reserve(value.size());
+    for(unsigned char ch: value) {
+        if(std::isalnum(ch)) {
+            normalized.push_back(static_cast<char>(std::toupper(ch)));
+        }
+    }
+    return normalized;
+}
+
+bool containsUsbIdentity(const std::wstring &value, const std::string &identity) {
+    const auto normalizedIdentity = normalizeUsbIdentity(identity);
+    if(normalizedIdentity.empty()) {
+        return false;
+    }
+    return normalizeUsbIdentity(narrow(value)).find(normalizedIdentity) != std::string::npos;
 }
 
 // Resolve an audio endpoint to the underlying hardware device id by following the device-topology
@@ -177,7 +197,12 @@ bool WasapiUacDevicePort::bindCaptureEndpoint() {
         auto compactToken = makeCompactVidPidToken(portInfo_->vid, portInfo_->pid);
         LOG_DEBUG("WASAPI: looking for capture endpoint matching {} / {}, {} active endpoint(s) found", narrow(token), narrow(compactToken), count);
 
-        for(UINT i = 0; i < count && mmDevice_ == nullptr; ++i) {
+        std::vector<IMMDevice *> candidates;
+        std::vector<IMMDevice *> uniqueCandidates;
+        candidates.reserve(count);
+        uniqueCandidates.reserve(count);
+
+        for(UINT i = 0; i < count; ++i) {
             IMMDevice *dev = nullptr;
             if(FAILED(collection->Item(i, &dev)) || !dev) {
                 continue;
@@ -228,12 +253,41 @@ bool WasapiUacDevicePort::bindCaptureEndpoint() {
             auto upperHwId       = toUpper(hwId);
             bool matched         = upperInstanceId.find(token) != std::wstring::npos || upperParentId.find(token) != std::wstring::npos
                            || upperHwId.find(token) != std::wstring::npos || upperHwId.find(compactToken) != std::wstring::npos;
+            bool uniqueMatched = false;
             if(matched) {
-                mmDevice_ = dev;
-                dev       = nullptr;  // ownership moved
+                uniqueMatched = containsUsbIdentity(instanceId, portInfo_->uid) || containsUsbIdentity(parentId, portInfo_->uid)
+                             || containsUsbIdentity(hwId, portInfo_->uid) || containsUsbIdentity(instanceId, portInfo_->serial)
+                             || containsUsbIdentity(parentId, portInfo_->serial) || containsUsbIdentity(hwId, portInfo_->serial);
+                candidates.push_back(dev);
+                if(uniqueMatched) {
+                    uniqueCandidates.push_back(dev);
+                }
+                dev = nullptr;  // ownership moved to candidates
             }
             if(dev) {
                 dev->Release();
+            }
+        }
+        IMMDevice *selected = nullptr;
+        if(uniqueCandidates.size() == 1) {
+            selected = uniqueCandidates.front();
+            LOG_DEBUG("WASAPI: selected unique capture endpoint for uid='{}'", portInfo_->uid);
+        }
+        else if(uniqueCandidates.empty() && candidates.size() == 1) {
+            selected = candidates.front();
+            LOG_DEBUG("WASAPI: selected the only VID/PID matching capture endpoint");
+        }
+        else {
+            LOG_ERROR("WASAPI: ambiguous capture endpoint for vid=0x{:04X}, pid=0x{:04X}, uid='{}', vidPidCandidates={}, uniqueCandidates={}",
+                      portInfo_->vid, portInfo_->pid, portInfo_->uid, candidates.size(), uniqueCandidates.size());
+        }
+
+        if(selected) {
+            mmDevice_ = selected;
+        }
+        for(auto *candidate: candidates) {
+            if(candidate != selected) {
+                candidate->Release();
             }
         }
         collection->Release();
