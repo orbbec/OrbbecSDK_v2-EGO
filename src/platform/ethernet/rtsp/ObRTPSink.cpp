@@ -74,8 +74,9 @@ namespace {
 constexpr uint32_t kLegacyVideoBufferBytes      = 3U * 3840U * 2160U;
 constexpr uint32_t kPcmBufferBytes              = 65536U;
 constexpr uint32_t kPcmBufferCount              = 32U;
-constexpr uint32_t kRawDataBufferBytes          = 65536U;
+constexpr uint32_t kRawDataBufferBytes          = 4096U;
 constexpr uint32_t kLegacyVideoBufferCount      = 4U;
+constexpr uint32_t kRawDataBufferCount           = 128U;
 constexpr uint32_t kCodecStaticHeaderReserve    = 64U * 1024U;
 constexpr uint32_t kNetworkFrameHeaderReserve    = sizeof(OBNetworkFrameHeader);
 
@@ -141,7 +142,7 @@ uint32_t resolvePayloadBytes(const std::shared_ptr<const StreamProfile> &profile
     if(profile->getFormat() == OB_FORMAT_PCM)
         return kPcmBufferBytes;
     if(profile->getType() == OB_STREAM_RAW_DATA)
-        return kRawDataBufferBytes;
+        return config.maxPayloadBytes != 0 ? config.maxPayloadBytes : kRawDataBufferBytes;
     if(config.mode == RTPReceiveMode::Legacy)
         return kLegacyVideoBufferBytes;
     if(config.maxPayloadBytes != 0)
@@ -158,6 +159,8 @@ uint32_t resolveBufferCount(const std::shared_ptr<const StreamProfile> &profile,
                             const RTPReceiveBufferConfig &config) {
     if(profile->getFormat() == OB_FORMAT_PCM)
         return kPcmBufferCount;
+    if(profile->getType() == OB_STREAM_RAW_DATA)
+        return config.preferredBufferCount != 0 ? config.preferredBufferCount : kRawDataBufferCount;
     if(config.mode == RTPReceiveMode::Legacy)
         return kLegacyVideoBufferCount;
 
@@ -392,9 +395,7 @@ Boolean ObRTPSink::continuePlaying() {
         if(!outputRTPBufferQueue_.empty()) {
             currentBuffer_ = outputRTPBufferQueue_.front();
             outputRTPBufferQueue_.pop();
-            if(rtpReceiveBufferConfig_.mode == RTPReceiveMode::ProfileDropOldest) {
-                droppedPoolExhaustionFrames_.fetch_add(1, std::memory_order_relaxed);
-            }
+            droppedPoolExhaustionFrames_.fetch_add(1, std::memory_order_relaxed);
             if(rtpReceiveBufferConfig_.mode == RTPReceiveMode::Legacy) {
                 ++legacyPoolExhaustionDropsSinceLastLog_;
                 const auto now = std::chrono::steady_clock::now();
@@ -567,6 +568,14 @@ void ObRTPSink::outputFrameFunc() {
             {
                 std::unique_lock<std::mutex> lk(reclaimedRTPBufferMutex_);
                 reclaimedRTPBufferQueue_.push(output);
+            }
+            const auto now = std::chrono::steady_clock::now();
+            if(now - lastRawDataStatsLogTime_ >= std::chrono::seconds(5)) {
+                LOG_INFO("RAW DATA RTSP stats: stream={}, received={}, delivered={}, dropped={}, queuePeak={}, maxQueueDelayUs={}",
+                         streamId_ ? streamId_ : "", receivedFrames_.load(std::memory_order_relaxed), deliveredFrames_.load(std::memory_order_relaxed),
+                         droppedPoolExhaustionFrames_.load(std::memory_order_relaxed), outputQueuePeak_.load(std::memory_order_relaxed),
+                         maxQueueDelayUs_.load(std::memory_order_relaxed));
+                lastRawDataStatsLogTime_ = now;
             }
             continue;
         }

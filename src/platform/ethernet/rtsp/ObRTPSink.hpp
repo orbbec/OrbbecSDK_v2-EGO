@@ -201,6 +201,7 @@ private:
     std::atomic<uint64_t> maxQueueDelayUs_{ 0 };
 
     std::chrono::steady_clock::time_point lastLegacyPoolExhaustionLogTime_{};
+    std::chrono::steady_clock::time_point lastRawDataStatsLogTime_{};
     uint64_t                              legacyPoolExhaustionDropsSinceLastLog_ = 0;
 
     std::thread outputFrameThread_;

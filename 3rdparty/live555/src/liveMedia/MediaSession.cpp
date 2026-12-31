@@ -1565,8 +1565,8 @@ Boolean MediaSubsession::createSourceObjects(int useSpecialRTPoffset) {
             }
             else if(strcmp(fCodecName, "X-GLOVE") == 0) {
                 // WristHub RAW DATA uses a vendor RTP payload without an additional
-                // payload header. Deliver each RTP payload as-is; the SDK does not
-                // assemble packets by the RTP marker bit.
+                // payload header. Keep one SDK callback per RTP payload because
+                // the Wrist RAW DATA consumer parses each packet independently.
                 fReadSource = fRTPSource = SimpleRTPSource::createNew(env(), fRTPSocket, fRTPPayloadFormat, fRTPTimestampFrequency,
                                                                        "application/X-GLOVE", 0 /* no payload header */, False /* ignore M bit */);
             }

@@ -6,14 +6,20 @@
 #include "utils.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -24,6 +30,55 @@ namespace {
 constexpr uint16_t kDefaultDevicePort = 8090;
 constexpr uint32_t kRawHeaderSize     = 15;  // Header(3) + Seq(2) + Timestamp(8) + PayloadLength(2)
 constexpr uint32_t kRawCrcSize        = 4;
+constexpr size_t   kRawPacketQueueSize = 4096;
+
+class RawPacketQueue {
+public:
+    bool push(const std::shared_ptr<ob::Frame> &frame) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(stopped_) {
+            return false;
+        }
+        if(queue_.size() >= kRawPacketQueueSize) {
+            queue_.pop_front();
+            ++droppedPackets_;
+        }
+        queue_.push_back(frame);
+        condition_.notify_one();
+        return true;
+    }
+
+    std::shared_ptr<ob::Frame> pop() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        condition_.wait(lock, [&]() { return stopped_ || !queue_.empty(); });
+        if(queue_.empty()) {
+            return nullptr;
+        }
+        auto frame = queue_.front();
+        queue_.pop_front();
+        return frame;
+    }
+
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stopped_ = true;
+        }
+        condition_.notify_all();
+    }
+
+    uint64_t droppedPackets() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return droppedPackets_;
+    }
+
+private:
+    mutable std::mutex                    mutex_;
+    std::condition_variable               condition_;
+    std::deque<std::shared_ptr<ob::Frame>> queue_;
+    bool                                   stopped_ = false;
+    uint64_t                               droppedPackets_ = 0;
+};
 
 std::string readInput(const char *prompt) {
 #if defined(_WIN32)
@@ -135,17 +190,63 @@ int main() try {
         return EXIT_FAILURE;
     }
 
-    rawSensor->start(rawProfile, [](std::shared_ptr<ob::Frame> frame) {
+    RawPacketQueue packetQueue;
+    std::atomic<uint64_t> sdkCallbackPackets{ 0 };
+    std::atomic<uint64_t> sdkCallbackBytes{ 0 };
+
+    // Parse packets outside the SDK callback. The callback only transfers the
+    // shared frame into a bounded application queue and returns immediately.
+    std::thread packetWorker([&]() {
+        auto lastReport = std::chrono::steady_clock::now();
+        uint64_t processedPackets = 0;
+        uint64_t processedBytes   = 0;
+        uint32_t lastPacketSize   = 0;
+
+        while(true) {
+            auto frame = packetQueue.pop();
+            if(!frame) {
+                break;
+            }
+            ++processedPackets;
+            processedBytes += frame->getDataSize();
+            lastPacketSize = frame->getDataSize();
+
+            const auto now = std::chrono::steady_clock::now();
+            const auto elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(now - lastReport).count();
+            if(elapsedUs >= 1000000) {
+                const auto sdkPackets = sdkCallbackPackets.exchange(0);
+                const auto sdkBytes   = sdkCallbackBytes.exchange(0);
+                const auto processedRate = static_cast<double>(processedPackets) * 1000000.0 / static_cast<double>(elapsedUs);
+                const auto averageSize = processedPackets == 0 ? 0.0 : static_cast<double>(processedBytes) / static_cast<double>(processedPackets);
+                std::cout << "RAW DATA stats: sdkPackets=" << sdkPackets << ", sdkBytes=" << sdkBytes
+                          << ", processedRate=" << processedRate << " fps, averageSize=" << averageSize
+                          << " bytes, lastSize=" << lastPacketSize << ", sampleQueueDropped=" << packetQueue.droppedPackets() << std::endl;
+                inspectRawProtocolPacket(frame);
+                processedPackets = 0;
+                processedBytes   = 0;
+                lastReport       = now;
+            }
+        }
+    });
+
+    try {
+        rawSensor->start(rawProfile, [&](std::shared_ptr<ob::Frame> frame) {
         if(!frame) {
             return;
         }
 
-        // One SDK callback corresponds to one received RAW DATA packet.
-        // The payload is intentionally not parsed, joined, filtered, or modified.
-        std::cout << "RAW DATA packet: index=" << frame->getIndex() << ", size=" << frame->getDataSize()
-                  << " bytes, timestamp=" << frame->getTimeStampUs() << " us" << std::endl;
-        inspectRawProtocolPacket(frame);
-    });
+        // One SDK callback corresponds to one received RAW DATA packet. Do
+        // not join, filter, or modify the packet passed to the application.
+        sdkCallbackPackets.fetch_add(1, std::memory_order_relaxed);
+        sdkCallbackBytes.fetch_add(frame->getDataSize(), std::memory_order_relaxed);
+        packetQueue.push(frame);
+        });
+    }
+    catch(...) {
+        packetQueue.stop();
+        packetWorker.join();
+        throw;
+    }
 
     std::cout << "RAW DATA stream started. Press q or ESC to stop." << std::endl;
     while(true) {
@@ -155,7 +256,16 @@ int main() try {
         }
     }
 
-    rawSensor->stop();
+    try {
+        rawSensor->stop();
+    }
+    catch(...) {
+        packetQueue.stop();
+        packetWorker.join();
+        throw;
+    }
+    packetQueue.stop();
+    packetWorker.join();
     return EXIT_SUCCESS;
 }
 catch(const ob::Error &error) {
