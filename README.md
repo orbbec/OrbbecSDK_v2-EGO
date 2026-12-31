@@ -380,7 +380,7 @@ Orbbec Viewer is an all-in-one graphical user interface (GUI) built on the Orbbe
 
 ### 2.4 API Reference
 
-[Orbbec SDK v2 API User Guide](https://orbbec.github.io/docs/OrbbecSDKv2_API_User_Guide/), this document provides an overview of key features in the Orbbec SDK v2 and demonstrates how to use its most commonly used APIs. For more detailed APIs, please refer to [Orbbec SDK v2 API Reference](https://orbbec.github.io/docs/OrbbecSDKv2/index.html)
+[Orbbec SDK v2 API User Guide](https://orbbec.github.io/docs/OrbbecSDKv2_DataAcquisition_User_Guide), this document provides an overview of key features in the Orbbec SDK v2 and demonstrates how to use its most commonly used APIs. For more detailed APIs, please refer to [Orbbec SDK v2 API Reference](https://orbbec.github.io/docs/OrbbecSDKv2/index.html)
 
 ### 2.5 Camera Parameters and Value Ranges
 

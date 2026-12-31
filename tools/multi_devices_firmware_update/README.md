@@ -307,5 +307,5 @@ Press any key to exit...
 ## See Also
 
 - [Firmware Update Sample](../../examples/2.device.firmware_update/README.md) - Single device firmware update with more control options
-- [Orbbec SDK Documentation](https://orbbec.github.io/docs/OrbbecSDKv2_API_User_Guide/)
+- [Orbbec SDK Documentation](https://orbbec.github.io/docs/OrbbecSDKv2_DataAcquisition_User_Guide)
 - [Firmware Repository](https://github.com/orbbec/OrbbecFirmware) - This tool is not suitable for Femto Mega, Femto Mega I, and Femto Bolt devices. For these devices, please refer to this repository.

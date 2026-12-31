@@ -189,7 +189,7 @@ Device is the device object, which can be used to obtain the device information,
 
 ## Run Sample
 
-- Build the firmware update sample, please refer [compile documents](https://orbbec.github.io/docs/OrbbecSDKv2_API_User_Guide/source/2_QuickStarts/QuickStarts.html#quickstarts).The following instructions use the SDK package (.zip) as an example.
+- Build the firmware update sample, please refer [compile documents](https://orbbec.github.io/docs/OrbbecSDKv2_DataAcquisition_User_Guide).The following instructions use the SDK package (.zip) as an example.
 
     **Linux**: Download Linux x64/ARM64 [Orbbec SDK v2 zip package](https://github.com/orbbec/OrbbecSDK_v2/releases) and run setup.sh in the root directory to compile the sample. The executable will be in the bin folder.
 

@@ -4,7 +4,7 @@
 
 The OpenNI protocol cameras use the proprietary OpenNI protocol for data transmission and require the OpenNI2 SDK for development. UVC protocol cameras represent an upgrade for certain existing OpenNI protocol devices, requiring a corresponding firmware upgraded. These upgraded cameras now support data transmission via the UVC protocol. Products that have been upgraded include the Astra Mini Pro, Astra Mini S Pro, and in the future, the Gemini E, Gemini UW, Gemini EW, DaBai Max, DaBai Max Pro, Dabai DW, Dabai DCW, Dabai DCW2, and Dabai DW2. These devices require the open-source [Orbbec SDK v2](https://github.com/orbbec/OrbbecSDK_v2) for development,The supported devices and firmware version numbers can also be found in the documentation at this link.
 
-As the APIs of OpenNI2 SDK and Orbbec SDK v2 differ significantly, this document maps commonly used OpenNI interfaces to their Orbbec SDK v2 equivalents.If you need to switch from the OpenNI2 SDK to the Orbbec SDK v2, please refer to the [Orbbec SDK V2 C++ API User Guide](https://orbbec.github.io/docs/OrbbecSDKv2_API_User_Guide/) for the operational procedures.
+As the APIs of OpenNI2 SDK and Orbbec SDK v2 differ significantly, this document maps commonly used OpenNI interfaces to their Orbbec SDK v2 equivalents.If you need to switch from the OpenNI2 SDK to the Orbbec SDK v2, please refer to the [Orbbec SDK V2 C++ API User Guide](https://orbbec.github.io/docs/OrbbecSDKv2_DataAcquisition_User_Guide) for the operational procedures.
 
 ## 2. Advantages of Upgrading to UVC Protocol
 
