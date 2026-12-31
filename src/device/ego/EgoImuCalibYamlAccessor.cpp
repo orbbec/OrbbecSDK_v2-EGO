@@ -152,9 +152,14 @@ std::string EgoImuCalibYamlAccessor::convertImuYamlForUser(const std::string &ra
     const auto &masterMode = selectMasterMode(masterCamera, imuParams);
     auto adaptedMasterCam  = camadapt::computeCameraParams(rawMasterCamera, masterMode.transform);
 
+    LOG_INFO("IMU yaml reoutput: exposure_center_aligned={}, time_shift_compat_present={}",
+             convertConfig.exposure_center_aligned, convertConfig.time_shift_compat.present);
+
     // Keep camera<->IMU time shift behavior consistent with camadapt's
     // time_shift_compat_aligns_imu0_time_offset rules.
-    auto adaptedImu = camadapt::reoutputImuParams(imuParams, adaptedMasterCam, masterMode.transform, convertConfig.time_shift_compat);
+    auto adaptedImu = camadapt::reoutputImuParams(imuParams, adaptedMasterCam, masterMode.transform,
+                                                  convertConfig.time_shift_compat,
+                                                  convertConfig.exposure_center_aligned);
 
     return camadapt::toYaml(adaptedImu);
 }
